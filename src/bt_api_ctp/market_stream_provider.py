@@ -145,6 +145,7 @@ class CtpDirectMarketStreamSession:
         self._generation = f"ctp-direct-{uuid4().hex[:16]}"
         self._epoch = f"ctp-direct-epoch-{uuid4().hex}"
         self._closed = False
+        self._cleanup_uncertain = False
 
     # -- provider plumbing -------------------------------------------------
     def _stream_factory(self, key: MarketSubscriptionKey, quote_queue: object) -> object:
@@ -432,23 +433,86 @@ class CtpDirectMarketStreamSession:
         )
 
     def unsubscribe(self, binding: MarketStreamProviderChannelBinding, /) -> bool:
-        """Stop exactly one channel; sibling channels keep running."""
+        """Stop one channel, preserving local custody on an uncertain result.
+
+        A False result or exception may follow partial provider/native changes.
+        The session therefore becomes unusable and does not repeat the
+        operation; the retained references are custody only, not proof that
+        the channel remains active or that retry is safe.
+        """
         self._check_owner()
-        channel = self._channels.pop(getattr(binding, "token", None), None)
-        if channel is None or self._provider is None:
+        if self._closed or self._cleanup_uncertain:
             return False
-        return bool(self._provider.unsubscribe(channel.handle))
+        token = getattr(binding, "token", None)
+        channel = self._channels.get(token)
+        provider = self._provider
+        if channel is None or provider is None:
+            if channel is not None:
+                self._closed = True
+                self._cleanup_uncertain = True
+            return False
+
+        # Fence reentrant session calls while the synchronous provider
+        # operation is in progress.  If the outcome is uncertain this remains
+        # closed; only a confirmed result restores ordinary session use.
+        self._closed = True
+        try:
+            confirmed = bool(provider.unsubscribe(channel.handle))
+        except BaseException:
+            self._cleanup_uncertain = True
+            raise
+        if not confirmed:
+            self._cleanup_uncertain = True
+            return False
+        if self._provider is not provider or self._channels.get(token) is not channel:
+            self._cleanup_uncertain = True
+            return False
+        self._channels.pop(token, None)
+        self._closed = False
+        return True
 
     def close(self) -> bool:
-        """Stop the shared native MD session after its channels are removed."""
+        """Stop the shared MD session, retaining references on uncertainty.
+
+        A False result or an exception may follow partial provider/native
+        cleanup.  The references are retained for custody, but this session
+        becomes unusable and does not repeat the operation.  Only a confirmed
+        provider close releases those references.
+        """
         self._check_owner()
+        if self._cleanup_uncertain:
+            return False
+        if self._closed:
+            # A confirmed close is locally idempotent.  An in-flight or
+            # failed provider operation is not repeated here.
+            return self._provider is None and not self._channels
         self._closed = True
         provider = self._provider
+        if provider is None:
+            if self._channels:
+                self._cleanup_uncertain = True
+                return False
+            return True
+        # Keep local references for custody, but do not infer that the
+        # provider left its native stream/handles unchanged.  False or an
+        # exception can follow partial cleanup, so this session never
+        # automatically repeats the provider operation.
+        try:
+            confirmed = bool(provider.close())
+        except BaseException:
+            self._cleanup_uncertain = True
+            raise
+        if not confirmed:
+            self._cleanup_uncertain = True
+            return False
+        if self._provider is not provider:
+            # Do not release a replacement provider if state changed during
+            # the synchronous close call; its state is now uncertain too.
+            self._cleanup_uncertain = True
+            return False
         self._provider = None
         self._channels.clear()
-        if provider is None:
-            return True
-        return bool(provider.close())
+        return True
 
 
 def _create_ctp_market_stream_binding(
