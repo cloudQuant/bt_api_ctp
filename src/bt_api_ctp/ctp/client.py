@@ -5246,9 +5246,14 @@ class _TraderSpi(CThostFtdcTraderSpi):
                 # Keeping the logged-in session read-only remains sufficient
                 # for account, position, instrument and quote discovery.
                 self._c._settlement_state = "not_requested"
-                login_callback = self._c._capture_direct_login_locked(
-                    self, pRspUserLogin, self._c.on_login
-                )
+                if self._c._managed_login_capture_registration is None:
+                    login_callback = self._c._capture_direct_login_locked(
+                        self, pRspUserLogin, self._c.on_login
+                    )
+                else:
+                    login_callback = self._c._capture_managed_login_locked(
+                        self, pRspUserLogin, self._c.on_login
+                    )
             else:
                 self._c._login_state = "failed"
                 self._c._login_identity_observation = None
@@ -5307,8 +5312,11 @@ class _TraderSpi(CThostFtdcTraderSpi):
             else:
                 if self._c._current_direct_login_capture_pending():
                     raise RuntimeError("ctp_direct_login_capture_ingress_changed")
-                with self._c._query_state_lock:
-                    ingress.pending_login_callback = (login_callback, pRspUserLogin)
+                if self._c._managed_login_capture_registration is None:
+                    with self._c._query_state_lock:
+                        ingress.pending_login_callback = (login_callback, pRspUserLogin)
+                else:
+                    self._c._transfer_managed_login_capture(ingress, login_callback, pRspUserLogin)
         if error_callback is not None:
             error_callback(error_info)
 
@@ -5750,6 +5758,67 @@ def _release_direct_login_capture_if_complete(registration: Any) -> None:
             _DIRECT_LOGIN_CAPTURE_CUSTODY.discard(registration)
 
 
+_MANAGED_LOGIN_CAPTURE_CUSTODY_LOCK = threading.Lock()
+_MANAGED_LOGIN_CAPTURE_CUSTODY: set[Any] = set()
+
+
+@dataclass(frozen=True)
+class _ManagedLoginCaptureSource:
+    client: Any
+    ingress: Any
+    owner: Any
+    owner_intent_id: str
+    spi: Any
+    native_api: Any
+    connection_generation: int
+    native_api_generation: int
+    login_observation: Any
+    source_tags: Any
+    source_tag_values: Any
+
+
+@dataclass(frozen=True)
+class _ManagedLoginCaptureStatus:
+    """Local managed callback capture only; not producer quiescence."""
+    sealed: bool
+    captured: int
+    completed: int
+    pending: int
+    failed: int
+    conflict: bool
+
+    @property
+    def complete(self) -> bool:
+        return self.sealed and not self.conflict and self.pending == 0 and self.failed == 0
+
+
+class _ManagedLoginCaptureRegistration:
+    def __init__(self, client: Any, state: Any, callback: Callable[..., Any]):
+        self.client = client
+        self.state = state
+        self.owner = state.owner_handle
+        self.callback = callback
+        self.token = object()
+        self.sealed = False
+        self.conflict = False
+        self.captured = 0
+        self.completed = 0
+        self.pending: dict[object, tuple[Any, Any, Any, Any]] = {}
+        self.failed: dict[object, tuple[Any, Any, Any]] = {}
+
+
+def _retain_managed_login_capture(registration: Any) -> None:
+    with _MANAGED_LOGIN_CAPTURE_CUSTODY_LOCK:
+        _MANAGED_LOGIN_CAPTURE_CUSTODY.add(registration)
+
+
+def _release_managed_login_capture_if_complete(registration: Any) -> None:
+    if (registration.sealed and not registration.conflict
+            and not registration.pending and not registration.failed):
+        with _MANAGED_LOGIN_CAPTURE_CUSTODY_LOCK:
+            _MANAGED_LOGIN_CAPTURE_CUSTODY.discard(registration)
+
+
 class TraderClient:
     """交易客户端封装
 
@@ -5906,6 +5975,8 @@ class TraderClient:
         self._error_capture_local = threading.local()
         self._direct_login_capture_registration: _DirectLoginCaptureRegistration | None = None
         self._direct_login_capture_local = threading.local()
+        self._managed_login_capture_registration: _ManagedLoginCaptureRegistration | None = None
+        self._managed_login_capture_local = threading.local()
         self._gateway_return_buffer = None
         self._gateway_return_environment = None
         self._query_history: dict[int, _QueryAccumulator] = {}
@@ -7488,39 +7559,70 @@ class TraderClient:
             if disposition is CtpTraderCallbackDisposition.POISON and not call_original_on_poison:
                 return _CALLBACK_INGRESS_SKIP_ORIGINAL
 
-            try:
-                original(spi, *args, **dict(kwargs))
-            except BaseException:
-                with self._query_state_lock:
-                    self._poison_callback_ingress_locked("callback_handler_error")
-                callback_failed = True
-                return _CALLBACK_INGRESS_SKIP_ORIGINAL
-
-            pending_login_callback = None
-            if callback_name == "OnRspUserLogin" and state.login_bind_pending:
+            with self._managed_login_dispatch_scope(state, spi, callback_name) as managed_scope:
                 try:
-                    self.bind_active_callback_session(state.owner_handle)
+                    original(spi, *args, **dict(kwargs))
                 except BaseException:
+                    with self._query_state_lock:
+                        registration = self._managed_login_capture_registration
+                        if registration is not None and registration.state is state:
+                            self._poison_managed_login_capture_locked(registration)
+                        else:
+                            self._poison_callback_ingress_locked("callback_handler_error")
                     callback_failed = True
                     return _CALLBACK_INGRESS_SKIP_ORIGINAL
-                with self._query_state_lock:
-                    pending_login_callback = state.pending_login_callback
-                    state.pending_login_callback = None
-                if pending_login_callback is not None:
-                    callback, field = pending_login_callback
-                    try:
-                        callback(field)
-                    except BaseException:
+
+                pending_login_callback = None
+                registration = self._managed_login_capture_registration
+                if callback_name == "OnRspUserLogin" and registration is not None:
+                    if registration.conflict:
                         with self._query_state_lock:
-                            self._poison_callback_ingress_locked("callback_handler_error")
+                            self._poison_managed_login_capture_locked(registration)
                         callback_failed = True
                         return _CALLBACK_INGRESS_SKIP_ORIGINAL
-            return _CALLBACK_INGRESS_SKIP_ORIGINAL
+                    if managed_scope["leases"]:
+                        return self._dispatch_managed_login_capture(state, managed_scope)
+                    with self._query_state_lock:
+                        if state.pending_login_callback is not None:
+                            registration.conflict = True
+                            _retain_managed_login_capture(registration)
+                            self._poison_managed_login_capture_locked(registration)
+                            callback_failed = True
+                            return _CALLBACK_INGRESS_SKIP_ORIGINAL
+                if callback_name == "OnRspUserLogin" and state.login_bind_pending:
+                    try:
+                        self.bind_active_callback_session(state.owner_handle)
+                    except BaseException:
+                        callback_failed = True
+                        return _CALLBACK_INGRESS_SKIP_ORIGINAL
+                    with self._query_state_lock:
+                        pending_login_callback = state.pending_login_callback
+                        state.pending_login_callback = None
+                    if pending_login_callback is not None:
+                        callback, field = pending_login_callback
+                        try:
+                            callback(field)
+                        except BaseException:
+                            with self._query_state_lock:
+                                self._poison_callback_ingress_locked("callback_handler_error")
+                            callback_failed = True
+                            return _CALLBACK_INGRESS_SKIP_ORIGINAL
+                return _CALLBACK_INGRESS_SKIP_ORIGINAL
         finally:
             try:
                 with self._query_state_lock:
                     current_state = self._callback_ingress
-                    if current_state is not None:
+                    registration = self._managed_login_capture_registration
+                    if registration is not None and registration.state is state:
+                        state.callback_refs = max(0, state.callback_refs - 1)
+                        if current_state is not state:
+                            registration.conflict = True
+                            _retain_managed_login_capture(registration)
+                        else:
+                            if callback_failed:
+                                self._poison_managed_login_capture_locked(registration)
+                            self._maybe_finish_deferred_native_release_locked()
+                    elif current_state is not None:
                         current_state.callback_refs = max(0, current_state.callback_refs - 1)
                         if callback_failed:
                             self._poison_callback_ingress_locked("callback_handler_error")
@@ -9992,6 +10094,222 @@ class TraderClient:
         payload["_connection_generation"] = self._connection_generation
         payload.update(extra)
         return payload
+
+    def _register_managed_login_capture(self, owner: Any, *, on_login: Callable[..., Any]) -> object:
+        """Capture an installed managed owner's login callback, before start only."""
+        if not callable(on_login):
+            raise ValueError("ctp_managed_login_capture_callback_invalid")
+        with self._query_state_lock:
+            state = self._callback_ingress
+            if (state is None or owner is not state.owner_handle or state.poisoned
+                    or state.phase != "PRE_START" or state.pending_login_callback is not None
+                    or self._api is not None or self._starting_generation is not None
+                    or self._native_api_generation != 0 or state.callback_refs != 0
+                    or self.on_login is not None or self._direct_login_capture_registration is not None
+                    or self._managed_login_capture_registration is not None):
+                raise RuntimeError("ctp_managed_login_capture_slot_unavailable")
+            registration = _ManagedLoginCaptureRegistration(self, state, on_login)
+            _retain_managed_login_capture(registration)
+            self._managed_login_capture_registration = registration
+            self.on_login = on_login
+            return registration.token
+
+    def _managed_login_capture_status(self, token: object) -> _ManagedLoginCaptureStatus:
+        with self._query_state_lock:
+            registration = self._managed_login_capture_registration
+            if registration is None or token is not registration.token:
+                raise ValueError("ctp_managed_login_capture_registration_invalid")
+            expected = None if registration.sealed else registration.callback
+            state = registration.state
+            if (self.on_login is not expected or self._callback_ingress is not state
+                    or state.owner_handle is not registration.owner or state.poisoned
+                    or (state.login_bind_pending and not registration.pending)
+                    or (state.pending_login_callback is not None and not any(
+                        entry[3] is state.pending_login_callback
+                        for entry in registration.pending.values()
+                    ))):
+                registration.conflict = True
+            if registration.conflict:
+                _retain_managed_login_capture(registration)
+            _release_managed_login_capture_if_complete(registration)
+            return _ManagedLoginCaptureStatus(
+                registration.sealed, registration.captured, registration.completed,
+                len(registration.pending), len(registration.failed), registration.conflict,
+            )
+
+    def _seal_managed_login_capture(self, token: object) -> _ManagedLoginCaptureStatus:
+        with self._query_state_lock:
+            registration = self._managed_login_capture_registration
+            if registration is None or token is not registration.token:
+                raise ValueError("ctp_managed_login_capture_registration_invalid")
+            if not registration.sealed:
+                if self.on_login is not registration.callback:
+                    registration.conflict = True
+                if self.on_login is registration.callback:
+                    self.on_login = None
+                registration.sealed = True
+            return self._managed_login_capture_status(token)
+
+    @contextmanager
+    def _managed_login_dispatch_scope(self, state: Any, spi: Any, callback_name: str):
+        stack = getattr(self._managed_login_capture_local, "stack", None)
+        if stack is None:
+            stack = []
+            self._managed_login_capture_local.stack = stack
+        scope = {"state": state, "spi": spi, "callback_name": callback_name, "leases": []}
+        stack.append(scope)
+        try:
+            yield scope
+        finally:
+            stack.pop()
+            with self._query_state_lock:
+                for registration, lease in scope["leases"]:
+                    entry = registration.pending.pop(lease, None)
+                    if entry is not None:
+                        registration.failed[lease] = entry[:3]
+                        _retain_managed_login_capture(registration)
+                registration = self._managed_login_capture_registration
+                if registration is not None and (
+                    self._callback_ingress is not registration.state or registration.state.poisoned
+                ):
+                    registration.conflict = True
+                    _retain_managed_login_capture(registration)
+
+    def _capture_managed_login_locked(self, spi: Any, field: Any, callback: Any):
+        registration = self._managed_login_capture_registration
+        state = self._callback_ingress
+        if registration.sealed and self.on_login is None and not registration.conflict:
+            return None
+        source = _ManagedLoginCaptureSource(
+            self, state, registration.owner, state.owner_intent_id, spi, spi._native_api,
+            self._connection_generation, self._native_api_generation,
+            self._login_identity_observation, getattr(spi, "_callback_source_tags", None),
+            getattr(state, "current_source_tags", None),
+        )
+        stack = getattr(self._managed_login_capture_local, "stack", None)
+        scope = stack[-1] if stack else None
+        if (registration.sealed or self.on_login is not registration.callback
+                or callback is not registration.callback or state is not registration.state
+                or state is None or state.poisoned or not state.login_bind_pending
+                or state.owner_handle is not registration.owner or scope is None
+                or not self._managed_login_capture_source_matches_locked(registration, source)
+                or scope["state"] is not state or scope["spi"] is not spi
+                or scope["callback_name"] != "OnRspUserLogin"):
+            registration.conflict = True
+        lease = object()
+        registration.captured += 1
+        if registration.conflict:
+            registration.failed[lease] = (registration.callback, field, source)
+            _retain_managed_login_capture(registration)
+            return None
+        registration.pending[lease] = (registration.callback, field, source, None)
+        scope["leases"].append((registration, lease))
+        return registration.callback
+
+    def _transfer_managed_login_capture(self, state: Any, callback: Any, field: Any) -> None:
+        stack = getattr(self._managed_login_capture_local, "stack", None)
+        scope = stack[-1] if stack else None
+        with self._query_state_lock:
+            registration = self._managed_login_capture_registration
+            if scope is None or not scope["leases"]:
+                raise RuntimeError("ctp_managed_login_capture_missing")
+            captured_registration, lease = scope["leases"][-1]
+            entry = captured_registration.pending.get(lease)
+            if (registration is not captured_registration or entry is None
+                    or registration.conflict
+                    or state is not registration.state or self._callback_ingress is not state
+                    or state.poisoned or not state.login_bind_pending
+                    or state.phase != "LOGIN_BIND_PENDING"
+                    or state.owner_handle is not registration.owner
+                    or state.pending_login_callback is not None
+                    or entry[0] is not callback or entry[1] is not field
+                    or entry[2].spi is not scope["spi"]
+                    or self.on_login is not (None if registration.sealed else registration.callback)
+                    or not self._managed_login_capture_source_matches_locked(registration, entry[2])):
+                registration.conflict = True
+                _retain_managed_login_capture(registration)
+                raise RuntimeError("ctp_managed_login_capture_transfer_unconfirmed")
+            held = (callback, field)
+            state.pending_login_callback = held
+            registration.pending[lease] = (entry[0], entry[1], entry[2], held)
+
+    def _managed_login_capture_source_matches_locked(self, registration: Any, source: Any) -> bool:
+        state = registration.state
+        return (
+            self._callback_ingress is state and not state.poisoned
+            and state.owner_handle is registration.owner
+            and state.owner_intent_id == source.owner_intent_id
+            and source.client is self and source.ingress is state and source.owner is registration.owner
+            and self._spi is source.spi and self._api is source.native_api
+            and source.spi._native_api is source.native_api
+            and self._session_native_api is source.native_api
+            and self._connection_generation == source.connection_generation
+            and self._native_api_generation == source.native_api_generation
+            and self._login_identity_observation is source.login_observation
+            and getattr(source.spi, "_callback_source_tags", None) is source.source_tags
+            and state.current_source_tags_object is source.source_tags
+            and state.current_source_tags is source.source_tag_values
+            and tuple(getattr(source.source_tags, name, None) for name in (
+                "source_instance_id", "native_client_epoch", "native_api_source_id",
+                "native_spi_source_id", "native_api_generation", "connection_generation",
+            )) == source.source_tag_values
+        )
+
+    def _poison_managed_login_capture_locked(self, registration: _ManagedLoginCaptureRegistration) -> None:
+        if self._callback_ingress is registration.state:
+            self._poison_callback_ingress_locked("callback_handler_error")
+        else:
+            registration.conflict = True
+            _retain_managed_login_capture(registration)
+
+    def _dispatch_managed_login_capture(self, state: Any, scope: Any) -> Any:
+        registration, lease = scope["leases"][-1]
+        try:
+            with self._query_state_lock:
+                entry = registration.pending.get(lease)
+                if (entry is None or entry[3] is None or state is not registration.state
+                        or registration.conflict or state.pending_login_callback is not entry[3]
+                        or not self._managed_login_capture_source_matches_locked(registration, entry[2])
+                        or not state.login_bind_pending):
+                    registration.conflict = True
+                    _retain_managed_login_capture(registration)
+                    self._poison_managed_login_capture_locked(registration)
+                    return _CALLBACK_INGRESS_SKIP_ORIGINAL
+            session = self.bind_active_callback_session(state.owner_handle)
+            with self._query_state_lock:
+                entry = registration.pending.get(lease)
+                expected = None if registration.sealed else registration.callback
+                if (entry is None or entry[3] is None or registration.conflict
+                        or state.pending_login_callback is not entry[3]
+                        or not self._managed_login_capture_source_matches_locked(registration, entry[2])
+                        or state.active_session is not session or state.phase != "ACTIVE"
+                        or self.on_login is not expected):
+                    registration.conflict = True
+                    _retain_managed_login_capture(registration)
+                    self._poison_managed_login_capture_locked(registration)
+                    return _CALLBACK_INGRESS_SKIP_ORIGINAL
+                state.pending_login_callback = None
+                callback, field, source, _held = entry
+                registration.pending[lease] = (callback, field, source, None)
+            callback(field)
+            with self._query_state_lock:
+                expected = None if registration.sealed else registration.callback
+                if (registration.conflict or state.pending_login_callback is not None
+                        or not self._managed_login_capture_source_matches_locked(registration, source)
+                        or state.active_session is not session or state.phase != "ACTIVE"
+                        or self.on_login is not expected):
+                    registration.conflict = True
+                    _retain_managed_login_capture(registration)
+                    self._poison_managed_login_capture_locked(registration)
+                    return _CALLBACK_INGRESS_SKIP_ORIGINAL
+                registration.pending.pop(lease)
+                registration.completed += 1
+                _release_managed_login_capture_if_complete(registration)
+        except BaseException:
+            with self._query_state_lock:
+                self._poison_managed_login_capture_locked(registration)
+            return _CALLBACK_INGRESS_SKIP_ORIGINAL
+        return _CALLBACK_INGRESS_SKIP_ORIGINAL
 
     def _register_direct_login_capture(self, *, on_login: Callable[..., Any]) -> object:
         """Capture direct login callbacks only; managed ingress is excluded."""
