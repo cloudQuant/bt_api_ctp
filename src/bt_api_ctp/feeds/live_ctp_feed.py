@@ -4687,6 +4687,12 @@ class CtpMarketStream(BaseDataStream):
             time.sleep(1)
 
 
+# A failed/partial owned capture setup or stop keeps its exact stream and Trader
+# alive for explicit reconciliation. This is not a native producer receipt.
+_CTP_TRADE_CAPTURE_CUSTODY_LOCK = threading.Lock()
+_CTP_TRADE_CAPTURE_CUSTODY: dict[object, tuple[Any, Any]] = {}
+
+
 class CtpTradeStream(BaseDataStream):
     def __init__(self, data_queue: Any = None, **kwargs: Any) -> None:
         self._request_feed = kwargs.pop("request_feed", None)
@@ -4720,6 +4726,146 @@ class CtpTradeStream(BaseDataStream):
         # exception has an unknown outcome. Keep the exact owner and never
         # replay that stop through a later stop()/disconnect() call.
         self._trade_stop_attempted = False
+        self._trade_capture_binding = None
+        self._trade_borrowed_binding = None
+        self._trade_borrowed_detaching = None
+
+    def _install_borrowed_trade_callbacks(self, trader: Any) -> None:
+        """Install only on an unlocked-slot direct borrower with shared locks."""
+        feed = self._request_feed
+        feed_lock = getattr(feed, "_connect_lock", None)
+        trader_lock = getattr(trader, "_query_state_lock", None)
+        if feed_lock is None or trader_lock is None:
+            raise RuntimeError("ctp_trade_borrowed_lock_unavailable")
+        callbacks = (("on_order", self._on_order), ("on_trade", self._on_trade),
+                     ("on_login", self._on_login), ("on_error", self._on_error))
+        binding = {"trader": trader, "callbacks": callbacks, "installed": []}
+        with self._trade_lifecycle_lock:
+            if self._trader is not trader or self._owns_trader or self._trade_borrowed_binding is not None:
+                raise RuntimeError("ctp_trade_borrowed_owner_changed")
+            self._trade_borrowed_binding = binding
+        # CtpRequestData uses feed -> Trader lock ordering. Do not hold the
+        # stream lifecycle lock while waiting on either owner.
+        with feed_lock:
+            if (getattr(feed, "_managed_runtime_binding", None) is not None
+                    or feed.trader_client is not trader):
+                raise RuntimeError("ctp_trade_borrowed_owner_changed")
+            with trader_lock:
+                if (getattr(trader, "_callback_ingress", None) is not None
+                        or any(getattr(trader, name, None) is not None for name in (
+                            "_order_trade_capture_registration", "_error_capture_registration",
+                            "_direct_login_capture_registration", "_managed_login_capture_registration"))
+                        or getattr(trader, "_legacy_order_callback_inflight", 0) != 0
+                        or getattr(trader, "_legacy_error_callback_inflight", 0) != 0
+                        or any(getattr(trader, name, None) is not None for name, _ in callbacks)):
+                    raise RuntimeError("ctp_trade_borrowed_callback_slot_unavailable")
+                for name, callback in callbacks:
+                    # Record first so a setter that mutates then raises remains
+                    # eligible only for exact-identity cleanup.
+                    binding["installed"].append((name, callback))
+                    setattr(trader, name, callback)
+
+    def _detach_borrowed_trade_callbacks(self, trader: Any, binding: Any) -> None:
+        if binding is None:
+            return
+        if type(binding) is not dict or binding.get("trader") is not trader:
+            raise RuntimeError("ctp_trade_borrowed_owner_changed")
+        if not binding["installed"]:
+            return
+        trader_lock = getattr(trader, "_query_state_lock", None)
+        if trader_lock is None:
+            raise RuntimeError("ctp_trade_borrowed_lock_unavailable")
+        with trader_lock:
+            for name, callback in binding["installed"]:
+                if getattr(trader, name, None) is callback:
+                    setattr(trader, name, None)
+
+    def _install_owned_trade_capture(self, trader: Any) -> None:
+        """Register exact direct callbacks before startup; retain partial setup."""
+        callbacks = (self._on_order, self._on_trade, self._on_error, self._on_login)
+        binding = {"trader": trader, "callbacks": callbacks, "order_trade": None,
+                   "error": None, "login": None, "ready": False, "custody_key": object()}
+        with self._trade_lifecycle_lock:
+            if self._trader is not trader or not self._owns_trader or self._trade_capture_binding is not None:
+                raise RuntimeError("ctp_trade_capture_owner_changed")
+            self._trade_capture_binding = binding
+        with _CTP_TRADE_CAPTURE_CUSTODY_LOCK:
+            _CTP_TRADE_CAPTURE_CUSTODY[binding["custody_key"]] = (self, binding)
+        with trader._query_state_lock:
+            if (type(trader) is not ctp_client.TraderClient or trader._callback_ingress is not None
+                    or trader._api is not None or trader._starting_generation is not None):
+                raise RuntimeError("ctp_trade_capture_direct_owner_required")
+            order, trade, error, login = callbacks
+            binding["order_trade"] = trader._register_order_trade_capture(on_order=order, on_trade=trade)
+            trader._enable_order_trade_spi_admission(binding["order_trade"])
+            binding["error"] = trader._register_error_capture(on_error=error)
+            binding["login"] = trader._register_direct_login_capture(on_login=login)
+            order_reg = trader._order_trade_capture_registration
+            error_reg = trader._error_capture_registration
+            login_reg = trader._direct_login_capture_registration
+            if (order_reg is None or order_reg.client is not trader
+                    or order_reg.token is not binding["order_trade"]
+                    or order_reg.order is not order or order_reg.trade is not trade
+                    or not order_reg.spi_admission_enabled
+                    or error_reg is None or error_reg.client is not trader
+                    or error_reg.token is not binding["error"] or error_reg.callback is not error
+                    or login_reg is None or login_reg.client is not trader
+                    or login_reg.token is not binding["login"] or login_reg.callback is not login
+                    or trader.on_order is not order or trader.on_trade is not trade
+                    or trader.on_error is not error or trader.on_login is not login
+                    or order_reg.spi_admission_pending or trader._callback_inflight_refs != 0):
+                raise RuntimeError("ctp_trade_capture_registration_unverified")
+            statuses = (
+                trader._order_trade_capture_status(binding["order_trade"]),
+                trader._error_capture_status(binding["error"]),
+                trader._direct_login_capture_status(binding["login"]),
+            )
+            expected_types = (ctp_client._OrderTradeCaptureStatus, ctp_client._ErrorCaptureStatus,
+                              ctp_client._DirectLoginCaptureStatus)
+            if any(type(status) is not expected or status.sealed or status.pending
+                   or status.failed or status.conflict or status.captured != 0
+                   or status.completed != 0 for status, expected in zip(statuses, expected_types)):
+                raise RuntimeError("ctp_trade_capture_registration_unverified")
+            binding["ready"] = True
+
+    def _seal_owned_trade_capture_locked(self, trader: Any, binding: Any) -> None:
+        """Seal only a drained local capture set; caller holds Trader's lock."""
+        if (type(binding) is not dict or binding.get("trader") is not trader
+                or binding.get("ready") is not True or trader._callback_ingress is not None
+                or trader._callback_inflight_refs != 0):
+            raise RuntimeError("ctp_trade_capture_unconfirmed")
+        order, trade, error, login = binding["callbacks"]
+        order_reg = trader._order_trade_capture_registration
+        error_reg = trader._error_capture_registration
+        login_reg = trader._direct_login_capture_registration
+        if (order_reg is None or order_reg.client is not trader
+                or order_reg.token is not binding["order_trade"]
+                or order_reg.order is not order or order_reg.trade is not trade
+                or not order_reg.spi_admission_enabled or order_reg.spi_admission_pending
+                or error_reg is None or error_reg.client is not trader
+                or error_reg.token is not binding["error"] or error_reg.callback is not error
+                or login_reg is None or login_reg.client is not trader
+                or login_reg.token is not binding["login"] or login_reg.callback is not login):
+            raise RuntimeError("ctp_trade_capture_binding_changed")
+        statuses = (
+            trader._order_trade_capture_status(binding["order_trade"]),
+            trader._error_capture_status(binding["error"]),
+            trader._direct_login_capture_status(binding["login"]),
+        )
+        expected_types = (ctp_client._OrderTradeCaptureStatus, ctp_client._ErrorCaptureStatus,
+                          ctp_client._DirectLoginCaptureStatus)
+        if any(type(status) is not expected or status.sealed or status.pending
+               or status.failed or status.conflict or status.captured != status.completed
+               for status, expected in zip(statuses, expected_types)):
+            raise RuntimeError("ctp_trade_capture_unconfirmed")
+        sealed = (
+            trader._seal_order_trade_capture(binding["order_trade"]),
+            trader._seal_error_capture(binding["error"]),
+            trader._seal_direct_login_capture(binding["login"]),
+        )
+        if any(type(status) is not expected or status.complete is not True
+               for status, expected in zip(sealed, expected_types)):
+            raise RuntimeError("ctp_trade_capture_unconfirmed")
 
     def _queue_trade_state_locked(self, new_state: ConnectionState) -> bool:
         """Apply one transition and elect a single lock-free callback drainer.
@@ -4799,6 +4945,8 @@ class CtpTradeStream(BaseDataStream):
         with self._trade_lifecycle_lock:
             if self._trade_starting is not None:
                 raise RuntimeError("ctp_trade_start_in_progress")
+            if self._trade_borrowed_detaching is not None:
+                raise RuntimeError("ctp_trade_borrowed_detach_uncertain")
             if self._trader is not None:
                 if self.state in (
                     ConnectionState.CONNECTING,
@@ -4824,6 +4972,12 @@ class CtpTradeStream(BaseDataStream):
                     "ctp_execution_gate_auto_settlement_confirm_enabled"
                 )
             if self._request_feed is not None:
+                feed_lock = getattr(self._request_feed, "_connect_lock", None)
+                if feed_lock is None:
+                    raise RuntimeError("ctp_trade_borrowed_lock_unavailable")
+                with feed_lock:
+                    if getattr(self._request_feed, "_managed_runtime_binding", None) is not None:
+                        raise RuntimeError("ctp_trade_borrowed_managed_unavailable")
                 if flow_binding(getattr(self._request_feed, "_trusted_flow", None)) != flow_binding(self._trusted_flow):
                     raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
                 request_profile = getattr(self._request_feed, "_execution_bound_profile", None)
@@ -4890,10 +5044,10 @@ class CtpTradeStream(BaseDataStream):
                     raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
 
             self._require_current_trade_start(token)
-            trader.on_order = self._on_order
-            trader.on_trade = self._on_trade
-            trader.on_login = self._on_login
-            trader.on_error = self._on_error
+            if self._owns_trader:
+                self._install_owned_trade_capture(trader)
+            else:
+                self._install_borrowed_trade_callbacks(trader)
             self._require_current_trade_start(token)
             if self._owns_trader:
                 # No Join observer, as for the request feed's trader above.
@@ -4926,21 +5080,20 @@ class CtpTradeStream(BaseDataStream):
                     else None
                 )
             if borrowed_trader is not None:
-                # Undo only callbacks this stream actually installed. A
-                # Trader callback captured before this detach still executes
-                # through the original callback path; this is not a drain
-                # receipt.
-                for callback_name, callback in (
-                    ("on_order", self._on_order),
-                    ("on_trade", self._on_trade),
-                    ("on_login", self._on_login),
-                    ("on_error", self._on_error),
-                ):
-                    if getattr(borrowed_trader, callback_name, None) == callback:
-                        setattr(borrowed_trader, callback_name, None)
-                with self._trade_lifecycle_lock:
-                    if self._trader is borrowed_trader and not self._owns_trader:
-                        self._trader = None
+                # Exact installed identities only. A callback already captured
+                # by Trader may still execute; this is not a drain receipt.
+                binding = self._trade_borrowed_binding
+                try:
+                    self._detach_borrowed_trade_callbacks(borrowed_trader, binding)
+                except BaseException:
+                    # Preserve the original start exception and retain the owner.
+                    pass
+                else:
+                    with self._trade_lifecycle_lock:
+                        if (self._trader is borrowed_trader and not self._owns_trader
+                                and self._trade_borrowed_binding is binding):
+                            self._trader = None
+                            self._trade_borrowed_binding = None
             try:
                 # Use the public setter so the error transition wakes the
                 # consumer. Keep the start reservation until the synchronous
@@ -4983,6 +5136,7 @@ class CtpTradeStream(BaseDataStream):
         start_in_progress = False
         no_trader = False
         borrowed_detached = False
+        borrowed_detach_uncertain = False
         callback_thread_stop = False
         stop_already_attempted = False
         stop_capability_unavailable = False
@@ -5008,23 +5162,13 @@ class CtpTradeStream(BaseDataStream):
                     no_trader = True
                 elif not self._owns_trader:
                     self._trade_start_cancelled = True
-                    # Preserve the borrowed callback chain and ownership
-                    # contract. This only detaches callbacks; it does not
-                    # prove that callbacks already captured by Trader drained.
-                    for callback_name, callback in (
-                        ("on_order", self._on_order),
-                        ("on_trade", self._on_trade),
-                        ("on_login", self._on_login),
-                        ("on_error", self._on_error),
-                    ):
-                        if getattr(trader, callback_name, None) == callback:
-                            setattr(trader, callback_name, None)
-                    self._trader = None
-                    self._owns_trader = False
-                    should_drain_state = self._queue_trade_state_locked(
-                        ConnectionState.DISCONNECTED
-                    )
-                    borrowed_detached = True
+                    if self._trade_borrowed_detaching is not None:
+                        borrowed_detach_uncertain = True
+                        should_drain_state = self._queue_trade_state_locked(ConnectionState.ERROR)
+                    else:
+                        borrowed_binding = self._trade_borrowed_binding
+                        self._trade_borrowed_detaching = (trader, borrowed_binding)
+                        borrowed_detached = True
                 elif self._trade_stop_attempted:
                     self._trade_start_cancelled = True
                     stop_already_attempted = True
@@ -5055,11 +5199,50 @@ class CtpTradeStream(BaseDataStream):
                             ConnectionState.ERROR
                         )
 
+        notification_error = None
+        notification_traceback = None
         if should_drain_state:
-            self._drain_trade_state_notifications()
+            try:
+                self._drain_trade_state_notifications()
+            except BaseException as exc:
+                if (start_in_progress or no_trader or borrowed_detached or borrowed_detach_uncertain
+                        or callback_thread_stop or stop_already_attempted or stop_capability_unavailable):
+                    raise
+                # The owned stop was already claimed. Complete that one
+                # attempt before reporting the notification failure.
+                notification_error = exc
+                notification_traceback = exc.__traceback__
         if start_in_progress:
             raise RuntimeError("ctp_trade_start_in_progress")
-        if no_trader or borrowed_detached:
+        if no_trader:
+            return
+        if borrowed_detach_uncertain:
+            raise RuntimeError("ctp_trade_borrowed_detach_uncertain")
+        if borrowed_detached:
+            try:
+                self._detach_borrowed_trade_callbacks(trader, borrowed_binding)
+            except BaseException:
+                with self._trade_lifecycle_lock:
+                    should_drain_state = self._queue_trade_state_locked(ConnectionState.ERROR)
+                if should_drain_state:
+                    try:
+                        self._drain_trade_state_notifications()
+                    except BaseException:
+                        pass
+                raise
+            with self._trade_lifecycle_lock:
+                detaching = self._trade_borrowed_detaching
+                if (self._trader is not trader or self._owns_trader
+                        or self._trade_borrowed_binding is not borrowed_binding
+                        or type(detaching) is not tuple or len(detaching) != 2
+                        or detaching[0] is not trader or detaching[1] is not borrowed_binding):
+                    raise RuntimeError("ctp_trade_borrowed_owner_changed")
+                self._trader = None
+                self._trade_borrowed_binding = None
+                self._trade_borrowed_detaching = None
+                should_drain_state = self._queue_trade_state_locked(ConnectionState.DISCONNECTED)
+            if should_drain_state:
+                self._drain_trade_state_notifications()
             return
         if callback_thread_stop:
             raise RuntimeError("ctp_trade_stop_from_native_callback")
@@ -5145,6 +5328,15 @@ class CtpTradeStream(BaseDataStream):
                 if type(receipt) is ctp_client.CtpNativeStopReceipt:
                     if trader._connection_generation != receipt.connection_generation:
                         raise RuntimeError("ctp_trade_stop_generation_changed")
+                binding = self._trade_capture_binding
+                if binding is None:
+                    if not (type(receipt) is ctp_client.CtpNativeStartupStopReceipt
+                            and receipt.outcome == "preflight_no_owner"):
+                        raise RuntimeError("ctp_trade_capture_unconfirmed")
+                else:
+                    self._seal_owned_trade_capture_locked(trader, binding)
+            if notification_error is not None:
+                raise notification_error.with_traceback(notification_traceback)
         except BaseException:
             with self._trade_lifecycle_lock:
                 should_drain_state = self._trader is trader and self._queue_trade_state_locked(
@@ -5156,6 +5348,8 @@ class CtpTradeStream(BaseDataStream):
                 except BaseException:
                     # Keep the original receipt/control exception.
                     pass
+            if notification_error is not None:
+                raise notification_error.with_traceback(notification_traceback)
             raise
 
         with self._trade_lifecycle_lock:
@@ -5169,9 +5363,16 @@ class CtpTradeStream(BaseDataStream):
                 self._trader = None
                 self._owns_trader = False
                 self._trade_stop_attempted = False
+                self._trade_capture_binding = None
                 should_drain_state = self._queue_trade_state_locked(
                     ConnectionState.DISCONNECTED
                 )
+        if not owner_changed and binding is not None:
+            with _CTP_TRADE_CAPTURE_CUSTODY_LOCK:
+                key = binding["custody_key"]
+                held = _CTP_TRADE_CAPTURE_CUSTODY.get(key)
+                if held is not None and held[0] is self and held[1] is binding:
+                    del _CTP_TRADE_CAPTURE_CUSTODY[key]
         if should_drain_state:
             self._drain_trade_state_notifications()
         if owner_changed:

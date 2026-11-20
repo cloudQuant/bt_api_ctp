@@ -18,8 +18,20 @@ from bt_api_ctp.feeds.live_ctp_feed import CtpTradeStream
 
 
 def _install_fake_trader(monkeypatch, *, start_action=None, stop_action=None):
+    real_trader = ctp_client.TraderClient
+
     class FakeTrader:
         instances = []
+        _register_order_trade_capture = real_trader._register_order_trade_capture
+        _enable_order_trade_spi_admission = real_trader._enable_order_trade_spi_admission
+        _order_trade_capture_status = real_trader._order_trade_capture_status
+        _seal_order_trade_capture = real_trader._seal_order_trade_capture
+        _register_error_capture = real_trader._register_error_capture
+        _error_capture_status = real_trader._error_capture_status
+        _seal_error_capture = real_trader._seal_error_capture
+        _register_direct_login_capture = real_trader._register_direct_login_capture
+        _direct_login_capture_status = real_trader._direct_login_capture_status
+        _seal_direct_login_capture = real_trader._seal_direct_login_capture
 
         def __init__(self, *_args, **kwargs):
             self.trusted_flow_binding = "trade-stream-test-binding"
@@ -33,6 +45,19 @@ def _install_fake_trader(monkeypatch, *, start_action=None, stop_action=None):
             self._api = None
             self._native_stop_in_progress = False
             self._native_callback_thread_state = threading.local()
+            self._order_trade_capture_registration = None
+            self._error_capture_registration = None
+            self._direct_login_capture_registration = None
+            self._callback_ingress = None
+            self._callback_inflight_refs = 0
+            self._legacy_order_callback_inflight = 0
+            self._legacy_error_callback_inflight = 0
+            self._native_api_generation = 0
+            self._native_init_started = False
+            self.on_order = None
+            self.on_trade = None
+            self.on_login = None
+            self.on_error = None
             self.start_calls = 0
             self.stop_calls = 0
             self.start_action = start_action
@@ -367,9 +392,12 @@ def test_borrowed_disconnect_only_detaches_callbacks(monkeypatch):
     trader.on_trade = stream._on_trade
     trader.on_login = stream._on_login
     trader.on_error = stream._on_error
+    trader._query_state_lock = threading.RLock()
     trader.stop = lambda: stop_calls.append(True)
     stream._trader = trader
     stream._owns_trader = False
+    callbacks = tuple((name, getattr(trader, name)) for name in ("on_order", "on_trade", "on_login", "on_error"))
+    stream._trade_borrowed_binding = {"trader": trader, "callbacks": callbacks, "installed": list(callbacks)}
     captured_order_callback = trader.on_order
 
     stream.disconnect()
@@ -399,12 +427,14 @@ def test_cancelled_borrowed_start_detaches_exact_local_binding(monkeypatch):
         on_trade=None,
         on_login=None,
         on_error=None,
+        _query_state_lock=threading.RLock(),
         stop_calls=0,
         stop=lambda self=None: setattr(trader, "stop_calls", trader.stop_calls + 1),
     )
     request_feed = SimpleNamespace(
         _trusted_flow=object(),
         _execution_bound_profile="",
+        _connect_lock=threading.Lock(),
         trader_client=trader,
         connect=lambda: None,
     )

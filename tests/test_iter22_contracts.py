@@ -2725,6 +2725,7 @@ def test_trade_stream_reuses_request_feed_trader_without_second_td_client(
         on_trade=None,
         on_login=None,
         on_error=None,
+        _query_state_lock=threading.RLock(),
         stop=lambda: stopped.append(True),
     )
 
@@ -2733,6 +2734,7 @@ def test_trade_stream_reuses_request_feed_trader_without_second_td_client(
 
         def __init__(self):
             self.connect_calls = 0
+            self._connect_lock = threading.Lock()
 
         def connect(self):
             self.connect_calls += 1
@@ -2758,8 +2760,19 @@ def test_trade_stream_reuses_request_feed_trader_without_second_td_client(
 def test_trade_stream_owned_trader_starts_without_join_observer(monkeypatch) -> None:
     starts = []
     stops = []
+    real_trader = client_module.TraderClient
 
     class OwnedTrader:
+        _register_order_trade_capture = real_trader._register_order_trade_capture
+        _enable_order_trade_spi_admission = real_trader._enable_order_trade_spi_admission
+        _order_trade_capture_status = real_trader._order_trade_capture_status
+        _seal_order_trade_capture = real_trader._seal_order_trade_capture
+        _register_error_capture = real_trader._register_error_capture
+        _error_capture_status = real_trader._error_capture_status
+        _seal_error_capture = real_trader._seal_error_capture
+        _register_direct_login_capture = real_trader._register_direct_login_capture
+        _direct_login_capture_status = real_trader._direct_login_capture_status
+        _seal_direct_login_capture = real_trader._seal_direct_login_capture
         def __init__(self, *_args, **kwargs) -> None:
             self.auto_settlement_confirm = kwargs["auto_settlement_confirm"]
             self.on_order = self.on_trade = self.on_login = self.on_error = None
@@ -2772,6 +2785,15 @@ def test_trade_stream_owned_trader_starts_without_join_observer(monkeypatch) -> 
             self._native_stop_in_progress = False
             self._connection_generation = 0
             self._native_callback_thread_state = threading.local()
+            self._order_trade_capture_registration = None
+            self._error_capture_registration = None
+            self._direct_login_capture_registration = None
+            self._callback_ingress = None
+            self._callback_inflight_refs = 0
+            self._legacy_order_callback_inflight = 0
+            self._legacy_error_callback_inflight = 0
+            self._native_api_generation = 0
+            self._native_init_started = False
 
         @property
         def native_startup_attempt(self):
