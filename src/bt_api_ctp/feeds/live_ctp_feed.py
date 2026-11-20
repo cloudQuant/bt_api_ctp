@@ -4,6 +4,7 @@ import os
 import threading
 import time
 import warnings
+from collections import deque
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -4709,83 +4710,255 @@ class CtpTradeStream(BaseDataStream):
         self.asset_type = resolved_kwargs.get("asset_type", "FUTURE")
         self._trader = None
         self._owns_trader = False
+        self._trade_lifecycle_lock = threading.RLock()
+        self._trade_start_token = 0
+        self._trade_starting = None
+        self._trade_start_cancelled = False
+        self._trade_state_notifications = deque()
+        self._trade_state_notification_draining = False
+        # Once an owned stop call begins, an incomplete receipt or raised
+        # exception has an unknown outcome. Keep the exact owner and never
+        # replay that stop through a later stop()/disconnect() call.
+        self._trade_stop_attempted = False
+
+    def _queue_trade_state_locked(self, new_state: ConnectionState) -> bool:
+        """Apply one transition and elect a single lock-free callback drainer.
+
+        Concurrent or reentrant transitions are appended in lock order. Their
+        callers can return before the drainer delivers their notifications.
+        """
+        old_state = self._state
+        self._state = new_state
+        self._trade_state_notifications.append(
+            (old_state, new_state, old_state != new_state)
+        )
+        if self._trade_state_notification_draining:
+            return False
+        self._trade_state_notification_draining = True
+        return True
+
+    def _drain_trade_state_notifications(self) -> None:
+        """Deliver queued state callbacks in transition order without the lock."""
+        first_error = None
+        first_error_traceback = None
+        while True:
+            with self._trade_lifecycle_lock:
+                if not self._trade_state_notifications:
+                    self._trade_state_notification_draining = False
+                    break
+                old_state, new_state, changed = self._trade_state_notifications.popleft()
+            try:
+                self.on_state_change(old_state, new_state)
+                if changed:
+                    self._notify_event_waker()
+            except BaseException as exc:
+                # Continue draining transitions appended by concurrent or
+                # reentrant callers, then propagate the first original error.
+                if first_error is None:
+                    first_error = exc
+                    first_error_traceback = exc.__traceback__
+        if first_error is not None:
+            raise first_error.with_traceback(first_error_traceback)
+
+    def _set_trade_state(
+        self,
+        new_state: ConnectionState,
+        *,
+        login_guard: bool = False,
+        start_token: int | None = None,
+    ) -> bool:
+        with self._trade_lifecycle_lock:
+            if login_guard and (
+                self._trade_start_cancelled or self._trade_stop_attempted
+            ):
+                return False
+            if start_token is not None:
+                starting = self._trade_starting
+                if (
+                    start_token != self._trade_start_token
+                    or starting is None
+                    or starting[1] != start_token
+                ):
+                    return False
+            should_drain = self._queue_trade_state_locked(new_state)
+        if should_drain:
+            self._drain_trade_state_notifications()
+        return True
+
+    def _require_current_trade_start(self, token: int) -> None:
+        with self._trade_lifecycle_lock:
+            starting = self._trade_starting
+            if (
+                token != self._trade_start_token
+                or starting is None
+                or starting[1] != token
+            ):
+                raise RuntimeError("ctp_trade_start_cancelled")
 
     def connect(self):
-        self.state = ConnectionState.CONNECTING
-        if self.auto_settlement_confirm is not False:
-            raise ctp_client.CtpExecutionGateError(
-                "ctp_execution_gate_auto_settlement_confirm_enabled"
-            )
-        if self._request_feed is not None:
-            if flow_binding(getattr(self._request_feed, "_trusted_flow", None)) != flow_binding(self._trusted_flow):
-                self.state = ConnectionState.ERROR
-                raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
-            request_profile = getattr(self._request_feed, "_execution_bound_profile", None)
-            if request_profile == "config_front_pair" and (
-                self.ctp_env_profile != request_profile
-                or self.td_front != self._request_feed._execution_bound_td_front
-                or self.md_front != self._request_feed._execution_bound_md_front
-                or self.broker_id != self._request_feed._execution_bound_broker_id
-                or self.user_id != self._request_feed._execution_bound_user_id
-            ):
-                self.state = ConnectionState.ERROR
-                raise ctp_client.CtpExecutionGateError("ctp_simnow_credential_binding_rejected")
-            existing_trader = self._request_feed.trader_client
-            if existing_trader is not None and getattr(
-                existing_trader, "trusted_flow_binding", None
-            ) != flow_binding(self._trusted_flow):
-                self.state = ConnectionState.ERROR
-                raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
-            self._request_feed.connect()
-            self._trader = self._request_feed.trader_client
-            self._owns_trader = False
-            if self._trader is None:
-                self.state = ConnectionState.ERROR
-                raise BtConnectionError("CTP", "shared request feed has no TraderClient")
-            if getattr(self._trader, "trusted_flow_binding", None) != flow_binding(self._trusted_flow):
-                self.state = ConnectionState.ERROR
-                raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
-            if getattr(self._trader, "auto_settlement_confirm", None) is not False:
+        with self._trade_lifecycle_lock:
+            if self._trade_starting is not None:
+                raise RuntimeError("ctp_trade_start_in_progress")
+            if self._trader is not None:
+                if self.state in (
+                    ConnectionState.CONNECTING,
+                    ConnectionState.CONNECTED,
+                    ConnectionState.AUTHENTICATED,
+                ) and not self._trade_stop_attempted:
+                    return
+                raise RuntimeError("ctp_trade_trader_not_detached")
+            if self._trade_stop_attempted:
+                raise RuntimeError("ctp_trade_stop_in_progress_or_uncertain")
+            self._trade_start_token += 1
+            token = self._trade_start_token
+            self._trade_start_cancelled = False
+            # Reserve before the state setter: its synchronous event waker
+            # may re-enter disconnect before a client exists.
+            self._trade_starting = (None, token)
+
+        try:
+            if not self._set_trade_state(ConnectionState.CONNECTING, start_token=token):
+                raise RuntimeError("ctp_trade_start_cancelled")
+            if self.auto_settlement_confirm is not False:
                 raise ctp_client.CtpExecutionGateError(
                     "ctp_execution_gate_auto_settlement_confirm_enabled"
                 )
-            if request_profile == "config_front_pair" and (
-                self._trader._bound_front != self._request_feed._execution_bound_td_front
-                or self._trader._bound_md_front != self._request_feed._execution_bound_md_front
-                or self._trader.ctp_env_profile != request_profile
-            ):
-                self.state = ConnectionState.ERROR
-                raise ctp_client.CtpExecutionGateError("ctp_simnow_credential_binding_rejected")
-        else:
-            self._trader = ctp_client.TraderClient(
-                self.td_front,
-                self.broker_id,
-                self.user_id,
-                self.password,
-                app_id=self.app_id,
-                auth_code=self.auth_code,
-                auto_settlement_confirm=self.auto_settlement_confirm,
-                md_front=(self.md_front if self.ctp_env_profile == "config_front_pair" else None),
-                ctp_env_profile=(
-                    self.ctp_env_profile if self.ctp_env_profile == "config_front_pair" else None
-                ),
-                **flow_options(self._trusted_flow),
-            )
-            if getattr(self._trader, "trusted_flow_binding", None) != flow_binding(self._trusted_flow):
-                raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
-            self._owns_trader = True
-        self._trader.on_order = self._on_order
-        self._trader.on_trade = self._on_trade
-        self._trader.on_login = self._on_login
-        self._trader.on_error = self._on_error
-        if self._owns_trader:
-            # No Join observer, as for the request feed's trader above.
-            self._trader.start(block=False, join_observer=False)
-        elif getattr(self._trader, "is_read_only_ready", False):
-            self.state = ConnectionState.AUTHENTICATED
+            if self._request_feed is not None:
+                if flow_binding(getattr(self._request_feed, "_trusted_flow", None)) != flow_binding(self._trusted_flow):
+                    raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
+                request_profile = getattr(self._request_feed, "_execution_bound_profile", None)
+                if request_profile == "config_front_pair" and (
+                    self.ctp_env_profile != request_profile
+                    or self.td_front != self._request_feed._execution_bound_td_front
+                    or self.md_front != self._request_feed._execution_bound_md_front
+                    or self.broker_id != self._request_feed._execution_bound_broker_id
+                    or self.user_id != self._request_feed._execution_bound_user_id
+                ):
+                    raise ctp_client.CtpExecutionGateError("ctp_simnow_credential_binding_rejected")
+                existing_trader = self._request_feed.trader_client
+                if existing_trader is not None and getattr(
+                    existing_trader, "trusted_flow_binding", None
+                ) != flow_binding(self._trusted_flow):
+                    raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
+                self._require_current_trade_start(token)
+                self._request_feed.connect()
+                self._require_current_trade_start(token)
+                trader = self._request_feed.trader_client
+                if trader is None:
+                    raise BtConnectionError("CTP", "shared request feed has no TraderClient")
+                with self._trade_lifecycle_lock:
+                    if token != self._trade_start_token or self._trade_starting != (None, token):
+                        raise RuntimeError("ctp_trade_start_cancelled")
+                    self._trader = trader
+                    self._owns_trader = False
+                    self._trade_starting = (trader, token)
+                if getattr(trader, "trusted_flow_binding", None) != flow_binding(self._trusted_flow):
+                    raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
+                if getattr(trader, "auto_settlement_confirm", None) is not False:
+                    raise ctp_client.CtpExecutionGateError(
+                        "ctp_execution_gate_auto_settlement_confirm_enabled"
+                    )
+                if request_profile == "config_front_pair" and (
+                    trader._bound_front != self._request_feed._execution_bound_td_front
+                    or trader._bound_md_front != self._request_feed._execution_bound_md_front
+                    or trader.ctp_env_profile != request_profile
+                ):
+                    raise ctp_client.CtpExecutionGateError("ctp_simnow_credential_binding_rejected")
+            else:
+                self._require_current_trade_start(token)
+                trader = ctp_client.TraderClient(
+                    self.td_front,
+                    self.broker_id,
+                    self.user_id,
+                    self.password,
+                    app_id=self.app_id,
+                    auth_code=self.auth_code,
+                    auto_settlement_confirm=self.auto_settlement_confirm,
+                    md_front=(self.md_front if self.ctp_env_profile == "config_front_pair" else None),
+                    ctp_env_profile=(
+                        self.ctp_env_profile if self.ctp_env_profile == "config_front_pair" else None
+                    ),
+                    **flow_options(self._trusted_flow),
+                )
+                with self._trade_lifecycle_lock:
+                    if token != self._trade_start_token or self._trade_starting != (None, token):
+                        raise RuntimeError("ctp_trade_start_cancelled")
+                    self._trader = trader
+                    self._owns_trader = True
+                    self._trade_starting = (trader, token)
+                if getattr(trader, "trusted_flow_binding", None) != flow_binding(self._trusted_flow):
+                    raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
+
+            self._require_current_trade_start(token)
+            trader.on_order = self._on_order
+            trader.on_trade = self._on_trade
+            trader.on_login = self._on_login
+            trader.on_error = self._on_error
+            self._require_current_trade_start(token)
+            if self._owns_trader:
+                # No Join observer, as for the request feed's trader above.
+                # Keep this exact owner if start raises after partial creation.
+                trader.start(block=False, join_observer=False)
+                self._require_current_trade_start(token)
+            elif getattr(trader, "is_read_only_ready", False):
+                if not self._set_trade_state(
+                    ConnectionState.AUTHENTICATED, start_token=token
+                ):
+                    raise RuntimeError("ctp_trade_start_cancelled")
+
+            # Check cancellation and release the reservation atomically; a
+            # concurrent disconnect cannot slip between these two actions.
+            with self._trade_lifecycle_lock:
+                if (
+                    token != self._trade_start_token
+                    or self._trade_starting is None
+                    or self._trade_starting[1] != token
+                ):
+                    raise RuntimeError("ctp_trade_start_cancelled")
+                self._trade_starting = None
+        except BaseException:
+            with self._trade_lifecycle_lock:
+                self._trade_start_cancelled = True
+                cancelled = self._trade_start_token != token
+                borrowed_trader = (
+                    self._trader
+                    if cancelled and self._trader is not None and not self._owns_trader
+                    else None
+                )
+            if borrowed_trader is not None:
+                # Undo only callbacks this stream actually installed. A
+                # Trader callback captured before this detach still executes
+                # through the original callback path; this is not a drain
+                # receipt.
+                for callback_name, callback in (
+                    ("on_order", self._on_order),
+                    ("on_trade", self._on_trade),
+                    ("on_login", self._on_login),
+                    ("on_error", self._on_error),
+                ):
+                    if getattr(borrowed_trader, callback_name, None) == callback:
+                        setattr(borrowed_trader, callback_name, None)
+                with self._trade_lifecycle_lock:
+                    if self._trader is borrowed_trader and not self._owns_trader:
+                        self._trader = None
+            try:
+                # Use the public setter so the error transition wakes the
+                # consumer. Keep the start reservation until the synchronous
+                # waker returns; reentrant close therefore cannot stop a
+                # partially started client in the middle of this exception.
+                self._set_trade_state(ConnectionState.ERROR)
+            except BaseException:
+                # Preserve the original start exception (including control
+                # exceptions) if a reentrant waker also raises.
+                pass
+            finally:
+                with self._trade_lifecycle_lock:
+                    if self._trade_starting is not None and self._trade_starting[1] == token:
+                        self._trade_starting = None
+            raise
 
     def _on_login(self, login_field):
-        self.state = ConnectionState.AUTHENTICATED
+        self._set_trade_state(ConnectionState.AUTHENTICATED, login_guard=True)
 
     def _on_order(self, order_field):
         order_dict = _ctp_field_to_dict(order_field)
@@ -4804,24 +4977,205 @@ class CtpTradeStream(BaseDataStream):
         self.push_data(CtpTradeData(trade_dict, symbol, self.asset_type, True))
 
     def _on_error(self, rsp_info):
-        self.state = ConnectionState.ERROR
+        self._set_trade_state(ConnectionState.ERROR)
 
     def disconnect(self):
-        if self._trader is not None:
-            if self._owns_trader:
-                self._trader.stop()
+        start_in_progress = False
+        no_trader = False
+        borrowed_detached = False
+        callback_thread_stop = False
+        stop_already_attempted = False
+        stop_capability_unavailable = False
+        should_drain_state = False
+        with self._trade_lifecycle_lock:
+            starting = self._trade_starting
+            if starting is not None:
+                if self._trade_start_token == starting[1]:
+                    self._trade_start_token += 1
+                self._trade_start_cancelled = True
+                should_drain_state = self._queue_trade_state_locked(
+                    ConnectionState.ERROR
+                )
+                start_in_progress = True
             else:
-                for callback_name, callback in (
-                    ("on_order", self._on_order),
-                    ("on_trade", self._on_trade),
-                    ("on_login", self._on_login),
-                    ("on_error", self._on_error),
+                trader = self._trader
+                if trader is None:
+                    self._owns_trader = False
+                    self._trade_start_cancelled = True
+                    should_drain_state = self._queue_trade_state_locked(
+                        ConnectionState.DISCONNECTED
+                    )
+                    no_trader = True
+                elif not self._owns_trader:
+                    self._trade_start_cancelled = True
+                    # Preserve the borrowed callback chain and ownership
+                    # contract. This only detaches callbacks; it does not
+                    # prove that callbacks already captured by Trader drained.
+                    for callback_name, callback in (
+                        ("on_order", self._on_order),
+                        ("on_trade", self._on_trade),
+                        ("on_login", self._on_login),
+                        ("on_error", self._on_error),
+                    ):
+                        if getattr(trader, callback_name, None) == callback:
+                            setattr(trader, callback_name, None)
+                    self._trader = None
+                    self._owns_trader = False
+                    should_drain_state = self._queue_trade_state_locked(
+                        ConnectionState.DISCONNECTED
+                    )
+                    borrowed_detached = True
+                elif self._trade_stop_attempted:
+                    self._trade_start_cancelled = True
+                    stop_already_attempted = True
+                    should_drain_state = self._queue_trade_state_locked(
+                        ConnectionState.ERROR
+                    )
+                else:
+                    self._trade_start_cancelled = True
+                    callback_state = getattr(trader, "_native_callback_thread_state", None)
+                    if getattr(callback_state, "depth", 0) > 0:
+                        callback_thread_stop = True
+                        should_drain_state = self._queue_trade_state_locked(
+                            ConnectionState.ERROR
+                        )
+                    elif type(trader) is not ctp_client.TraderClient:
+                        stop_capability_unavailable = True
+                        should_drain_state = self._queue_trade_state_locked(
+                            ConnectionState.ERROR
+                        )
+                    else:
+                        # Claim the attempt before any client property access.
+                        # This avoids nesting the stream lifecycle lock with
+                        # TraderClient's query-state lock and fences all other
+                        # disconnect callers while receipt capabilities are
+                        # inspected outside this lock.
+                        self._trade_stop_attempted = True
+                        should_drain_state = self._queue_trade_state_locked(
+                            ConnectionState.ERROR
+                        )
+
+        if should_drain_state:
+            self._drain_trade_state_notifications()
+        if start_in_progress:
+            raise RuntimeError("ctp_trade_start_in_progress")
+        if no_trader or borrowed_detached:
+            return
+        if callback_thread_stop:
+            raise RuntimeError("ctp_trade_stop_from_native_callback")
+        if stop_already_attempted:
+            raise RuntimeError("ctp_trade_stop_in_progress_or_uncertain")
+        if stop_capability_unavailable:
+            raise RuntimeError("ctp_trade_stop_receipt_unavailable")
+
+        # The timeout bounds receipt observation only. Provider stop may still
+        # enter synchronous native code without a wall-clock bound.
+        try:
+            attempt_before = trader.native_startup_attempt
+            stop_startup_and_wait = getattr(trader, "stop_startup_and_wait", None)
+            if (
+                type(attempt_before) is not ctp_client.CtpNativeStartupAttempt
+                or not callable(stop_startup_and_wait)
+            ):
+                raise RuntimeError("ctp_trade_stop_receipt_unavailable")
+            receipt = stop_startup_and_wait(
+                timeout=_CTP_REQUEST_FEED_STOP_TIMEOUT_SECONDS
+            )
+            attempt_after = trader.native_startup_attempt
+            if type(attempt_after) is not ctp_client.CtpNativeStartupAttempt:
+                raise RuntimeError("ctp_trade_stop_receipt_invalid")
+            if attempt_after._client_binding is not attempt_before._client_binding:
+                raise RuntimeError("ctp_trade_stop_receipt_binding_changed")
+
+            if type(receipt) is ctp_client.CtpNativeStartupStopReceipt:
+                matching_attempt = (
+                    receipt._client_binding is attempt_before._client_binding
+                    and receipt._client_binding is attempt_after._client_binding
+                    and receipt.api_attempt_id == attempt_after.api_attempt_id
+                )
+                completed_startup = (
+                    receipt.complete is True
+                    and (
+                        (
+                            receipt.outcome == "preflight_no_owner"
+                            and attempt_before.phase == "preflight_no_owner"
+                            and attempt_before.api_attempt_id is None
+                            and attempt_after.phase == "preflight_no_owner"
+                            and attempt_after.api_attempt_id is None
+                        )
+                        or (
+                            receipt.outcome == "api_created_released"
+                            and attempt_after.phase == "api_created"
+                            and type(receipt.api_attempt_id) is str
+                            and receipt.api_attempt_id == attempt_after.api_attempt_id
+                        )
+                    )
+                )
+                if not matching_attempt or not completed_startup:
+                    raise RuntimeError("ctp_trade_stop_unconfirmed")
+            elif type(receipt) is ctp_client.CtpNativeStopReceipt:
+                if (
+                    attempt_after.api_attempt_id != attempt_before.api_attempt_id
+                    or attempt_after.phase != attempt_before.phase
                 ):
-                    if getattr(self._trader, callback_name, None) == callback:
-                        setattr(self._trader, callback_name, None)
-            self._trader = None
-        self._owns_trader = False
-        self.state = ConnectionState.DISCONNECTED
+                    raise RuntimeError("ctp_trade_stop_attempt_changed")
+                generation = trader.connection_generation
+                if (
+                    receipt.complete is not True
+                    or type(receipt.connection_generation) is not int
+                    or receipt.connection_generation <= 0
+                    or receipt.connection_generation != generation
+                ):
+                    raise RuntimeError("ctp_trade_stop_unconfirmed")
+            else:
+                raise RuntimeError("ctp_trade_stop_receipt_type_invalid")
+
+            with trader._query_state_lock:
+                current_attempt = trader.native_startup_attempt
+                if (
+                    type(current_attempt) is not ctp_client.CtpNativeStartupAttempt
+                    or current_attempt.api_attempt_id != attempt_after.api_attempt_id
+                    or current_attempt.phase != attempt_after.phase
+                    or current_attempt._client_binding is not attempt_after._client_binding
+                    or trader._starting_generation is not None
+                    or trader._api is not None
+                    or trader._native_stop_in_progress is not False
+                ):
+                    raise RuntimeError("ctp_trade_stop_owner_state_unverified")
+                if type(receipt) is ctp_client.CtpNativeStopReceipt:
+                    if trader._connection_generation != receipt.connection_generation:
+                        raise RuntimeError("ctp_trade_stop_generation_changed")
+        except BaseException:
+            with self._trade_lifecycle_lock:
+                should_drain_state = self._trader is trader and self._queue_trade_state_locked(
+                    ConnectionState.ERROR
+                )
+            if should_drain_state:
+                try:
+                    self._drain_trade_state_notifications()
+                except BaseException:
+                    # Keep the original receipt/control exception.
+                    pass
+            raise
+
+        with self._trade_lifecycle_lock:
+            if self._trader is not trader or not self._owns_trader:
+                owner_changed = True
+                should_drain_state = self._queue_trade_state_locked(
+                    ConnectionState.ERROR
+                )
+            else:
+                owner_changed = False
+                self._trader = None
+                self._owns_trader = False
+                self._trade_stop_attempted = False
+                should_drain_state = self._queue_trade_state_locked(
+                    ConnectionState.DISCONNECTED
+                )
+        if should_drain_state:
+            self._drain_trade_state_notifications()
+        if owner_changed:
+            raise RuntimeError("ctp_trade_stop_owner_changed")
 
     def subscribe_topics(self, topics):
         return None

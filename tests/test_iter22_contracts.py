@@ -23,6 +23,7 @@ from bt_api_ctp.feeds.live_ctp_feed import (
     CtpRequestDataFuture,
     CtpTradeStream,
     CtpVolumeDeltaTracker,
+    _CTP_REQUEST_FEED_STOP_TIMEOUT_SECONDS,
     _get_ctp_managed_quote_v2_receipt,
 )
 from bt_api_ctp.query import QueryResult
@@ -2762,12 +2763,51 @@ def test_trade_stream_owned_trader_starts_without_join_observer(monkeypatch) -> 
         def __init__(self, *_args, **kwargs) -> None:
             self.auto_settlement_confirm = kwargs["auto_settlement_confirm"]
             self.on_order = self.on_trade = self.on_login = self.on_error = None
+            self._query_state_lock = threading.RLock()
+            self._client_binding = object()
+            self._attempt_id = None
+            self._attempt_phase = "preflight_no_owner"
+            self._starting_generation = None
+            self._api = None
+            self._native_stop_in_progress = False
+            self._connection_generation = 0
+            self._native_callback_thread_state = threading.local()
+
+        @property
+        def native_startup_attempt(self):
+            with self._query_state_lock:
+                return client_module.CtpNativeStartupAttempt(
+                    self._attempt_id, self._attempt_phase, self._client_binding
+                )
+
+        @property
+        def connection_generation(self):
+            with self._query_state_lock:
+                return self._connection_generation
 
         def start(self, **kwargs) -> None:
             starts.append(kwargs)
+            with self._query_state_lock:
+                self._attempt_id = "d" * 32
+                self._attempt_phase = "api_created"
+                self._api = object()
+                self._connection_generation = 1
+
+        def stop_startup_and_wait(self, *, timeout):
+            stops.append(timeout)
+            with self._query_state_lock:
+                self._api = None
+                return client_module.CtpNativeStopReceipt(
+                    self._connection_generation,
+                    False,
+                    True,
+                    True,
+                    False,
+                    False,
+                )
 
         def stop(self) -> None:
-            stops.append(True)
+            pytest.fail("trade stream must not use unverified stop()")
 
     monkeypatch.setattr(client_module, "TraderClient", OwnedTrader)
     stream = CtpTradeStream(
@@ -2782,7 +2822,7 @@ def test_trade_stream_owned_trader_starts_without_join_observer(monkeypatch) -> 
     # iteration 62: a Join-observed trader stop could never be proven.
     assert starts == [{"block": False, "join_observer": False}]
     stream.disconnect()
-    assert stops == [True]
+    assert stops == [_CTP_REQUEST_FEED_STOP_TIMEOUT_SECONDS]
 
 
 def test_request_feed_reuses_disconnected_td_client_instead_of_replacing_it(
