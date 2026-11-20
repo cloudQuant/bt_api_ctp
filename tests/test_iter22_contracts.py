@@ -2217,8 +2217,16 @@ def test_market_quote_clock_source_scope_is_bound_to_authenticated_session(
             assert join_observer is False  # iteration 62: market stop must be provable
             self.started = block
 
-        def stop(self) -> None:
-            self.stopped = True
+        def stop_and_wait(self, *, timeout):
+            assert timeout == 2.0
+            return client_module.CtpNativeStopReceipt(
+                connection_generation=self.connection_generation,
+                join_required=False,
+                join_completed=True,
+                native_released=True,
+                thread_alive=False,
+                timed_out=False,
+            )
 
     monkeypatch.setattr("bt_api_ctp.feeds.live_ctp_feed.ctp_client.MdClient", FakeMdClient)
     monkeypatch.setattr(
@@ -2367,8 +2375,16 @@ def test_market_stream_reconnect_advances_quote_v2_subscription_epoch(
             assert join_observer is False  # iteration 62: market stop must be provable
             self.started = block
 
-        def stop(self) -> None:
-            self.stopped = True
+        def stop_and_wait(self, *, timeout):
+            assert timeout == 2.0
+            return client_module.CtpNativeStopReceipt(
+                connection_generation=self.connection_generation,
+                join_required=False,
+                join_completed=True,
+                native_released=True,
+                thread_alive=False,
+                timed_out=False,
+            )
 
     monkeypatch.setattr("bt_api_ctp.feeds.live_ctp_feed.ctp_client.MdClient", FakeMdClient)
     stream = CtpMarketStream(
@@ -2430,8 +2446,16 @@ def test_market_stream_reconnect_fences_delayed_old_client_quotes(monkeypatch) -
             assert join_observer is False  # iteration 62: market stop must be provable
             self.started = block
 
-        def stop(self) -> None:
-            self.stopped = True
+        def stop_and_wait(self, *, timeout):
+            assert timeout == 2.0
+            return client_module.CtpNativeStopReceipt(
+                connection_generation=self.connection_generation,
+                join_required=False,
+                join_completed=True,
+                native_released=True,
+                thread_alive=False,
+                timed_out=False,
+            )
 
     def quote(total: int, second: int) -> SimpleNamespace:
         return SimpleNamespace(

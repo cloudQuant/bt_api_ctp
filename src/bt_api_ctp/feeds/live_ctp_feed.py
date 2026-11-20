@@ -2953,6 +2953,17 @@ class CtpMarketStream(BaseDataStream):
         # callbacks fenced instead of blocking disconnect on another lock.
         self._gateway_md_starting = None
         self._gateway_md_stopping = None
+        # The direct path performs subscribe/start outside the callback lock.
+        # Keep an exact client/token reservation so a close can fence that
+        # work without racing an API that has not yet been created.
+        self._legacy_md_starting = None
+        # The legacy direct path has no shared stop coordinator. Keep its
+        # exact client here from the first stop request until a complete
+        # native receipt is observed; an incomplete or raised stop is never
+        # replayed by this stream. The attempt bit distinguishes a callback
+        # reentry preflight from a stop whose outcome is already uncertain.
+        self._legacy_md_stop_owner = None
+        self._legacy_md_stop_attempted = False
         self._gateway_md_subscription_writers = 0
         self._md_client_token = 0
         # A callback closure receives this opaque capability only from
@@ -3374,6 +3385,8 @@ class CtpMarketStream(BaseDataStream):
                 or self._quote_v2_service_fail_closed
                 or expected_client is None
                 or self._md_client is not expected_client
+                or self._legacy_md_starting is not None
+                or self._legacy_md_stop_owner is not None
                 or self._quote_v2_service_recovery_stopped_client is not None
                 or (self._gateway_md_stream_binding is not None and (
                     self._gateway_md_starting is not None or self._gateway_md_stopping is not None
@@ -3434,6 +3447,8 @@ class CtpMarketStream(BaseDataStream):
                 or self._quote_v2_service_recovery_stopped_client is not expected_client
                 or self._quote_v2_service_recovery_required is not True
                 or self._quote_v2_service_fail_closed
+                or self._legacy_md_starting is not None
+                or self._legacy_md_stop_owner is not None
                 or self._md_client is not None
                 or self.state is not ConnectionState.DISCONNECTED
                 or not self.quote_v2_service_binding_matches()
@@ -3503,6 +3518,8 @@ class CtpMarketStream(BaseDataStream):
                 or self._quote_v2_service_reconnect_authorized is not False
                 or self._quote_v2_service_fail_closed is not True
                 or self._quote_v2_service_ready is not False
+                or self._legacy_md_starting is not None
+                or self._legacy_md_stop_owner is not None
                 or self._md_client is not None
                 or self.state not in (ConnectionState.ERROR, ConnectionState.DISCONNECTED)
             ):
@@ -3558,6 +3575,8 @@ class CtpMarketStream(BaseDataStream):
                 not self._quote_v2_service_readiness_enabled
                 or expected_client is None
                 or not self._confirmed_native_stop_receipt(receipt)
+                or self._legacy_md_starting is not None
+                or self._legacy_md_stop_owner is not None
                 or (self._gateway_md_stream_binding is not None and (
                     self._gateway_md_starting is not None or self._gateway_md_stopping is not None
                     or self._gateway_md_subscription_writers
@@ -3630,6 +3649,8 @@ class CtpMarketStream(BaseDataStream):
                 or self._quote_v2_service_reconnect_authorized is not False
                 or self._quote_v2_service_fail_closed is not True
                 or self._quote_v2_service_ready is not False
+                or self._legacy_md_starting is not None
+                or self._legacy_md_stop_owner is not None
                 or self._managed_quote_v2_subscription_failed
                 or self._md_client is not None
                 or self.state not in (ConnectionState.ERROR, ConnectionState.DISCONNECTED)
@@ -3688,6 +3709,12 @@ class CtpMarketStream(BaseDataStream):
     def connect(self):
         with self._md_callback_lock:
             gateway_binding = self._gateway_md_stream_binding
+            if self._legacy_md_stop_owner is not None:
+                raise RuntimeError("ctp_md_stop_in_progress_or_uncertain")
+            if self._legacy_md_starting is not None:
+                raise RuntimeError("ctp_md_start_in_progress")
+            if gateway_binding is None and self._md_client is not None:
+                raise RuntimeError("ctp_md_client_not_detached")
             if gateway_binding is not None and self._gateway_md_starting is not None:
                 raise _GatewayStreamPreflightRejection("ctp_gateway_md_start_in_progress")
             if gateway_binding is not None and self._gateway_md_subscription_writers:
@@ -3715,7 +3742,6 @@ class CtpMarketStream(BaseDataStream):
                 self._quote_v2_service_completed_request_ids.clear()
                 self._quote_v2_service_pending_addition_symbols.clear()
                 self._quote_v2_service_pending_addition_request_ids.clear()
-            self.state = ConnectionState.CONNECTING
             self._md_client_token += 1
             # The previous MdClient's callbacks retain its old client/token
             # pair and are rejected by _is_current_md_callback. Retired
@@ -3728,6 +3754,30 @@ class CtpMarketStream(BaseDataStream):
                 advance_subscription_epoch=self._has_connected_once
             )
             self._observed_client_generation = None
+            if gateway_binding is None:
+                # Reserve before the state setter: its synchronous event
+                # waker may re-enter disconnect on this same RLock.
+                self._legacy_md_starting = (None, client_token)
+            try:
+                self.state = ConnectionState.CONNECTING
+            except BaseException:
+                if gateway_binding is None:
+                    starting = self._legacy_md_starting
+                    if starting == (None, client_token):
+                        self._legacy_md_starting = None
+                        if self._md_client_token == client_token:
+                            self._md_client_token += 1
+                        self._managed_quote_v2_callback_capability = None
+                        self._managed_quote_clock_source_scope = None
+                        self._state = ConnectionState.ERROR
+                raise
+            if gateway_binding is None and (
+                self._md_client_token != client_token
+                or self._legacy_md_starting != (None, client_token)
+            ):
+                if self._legacy_md_starting == (None, client_token):
+                    self._legacy_md_starting = None
+                raise RuntimeError("ctp_md_start_cancelled")
             # Pass the opt-in only when enabled so the default construction
             # call stays exactly as before.
             md_client_options = (
@@ -3736,12 +3786,34 @@ class CtpMarketStream(BaseDataStream):
                 else {}
             )
             md_client_options.update(flow_options(self._trusted_flow))
-            client = ctp_client.MdClient(
-                self.md_front, self.broker_id, self.user_id, self.password, **md_client_options
-            )
-            if getattr(client, "trusted_flow_binding", None) != flow_binding(self._trusted_flow):
-                raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
+            try:
+                client = ctp_client.MdClient(
+                    self.md_front, self.broker_id, self.user_id, self.password,
+                    **md_client_options
+                )
+                if getattr(client, "trusted_flow_binding", None) != flow_binding(self._trusted_flow):
+                    raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
+            except BaseException:
+                if gateway_binding is None:
+                    starting = self._legacy_md_starting
+                    if starting == (None, client_token):
+                        self._legacy_md_starting = None
+                        if self._md_client_token == client_token:
+                            self._md_client_token += 1
+                        self._managed_quote_v2_callback_capability = None
+                        self._managed_quote_clock_source_scope = None
+                        self._state = ConnectionState.ERROR
+                raise
+            if gateway_binding is None and (
+                self._md_client_token != client_token
+                or self._legacy_md_starting != (None, client_token)
+            ):
+                if self._legacy_md_starting == (None, client_token):
+                    self._legacy_md_starting = None
+                raise RuntimeError("ctp_md_start_cancelled")
             self._md_client = client
+            if gateway_binding is None:
+                self._legacy_md_starting = (client, client_token)
             # Bind the callback to this concrete client and its lifecycle
             # token.  A late callback from a stopped/replaced client cannot be
             # relabelled with the current client's generation or epoch.
@@ -3804,15 +3876,41 @@ class CtpMarketStream(BaseDataStream):
                 )
             )
             instruments = list(self._quote_v2_subscription_metadata)
-            if gateway_binding is None:
-                # Preserve the existing direct/offline lifecycle until its own
-                # independently reviewed migration is selected.
+            if gateway_binding is not None:
+                self._gateway_md_starting = (client, client_token)
+
+        if gateway_binding is None:
+            try:
                 if instruments:
                     client.subscribe(instruments)
+                with self._md_callback_lock:
+                    if not self._is_current_md_callback(client, client_token):
+                        raise RuntimeError("ctp_md_start_cancelled")
+                    # From this point start may create native state even if it
+                    # raises, so the exact client remains the stop owner.
+                    self._has_connected_once = True
                 client.start(block=False, join_observer=False)
-                self._has_connected_once = True
-                return
-            self._gateway_md_starting = (client, client_token)
+                with self._md_callback_lock:
+                    if not self._is_current_md_callback(client, client_token):
+                        raise RuntimeError("ctp_md_start_cancelled")
+            except BaseException:
+                with self._md_callback_lock:
+                    if self._md_client is client:
+                        self._managed_quote_v2_callback_capability = None
+                        self._managed_quote_clock_source_scope = None
+                        self._quote_v2_service_ready = False
+                        self.state = ConnectionState.ERROR
+                raise
+            finally:
+                with self._md_callback_lock:
+                    starting = self._legacy_md_starting
+                    if (
+                        starting is not None
+                        and starting[0] is client
+                        and starting[1] == client_token
+                    ):
+                        self._legacy_md_starting = None
+            return
 
         # The client's coordinator hooks acquire the shared short mutex. Never
         # call them, subscribe or native start while holding the stream lock.
@@ -4306,6 +4404,42 @@ class CtpMarketStream(BaseDataStream):
     def disconnect(self):
         with self._md_callback_lock:
             client = self._md_client
+            if (
+                self._gateway_md_stream_binding is None
+                and self._legacy_md_starting is not None
+            ):
+                starting_client, starting_token = self._legacy_md_starting
+                if starting_client is None and client is None:
+                    # The CONNECTING state waker can re-enter before the
+                    # client constructor runs. Cancel the reservation first;
+                    # connect checks this token before constructing anything.
+                    if self._md_client_token == starting_token:
+                        self._md_client_token += 1
+                elif starting_client is not client or client is None:
+                    raise RuntimeError("ctp_md_start_owner_changed")
+                elif self._md_client_token == starting_token:
+                    self._md_client_token += 1
+                self._managed_quote_v2_callback_capability = None
+                self._managed_quote_clock_source_scope = None
+                self._quote_v2_service_ready = False
+                if self.state is not ConnectionState.ERROR:
+                    self.state = ConnectionState.ERROR
+                # No stop is attempted while start/subscribe can still create
+                # native state. The connect owner will observe the token fence
+                # and retain this client for a later first stop attempt.
+                raise RuntimeError("ctp_md_start_in_progress")
+            if (
+                self._gateway_md_stream_binding is None
+                and self._legacy_md_stop_owner is not None
+                and (
+                    self._legacy_md_stop_owner is not client
+                    or self._legacy_md_stop_attempted
+                )
+            ):
+                # Legacy stop_and_wait can enter native code synchronously.
+                # Its first attempt may have an unknown result, so neither a
+                # concurrent disconnect nor a later close may call it again.
+                raise RuntimeError("ctp_md_stop_in_progress_or_uncertain")
             if (self._gateway_md_stream_binding is not None
                     and self._gateway_md_starting is not None):
                 # Stop must not race an in-flight vendor start. Invalidate
@@ -4328,6 +4462,14 @@ class CtpMarketStream(BaseDataStream):
             if gateway_stop:
                 # Preserve exact ownership while stop is blocked or fails.
                 self._gateway_md_stopping = client
+            elif client is not None:
+                # Unlike the gateway path, the legacy stream has no separate
+                # owner to retain an uncertain stop.  Claim this exact client
+                # before leaving the lock so retries and reconnects fail
+                # closed while its synchronous native stop is in flight.
+                if self._legacy_md_stop_owner is None:
+                    self._legacy_md_stop_owner = client
+                    self._legacy_md_stop_attempted = False
             else:
                 self._md_client = None
             self._observed_client_generation = None
@@ -4337,7 +4479,11 @@ class CtpMarketStream(BaseDataStream):
             self._quote_v2_service_completed_request_ids.clear()
             self._quote_v2_service_pending_addition_symbols.clear()
             self._quote_v2_service_pending_addition_request_ids.clear()
-            self.state = ConnectionState.ERROR if gateway_stop else ConnectionState.DISCONNECTED
+            self.state = (
+                ConnectionState.ERROR
+                if gateway_stop or client is not None
+                else ConnectionState.DISCONNECTED
+            )
         if gateway_stop:
             # The no-Join stop can return before asynchronous Release.  Only
             # this exact client's receipt may establish release, and all
@@ -4359,12 +4505,78 @@ class CtpMarketStream(BaseDataStream):
                     self._md_client = None
                     self.state = ConnectionState.DISCONNECTED
         elif client is not None:
-            client.stop()
+            callback_state = getattr(client, "_native_callback_thread_state", None)
+            if getattr(callback_state, "depth", 0) > 0:
+                # A synchronous queue waker can re-enter close from inside the
+                # CTP callback. Do not ask the client to stop from its own
+                # callback stack: retain a not-yet-attempted owner so a later
+                # close after callback return can make the first stop call.
+                raise RuntimeError("ctp_md_stop_from_native_callback")
+            with self._md_callback_lock:
+                if (
+                    self._legacy_md_stop_owner is not client
+                    or self._md_client is not client
+                    or self._legacy_md_stop_attempted
+                ):
+                    self.state = ConnectionState.ERROR
+                    raise RuntimeError("ctp_md_stop_in_progress_or_uncertain")
+                self._legacy_md_stop_attempted = True
+            # The two-second receipt window gives the provider's outer SPI
+            # callback lease a chance to drain after this stream callback has
+            # returned.  It bounds receipt observation only: stop may still
+            # enter synchronous native code without a wall-clock bound.  Do
+            # not fall back to ``stop`` because its None return does not prove
+            # release.  Any exception, incomplete receipt, or identity
+            # mismatch leaves the owner and callback fence in place, and this
+            # stream will not replay it.
+            try:
+                generation = client.connection_generation
+                stop_and_wait = getattr(client, "stop_and_wait", None)
+                if not callable(stop_and_wait):
+                    raise RuntimeError("ctp_md_stop_receipt_unavailable")
+                receipt = stop_and_wait(timeout=2.0)
+                final_generation = client.connection_generation
+                if (
+                    type(generation) is not int
+                    or generation < 0
+                    or type(final_generation) is not int
+                    or final_generation != generation
+                    or not self._confirmed_native_stop_receipt(receipt)
+                    or receipt.connection_generation != generation
+                ):
+                    raise RuntimeError("ctp_md_stop_unconfirmed")
+            except BaseException:
+                # Keep a strong reference to the exact wrapper after ordinary
+                # failures and process-control exceptions alike.  No retry is
+                # made because stop may already have partially taken effect.
+                with self._md_callback_lock:
+                    if (
+                        self._legacy_md_stop_owner is client
+                        and self._md_client is client
+                    ):
+                        self.state = ConnectionState.ERROR
+                raise
+
+            with self._md_callback_lock:
+                if (
+                    self._legacy_md_stop_owner is not client
+                    or self._md_client is not client
+                ):
+                    self.state = ConnectionState.ERROR
+                    raise RuntimeError("ctp_md_stop_owner_changed")
+                self._legacy_md_stop_owner = None
+                self._legacy_md_stop_attempted = False
+                self._md_client = None
+                self.state = ConnectionState.DISCONNECTED
 
     @_gateway_market_stream_writer
     @_gateway_market_subscription_writer
     def subscribe_topics(self, topics):
         with self._md_callback_lock:
+            if self._legacy_md_starting is not None:
+                raise RuntimeError("ctp_md_start_in_progress")
+            if self._legacy_md_stop_owner is not None:
+                raise RuntimeError("ctp_md_stop_in_progress_or_uncertain")
             previous = set(self._quote_v2_subscription_metadata)
             instruments = self._register_quote_v2_topics(topics)
             if self._quote_v2_service_readiness_enabled:
@@ -4432,6 +4644,10 @@ class CtpMarketStream(BaseDataStream):
         if not requested:
             return True
         with self._md_callback_lock:
+            if self._legacy_md_starting is not None:
+                raise RuntimeError("ctp_md_start_in_progress")
+            if self._legacy_md_stop_owner is not None:
+                raise RuntimeError("ctp_md_stop_in_progress_or_uncertain")
             current = set(self._quote_v2_subscription_metadata)
             removals = requested & current
             client = self._md_client
