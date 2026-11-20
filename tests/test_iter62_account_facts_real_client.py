@@ -19,6 +19,7 @@ from typing import Any, Callable
 
 import pytest
 
+from bt_api_base.exceptions import ExchangeConnectionAlias as BtConnectionError
 from bt_api_ctp.ctp import client as client_module
 from bt_api_ctp.direct_write_provider import CtpDirectWriteProvider
 from bt_api_ctp.feeds.live_ctp_feed import CtpRequestDataFuture
@@ -309,6 +310,29 @@ def _assert_not_one_session(facts) -> None:
     assert facts.session_generation == 1 and facts.trading_day == DAY
 
 
+class _PauseBeforeSecondFeedLockAcquire:
+    """Pause final Feed state validation after the native receipt is read."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.before_second = threading.Event()
+        self.resume = threading.Event()
+        self._disconnect_acquires = 0
+
+    def __enter__(self):
+        if threading.current_thread().name == "feed-disconnect":
+            self._disconnect_acquires += 1
+            if self._disconnect_acquires == 2:
+                self.before_second.set()
+                if not self.resume.wait(5.0):
+                    raise AssertionError("final feed-lock barrier was not released")
+        self._lock.acquire()
+        return self
+
+    def __exit__(self, _exc_type, _exc, _traceback):
+        self._lock.release()
+
+
 def _before_orders(feed: CtpRequestDataFuture, action: Callable[[], None]) -> None:
     """Run ``action`` once, after the position query returned and before the
     order query starts (another owner acting on the feed between two queries)."""
@@ -398,6 +422,54 @@ def test_feed_reconnected_to_a_new_client_between_queries_is_not_one_session(nat
     assert _session(feed.trader_client) == (7, 19, DAY, 1)  # generation reads back equal
     assert first.requests[-1] == "positions"
     assert second.requests == ["authenticate", "login", "orders", "trades", "account"]
+
+
+def test_feed_keeps_owner_if_same_client_restarts_after_stop_receipt(native):
+    """Do not retire a client restarted before Feed detach linearizes."""
+
+    old_api = _FakeTraderApi([(7, 19, DAY)])
+    native.append(old_api)
+    feed = _feed()
+    feed.connect()
+    trader = feed.trader_client
+    old_attempt = trader.native_startup_attempt
+    old_generation = trader.connection_generation
+    feed._connect_lock = _PauseBeforeSecondFeedLockAcquire()
+    disconnect_errors: list[BaseException] = []
+
+    def disconnect_in_thread():
+        try:
+            feed.disconnect()
+        except BaseException as exc:
+            disconnect_errors.append(exc)
+
+    thread = threading.Thread(target=disconnect_in_thread, name="feed-disconnect")
+    thread.start()
+    assert feed._connect_lock.before_second.wait(5.0)
+    assert old_api.released.is_set()
+
+    class NotYetConnectedFakeTraderApi(_FakeTraderApi):
+        def Init(self) -> None:
+            # Hold the new API before OnFrontConnected advances the generation.
+            return None
+
+    new_api = NotYetConnectedFakeTraderApi([(8, 20, DAY)])
+    native.append(new_api)
+    trader.start(block=False, join_observer=False)
+    new_attempt = trader.native_startup_attempt
+    assert new_attempt.api_attempt_id != old_attempt.api_attempt_id
+    assert trader.connection_generation == old_generation == 1
+    assert trader._api is new_api
+
+    feed._connect_lock.resume.set()
+    thread.join(timeout=3.0)
+
+    assert not thread.is_alive()
+    assert len(disconnect_errors) == 1
+    assert type(disconnect_errors[0]) is BtConnectionError
+    assert feed.trader_client is trader
+    assert feed._native_stop_pending is True
+    assert trader._api is new_api
 
 
 def test_feed_rebound_while_the_old_session_lives_on_is_not_one_session(native):

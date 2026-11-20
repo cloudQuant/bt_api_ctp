@@ -60,6 +60,9 @@ from bt_api_ctp.trusted_flow import flow_binding, flow_options, trusted_flow
 _CTP_MONOTONIC_NS = time.monotonic_ns
 _CTP_MONOTONIC_CLOCK_SOURCE = time.get_clock_info("monotonic").implementation
 _MAX_CTP_QUOTE_V2_RETIRED_SYMBOLS = 1_024
+# This bounds the receipt API's observation wait.  Synchronous native stop
+# work before that wait is not guaranteed to finish within this duration.
+_CTP_REQUEST_FEED_STOP_TIMEOUT_SECONDS = 2.0
 _CTP_RUNTIME_FEED_BINDING_SEAL = object()
 
 
@@ -482,6 +485,7 @@ def _attach_runtime_owned_ctp_request_feed(feed: object, runtime: object) -> Non
     # fields only bind identity; they do not confer permission to write.
     if (
         feed._trader is not None
+        or feed._native_stop_pending is not False
         or feed._connected is not False
         or feed._managed_runtime_binding is not None
         or feed._execution_gate_capability is not None
@@ -504,6 +508,7 @@ def _attach_runtime_owned_ctp_request_feed(feed: object, runtime: object) -> Non
     with feed._connect_lock:
         if (
             feed._trader is not None
+            or feed._native_stop_pending is not False
             or feed._connected is not False
             or feed._managed_runtime_binding is not None
         ):
@@ -1249,6 +1254,8 @@ class CtpRequestData(Feed):
         self.request_logger = get_logger("ctp_feed")
         self._trader = None
         self._connect_lock = threading.Lock()
+        self._disconnect_lock = threading.Lock()
+        self._native_stop_pending = False
         self._gateway_return_buffer = None
         self._connected = False
         self._connect_timeout = resolved_kwargs.get("connect_timeout", 15)
@@ -1276,6 +1283,7 @@ class CtpRequestData(Feed):
         from bt_api_ctp.gateway_return_buffer import CtpGatewayReturnBuffer
         with self._connect_lock:
             if (type(buffer) is not CtpGatewayReturnBuffer or self._trader is not None
+                    or self._native_stop_pending is not False
                     or buffer._broker_id != self._execution_bound_broker_id
                     or buffer._investor_id != self._execution_bound_user_id
                     or self._connected is not False or self._managed_runtime_binding is not None
@@ -1744,6 +1752,10 @@ class CtpRequestData(Feed):
         self._ensure_connected()
 
     def _ensure_connected(self):
+        with self._connect_lock:
+            stop_pending = self._native_stop_pending
+        if stop_pending:
+            raise BtConnectionError("CTP", "native stop remains unverified")
         self._ensure_read_only_connection_safe()
         if self._trader is None or not self._trader.is_read_only_ready:
             self.connect()
@@ -1760,6 +1772,9 @@ class CtpRequestData(Feed):
 
     def connect(self):
         with self._connect_lock:
+            if self._native_stop_pending:
+                self._gateway_connect_failure_detail = "NATIVE_STOP_UNCONFIRMED"
+                raise BtConnectionError("CTP", "native stop remains unverified")
             self._gateway_connect_failure_detail = "UNKNOWN"
             try:
                 self._ensure_read_only_connection_safe()
@@ -1831,8 +1846,9 @@ class CtpRequestData(Feed):
                 # one that fails or stops before Init releases at once.
                 try:
                     trader.start(block=False, join_observer=False)
-                except Exception:
+                except BaseException:
                     self._gateway_connect_failure_detail = "NATIVE_START_FAILED"
+                    self._native_stop_pending = True
                     raise
             if getattr(trader, "is_read_only_ready", False):
                 self._connected = True
@@ -1853,21 +1869,168 @@ class CtpRequestData(Feed):
     def disconnect(self):
         with self._connect_lock:
             trader = self._trader
-            self._trader = None
             capability = self._execution_gate_capability
             managed_binding = self._managed_runtime_binding
-        if managed_binding is not None:
-            # The execution runtime owns this client and its native lifecycle.
-            # A Feed disconnect only detaches this Feed's view; it must not
-            # disarm or stop the shared client.
             self._connected = False
-            return
-        if trader is not None:
+            if managed_binding is not None:
+                # The execution runtime owns this client and its native
+                # lifecycle. A Feed disconnect only detaches its view; it
+                # must not disarm or stop the shared client.
+                self._trader = None
+                self._native_stop_pending = False
+                return
+            if trader is None:
+                if self._native_stop_pending:
+                    raise BtConnectionError("CTP", "native stop owner is unavailable")
+                return
+
+            # Claim the single stop attempt atomically with observing the
+            # current owner. Other disconnect callers fail closed instead of
+            # racing it, and connect() cannot install a later generation in
+            # the gap between owner lookup and the stop fence.
+            if self._trader is not trader:
+                raise BtConnectionError("CTP", "native stop owner changed")
+            self._native_stop_pending = True
+            if not self._disconnect_lock.acquire(blocking=False):
+                raise BtConnectionError("CTP", "native stop is already in progress")
+
+        try:
             if capability is not None:
                 with suppress(Exception):
-                    trader.disarm_execution_gate(capability, "ctp_execution_gate_feed_disconnected")
-            trader.stop()
-        self._connected = False
+                    trader.disarm_execution_gate(
+                        capability, "ctp_execution_gate_feed_disconnected"
+                    )
+
+            if type(trader) is not ctp_client.TraderClient:
+                raise BtConnectionError("CTP", "native stop receipt unavailable")
+            try:
+                stop_and_wait = getattr(trader, "stop_startup_and_wait", None)
+                attempt_before = getattr(trader, "native_startup_attempt", None)
+            except Exception:
+                raise BtConnectionError(
+                    "CTP", "native stop receipt unavailable"
+                ) from None
+            if (
+                not callable(stop_and_wait)
+                or type(attempt_before) is not ctp_client.CtpNativeStartupAttempt
+            ):
+                raise BtConnectionError("CTP", "native stop receipt unavailable")
+
+            try:
+                receipt = stop_and_wait(
+                    timeout=_CTP_REQUEST_FEED_STOP_TIMEOUT_SECONDS
+                )
+                attempt_after = trader.native_startup_attempt
+            except Exception:
+                raise BtConnectionError(
+                    "CTP", "native stop receipt remains unverified"
+                ) from None
+
+            if type(attempt_after) is not ctp_client.CtpNativeStartupAttempt:
+                raise BtConnectionError("CTP", "native stop receipt is invalid")
+            if (
+                attempt_after._client_binding is not attempt_before._client_binding
+            ):
+                raise BtConnectionError("CTP", "native stop receipt binding changed")
+
+            if type(receipt) is ctp_client.CtpNativeStartupStopReceipt:
+                matching_attempt = (
+                    receipt._client_binding is attempt_before._client_binding
+                    and receipt._client_binding is attempt_after._client_binding
+                    and receipt.api_attempt_id == attempt_after.api_attempt_id
+                )
+                completed_startup = (
+                    receipt.complete is True
+                    and (
+                        (
+                            receipt.outcome == "preflight_no_owner"
+                            and attempt_before.phase == "preflight_no_owner"
+                            and attempt_before.api_attempt_id is None
+                            and attempt_after.phase == "preflight_no_owner"
+                            and attempt_after.api_attempt_id is None
+                        )
+                        or (
+                            receipt.outcome == "api_created_released"
+                            and attempt_after.phase == "api_created"
+                            and type(receipt.api_attempt_id) is str
+                            and receipt.api_attempt_id == attempt_after.api_attempt_id
+                        )
+                    )
+                )
+                if not matching_attempt or not completed_startup:
+                    raise BtConnectionError(
+                        "CTP", "native startup stop receipt is unverified"
+                    )
+            elif type(receipt) is ctp_client.CtpNativeStopReceipt:
+                if (
+                    attempt_after.api_attempt_id != attempt_before.api_attempt_id
+                    or attempt_after.phase != attempt_before.phase
+                ):
+                    raise BtConnectionError(
+                        "CTP", "native stop attempt changed during receipt"
+                    )
+                try:
+                    current_generation = trader.connection_generation
+                except Exception:
+                    raise BtConnectionError(
+                        "CTP", "native stop generation is unverified"
+                    ) from None
+                if (
+                    receipt.complete is not True
+                    or type(receipt.connection_generation) is not int
+                    or receipt.connection_generation <= 0
+                    or receipt.connection_generation != current_generation
+                ):
+                    raise BtConnectionError(
+                        "CTP", "native stop receipt is unverified"
+                    )
+            else:
+                raise BtConnectionError("CTP", "native stop receipt type is invalid")
+
+            with self._connect_lock:
+                if self._trader is not trader:
+                    raise BtConnectionError("CTP", "native stop owner changed")
+                try:
+                    client_lock = trader._query_state_lock
+                    with client_lock:
+                        current_attempt = trader.native_startup_attempt
+                        if (
+                            type(current_attempt)
+                            is not ctp_client.CtpNativeStartupAttempt
+                            or current_attempt.api_attempt_id
+                            != attempt_after.api_attempt_id
+                            or current_attempt.phase != attempt_after.phase
+                            or current_attempt._client_binding
+                            is not attempt_after._client_binding
+                            or trader._starting_generation is not None
+                            or trader._api is not None
+                            or trader._native_stop_in_progress is not False
+                        ):
+                            raise BtConnectionError(
+                                "CTP", "native stop owner changed after receipt"
+                            )
+                        if type(receipt) is ctp_client.CtpNativeStopReceipt:
+                            if (
+                                current_attempt.api_attempt_id
+                                != attempt_before.api_attempt_id
+                                or current_attempt.phase != attempt_before.phase
+                                or trader._connection_generation
+                                != receipt.connection_generation
+                            ):
+                                raise BtConnectionError(
+                                    "CTP", "native stop attempt changed after receipt"
+                                )
+                        self._trader = None
+                        self._native_stop_pending = False
+                        self._connected = False
+                except BtConnectionError:
+                    raise
+                except Exception:
+                    raise BtConnectionError(
+                        "CTP", "native stop owner state is unverified"
+                    ) from None
+        finally:
+            self._disconnect_lock.release()
 
     def _make_request_data(
         self, data_list, request_type, symbol_name=None, extra_data=None, status=True
