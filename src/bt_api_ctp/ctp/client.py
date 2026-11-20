@@ -4465,6 +4465,16 @@ class OneShotMdDiagnosticClient(MdClient):
 # ===========================================================================
 
 
+def _error_capture_scoped(callback):
+    """Finish captured error leases even if later handler work fails."""
+    @wraps(callback)
+    def scoped(owner, *args, **kwargs):
+        client = owner._c if isinstance(owner, _TraderSpi) else owner
+        with client._error_capture_scope():
+            return callback(owner, *args, **kwargs)
+    return scoped
+
+
 def _fence_trader_spi_callback(callback):
     is_trade_return = callback.__name__ == "OnRtnTrade"
     return_callbacks = {
@@ -5066,6 +5076,7 @@ class _TraderSpi(CThostFtdcTraderSpi):
             self._c._on_front_disconnected(nReason)
 
     @_fence_trader_spi_callback
+    @_error_capture_scoped
     def OnRspAuthenticate(self, pRspAuthenticateField, pRspInfo, nRequestID, bIsLast):
         error_callback = None
         login_submission = None
@@ -5092,7 +5103,7 @@ class _TraderSpi(CThostFtdcTraderSpi):
                 self._c._login_identity_observation = None
                 self._c._trading_day = ""
                 self._c._last_session_error = _snapshot_ctp_field(pRspInfo)
-                error_callback = self._c.on_error
+                error_callback = self._c._capture_error_callback_locked(pRspInfo, self._c.on_error)
                 auth_failed = True
                 # Only "not ready" codes; a client-authentication refusal
                 # (63, 4060, ...) is never repeated on the same link.
@@ -5122,6 +5133,7 @@ class _TraderSpi(CThostFtdcTraderSpi):
         self._c._submit_user_login(api, generation, request_id, field)
 
     @_fence_trader_spi_callback
+    @_error_capture_scoped
     def OnRspUserLogin(self, pRspUserLogin, pRspInfo, nRequestID, bIsLast):
         login_callback = None
         error_callback = None
@@ -5234,9 +5246,11 @@ class _TraderSpi(CThostFtdcTraderSpi):
                     "error": "login_identity_rejected",
                     "reason": failure_reason,
                 }
-                error_callback = self._c.on_error
-                if error_callback is not None and error_id == 0:
+                candidate = self._c.on_error
+                error_callback = self._c._capture_error_callback_locked(error_info, candidate)
+                if candidate is not None and error_id == 0:
                     error_info = _TraderLoginError(ErrorID=-1, ErrorMsg=failure_reason)
+                    self._c._replace_current_error_capture_field_locked(error_info)
                 # Retried on the same link only when the front is not ready:
                 # a "not ready" venue code, an invalid trading day, or an empty
                 # identity field.  A response naming another broker/user and
@@ -5290,6 +5304,7 @@ class _TraderSpi(CThostFtdcTraderSpi):
         return value if type(value) is str and value else None
 
     @_fence_trader_spi_callback
+    @_error_capture_scoped
     def OnRspSettlementInfoConfirm(self, pSettlementInfoConfirm, pRspInfo, nRequestID, bIsLast):
         error_callback = None
         with self._c._gateway_td_connection_change(), self._c._query_state_lock:
@@ -5313,7 +5328,7 @@ class _TraderSpi(CThostFtdcTraderSpi):
                 self._c._ready = False
                 self._c._settlement_readback_verified = False
                 self._c._last_session_error = _snapshot_ctp_field(pRspInfo)
-                error_callback = self._c.on_error
+                error_callback = self._c._capture_error_callback_locked(pRspInfo, self._c.on_error)
             self._c._settlement_done.set()
         if error_callback is not None:
             error_callback(pRspInfo)
@@ -5622,6 +5637,50 @@ class _OrderTradeCaptureRegistration:
         self.failed: dict[object, tuple[Any, Any]] = {}
 
 
+_ERROR_CAPTURE_CUSTODY_LOCK = threading.Lock()
+_ERROR_CAPTURE_CUSTODY: set[Any] = set()
+
+
+@dataclass(frozen=True)
+class _ErrorCaptureStatus:
+    """A local error-capture observation, not a producer-stop receipt."""
+    sealed: bool
+    captured: int
+    completed: int
+    pending: int
+    failed: int
+    conflict: bool
+
+    @property
+    def complete(self) -> bool:
+        return self.sealed and not self.conflict and self.pending == 0 and self.failed == 0
+
+
+class _ErrorCaptureRegistration:
+    def __init__(self, client: Any, callback: Callable[..., Any]):
+        self.client = client
+        self.token = object()
+        self.callback = callback
+        self.sealed = False
+        self.conflict = False
+        self.captured = 0
+        self.completed = 0
+        self.pending: dict[object, tuple[Any, Any]] = {}
+        self.failed: dict[object, tuple[Any, Any]] = {}
+
+
+def _retain_error_capture(registration: Any) -> None:
+    with _ERROR_CAPTURE_CUSTODY_LOCK:
+        _ERROR_CAPTURE_CUSTODY.add(registration)
+
+
+def _release_error_capture_if_complete(registration: Any) -> None:
+    if (registration.sealed and not registration.conflict
+            and not registration.pending and not registration.failed):
+        with _ERROR_CAPTURE_CUSTODY_LOCK:
+            _ERROR_CAPTURE_CUSTODY.discard(registration)
+
+
 class TraderClient:
     """交易客户端封装
 
@@ -5773,6 +5832,9 @@ class TraderClient:
         self._query_state_lock = threading.RLock()
         self._order_trade_capture_registration: _OrderTradeCaptureRegistration | None = None
         self._legacy_order_callback_inflight = 0
+        self._error_capture_registration: _ErrorCaptureRegistration | None = None
+        self._legacy_error_callback_inflight = 0
+        self._error_capture_local = threading.local()
         self._gateway_return_buffer = None
         self._gateway_return_environment = None
         self._query_history: dict[int, _QueryAccumulator] = {}
@@ -9858,6 +9920,111 @@ class TraderClient:
         payload.update(extra)
         return payload
 
+    def _register_error_capture(self, *, on_error: Callable[..., Any]) -> object:
+        """Register a private local error-capture observer, not a stop proof."""
+        if not callable(on_error):
+            raise ValueError("ctp_error_capture_callback_invalid")
+        with self._query_state_lock:
+            if (self._error_capture_registration is not None
+                    or self._legacy_error_callback_inflight != 0
+                    or self.on_error is not None):
+                raise RuntimeError("ctp_error_capture_slot_unavailable")
+            registration = _ErrorCaptureRegistration(self, on_error)
+            _retain_error_capture(registration)
+            self._error_capture_registration = registration
+            self.on_error = on_error
+            return registration.token
+
+    def _error_capture_status(self, token: object) -> _ErrorCaptureStatus:
+        with self._query_state_lock:
+            registration = self._error_capture_registration
+            if registration is None or token is not registration.token:
+                raise ValueError("ctp_error_capture_registration_invalid")
+            expected = None if registration.sealed else registration.callback
+            if self.on_error is not expected:
+                registration.conflict = True
+            if registration.conflict:
+                _retain_error_capture(registration)
+            _release_error_capture_if_complete(registration)
+            return _ErrorCaptureStatus(
+                registration.sealed, registration.captured, registration.completed,
+                len(registration.pending), len(registration.failed), registration.conflict,
+            )
+
+    def _seal_error_capture(self, token: object) -> _ErrorCaptureStatus:
+        with self._query_state_lock:
+            registration = self._error_capture_registration
+            if registration is None or token is not registration.token:
+                raise ValueError("ctp_error_capture_registration_invalid")
+            if not registration.sealed:
+                if self.on_error is not registration.callback:
+                    registration.conflict = True
+                if self.on_error is registration.callback:
+                    self.on_error = None
+                registration.sealed = True
+            return self._error_capture_status(token)
+
+    @contextmanager
+    def _error_capture_scope(self):
+        stack = getattr(self._error_capture_local, "stack", None)
+        if stack is None:
+            stack = []
+            self._error_capture_local.stack = stack
+        captured = []
+        stack.append(captured)
+        succeeded = False
+        try:
+            yield
+            succeeded = True
+        finally:
+            stack.pop()
+            for registration, lease, pending in captured:
+                if not pending:
+                    continue
+                with self._query_state_lock:
+                    entry = registration.pending.pop(lease)
+                    if succeeded:
+                        registration.completed += 1
+                    else:
+                        registration.failed[lease] = entry
+                    expected = None if registration.sealed else registration.callback
+                    if self.on_error is not expected:
+                        registration.conflict = True
+                        _retain_error_capture(registration)
+                    _release_error_capture_if_complete(registration)
+
+    def _capture_error_callback_locked(self, field: Any, callback: Any):
+        registration = self._error_capture_registration
+        if registration is None:
+            return callback
+        if registration.sealed and self.on_error is None:
+            return None
+        if (self.on_error is not registration.callback
+                or callback is not registration.callback or registration.sealed):
+            registration.conflict = True
+        lease = object()
+        registration.captured += 1
+        stack = getattr(self._error_capture_local, "stack", None)
+        if registration.conflict or not stack:
+            _retain_error_capture(registration)
+            registration.failed[lease] = (registration.callback, field)
+            if stack:
+                stack[-1].append((registration, lease, False))
+            return None
+        registration.pending[lease] = (registration.callback, field)
+        stack[-1].append((registration, lease, True))
+        return registration.callback
+
+    def _replace_current_error_capture_field_locked(self, field: Any) -> None:
+        """Record the synthesized login error actually passed to the callback."""
+        stack = getattr(self._error_capture_local, "stack", None)
+        if not stack or not stack[-1]:
+            return
+        registration, lease, pending = stack[-1][-1]
+        entries = registration.pending if pending else registration.failed
+        callback, _previous = entries[lease]
+        entries[lease] = (callback, field)
+
     def _register_order_trade_capture(
         self, *, on_order: Callable[..., Any], on_trade: Callable[..., Any]
     ) -> object:
@@ -10006,6 +10173,7 @@ class TraderClient:
         finally:
             self._finish_order_trade_capture(capture, succeeded=succeeded)
 
+    @_error_capture_scoped
     def _handle_order_action_callback(
         self,
         *,
@@ -10158,7 +10326,10 @@ class TraderClient:
                 "field": _snapshot_ctp_field(field),
             }
             self._error_events.put(error_payload)
-            error_callback = self.on_error if rsp_info is not None else None
+            error_callback = (
+                self._capture_error_callback_locked(rsp_info, self.on_error)
+                if rsp_info is not None else None
+            )
         if error_callback is not None:
             error_callback(rsp_info)
 
@@ -14197,6 +14368,7 @@ class TraderClient:
         finally:
             self._finish_order_trade_capture(capture, succeeded=succeeded)
 
+    @_error_capture_scoped
     def _push_error_event(self, event_type, rsp_info=None, field=None, request_id=None) -> None:
         payload = {
             "event": event_type,
@@ -14206,8 +14378,24 @@ class TraderClient:
             "field": _snapshot_ctp_field(field),
         }
         self._error_events.put(payload)
-        if self.on_error and rsp_info is not None:
-            self.on_error(rsp_info)
+        with self._query_state_lock:
+            legacy = self._error_capture_registration is None
+            if legacy:
+                self._legacy_error_callback_inflight += 1
+            else:
+                callback = (
+                    self._capture_error_callback_locked(rsp_info, self.on_error)
+                    if rsp_info is not None else None
+                )
+        if legacy:
+            try:
+                if self.on_error and rsp_info is not None:
+                    self.on_error(rsp_info)
+            finally:
+                with self._query_state_lock:
+                    self._legacy_error_callback_inflight -= 1
+        elif callback is not None:
+            callback(rsp_info)
 
     @property
     def api(self):
