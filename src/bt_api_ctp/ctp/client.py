@@ -4475,6 +4475,15 @@ def _error_capture_scoped(callback):
     return scoped
 
 
+def _direct_login_capture_scoped(callback):
+    """Track direct login capture until the original callback actually returns."""
+    @wraps(callback)
+    def scoped(spi, *args, **kwargs):
+        with spi._c._direct_login_capture_scope():
+            return callback(spi, *args, **kwargs)
+    return scoped
+
+
 def _fence_trader_spi_callback(callback):
     is_trade_return = callback.__name__ == "OnRtnTrade"
     return_callbacks = {
@@ -5134,6 +5143,7 @@ class _TraderSpi(CThostFtdcTraderSpi):
 
     @_fence_trader_spi_callback
     @_error_capture_scoped
+    @_direct_login_capture_scoped
     def OnRspUserLogin(self, pRspUserLogin, pRspInfo, nRequestID, bIsLast):
         login_callback = None
         error_callback = None
@@ -5236,7 +5246,9 @@ class _TraderSpi(CThostFtdcTraderSpi):
                 # Keeping the logged-in session read-only remains sufficient
                 # for account, position, instrument and quote discovery.
                 self._c._settlement_state = "not_requested"
-                login_callback = self._c.on_login
+                login_callback = self._c._capture_direct_login_locked(
+                    self, pRspUserLogin, self._c.on_login
+                )
             else:
                 self._c._login_state = "failed"
                 self._c._login_identity_observation = None
@@ -5291,7 +5303,10 @@ class _TraderSpi(CThostFtdcTraderSpi):
             ingress = self._c._callback_ingress
             if ingress is None:
                 login_callback(pRspUserLogin)
+                self._c._mark_direct_login_capture_delivered()
             else:
+                if self._c._current_direct_login_capture_pending():
+                    raise RuntimeError("ctp_direct_login_capture_ingress_changed")
                 with self._c._query_state_lock:
                     ingress.pending_login_callback = (login_callback, pRspUserLogin)
         if error_callback is not None:
@@ -5681,6 +5696,60 @@ def _release_error_capture_if_complete(registration: Any) -> None:
             _ERROR_CAPTURE_CUSTODY.discard(registration)
 
 
+_DIRECT_LOGIN_CAPTURE_CUSTODY_LOCK = threading.Lock()
+_DIRECT_LOGIN_CAPTURE_CUSTODY: set[Any] = set()
+
+
+@dataclass(frozen=True)
+class _DirectLoginCaptureSource:
+    client: Any
+    spi: Any
+    native_api: Any
+    connection_generation: int
+    native_api_generation: int
+    login_observation: Any
+
+
+@dataclass(frozen=True)
+class _DirectLoginCaptureStatus:
+    """Local callback capture only; not a native producer-stop receipt."""
+    sealed: bool
+    captured: int
+    completed: int
+    pending: int
+    failed: int
+    conflict: bool
+
+    @property
+    def complete(self) -> bool:
+        return self.sealed and not self.conflict and self.pending == 0 and self.failed == 0
+
+
+class _DirectLoginCaptureRegistration:
+    def __init__(self, client: Any, callback: Callable[..., Any]):
+        self.client = client
+        self.token = object()
+        self.callback = callback
+        self.sealed = False
+        self.conflict = False
+        self.captured = 0
+        self.completed = 0
+        self.pending: dict[object, tuple[Any, Any, Any, bool]] = {}
+        self.failed: dict[object, tuple[Any, Any, Any]] = {}
+
+
+def _retain_direct_login_capture(registration: Any) -> None:
+    with _DIRECT_LOGIN_CAPTURE_CUSTODY_LOCK:
+        _DIRECT_LOGIN_CAPTURE_CUSTODY.add(registration)
+
+
+def _release_direct_login_capture_if_complete(registration: Any) -> None:
+    if (registration.sealed and not registration.conflict
+            and not registration.pending and not registration.failed):
+        with _DIRECT_LOGIN_CAPTURE_CUSTODY_LOCK:
+            _DIRECT_LOGIN_CAPTURE_CUSTODY.discard(registration)
+
+
 class TraderClient:
     """交易客户端封装
 
@@ -5835,6 +5904,8 @@ class TraderClient:
         self._error_capture_registration: _ErrorCaptureRegistration | None = None
         self._legacy_error_callback_inflight = 0
         self._error_capture_local = threading.local()
+        self._direct_login_capture_registration: _DirectLoginCaptureRegistration | None = None
+        self._direct_login_capture_local = threading.local()
         self._gateway_return_buffer = None
         self._gateway_return_environment = None
         self._query_history: dict[int, _QueryAccumulator] = {}
@@ -6127,6 +6198,8 @@ class TraderClient:
             raise CtpExecutionGateError("ctp_callback_ingress_binding_invalid")
 
         with self._query_state_lock:
+            if self._direct_login_capture_registration is not None:
+                raise CtpExecutionGateError("ctp_callback_ingress_direct_login_capture_present")
             if self._callback_ingress is not None:
                 raise CtpExecutionGateError("ctp_callback_ingress_already_installed")
             if (
@@ -9919,6 +9992,125 @@ class TraderClient:
         payload["_connection_generation"] = self._connection_generation
         payload.update(extra)
         return payload
+
+    def _register_direct_login_capture(self, *, on_login: Callable[..., Any]) -> object:
+        """Capture direct login callbacks only; managed ingress is excluded."""
+        if not callable(on_login):
+            raise ValueError("ctp_direct_login_capture_callback_invalid")
+        with self._query_state_lock:
+            if (self._direct_login_capture_registration is not None
+                    or self._callback_ingress is not None or self.on_login is not None):
+                raise RuntimeError("ctp_direct_login_capture_slot_unavailable")
+            registration = _DirectLoginCaptureRegistration(self, on_login)
+            _retain_direct_login_capture(registration)
+            self._direct_login_capture_registration = registration
+            self.on_login = on_login
+            return registration.token
+
+    def _direct_login_capture_status(self, token: object) -> _DirectLoginCaptureStatus:
+        with self._query_state_lock:
+            registration = self._direct_login_capture_registration
+            if registration is None or token is not registration.token:
+                raise ValueError("ctp_direct_login_capture_registration_invalid")
+            expected = None if registration.sealed else registration.callback
+            if self.on_login is not expected or self._callback_ingress is not None:
+                registration.conflict = True
+            if registration.conflict:
+                _retain_direct_login_capture(registration)
+            _release_direct_login_capture_if_complete(registration)
+            return _DirectLoginCaptureStatus(
+                registration.sealed, registration.captured, registration.completed,
+                len(registration.pending), len(registration.failed), registration.conflict,
+            )
+
+    def _seal_direct_login_capture(self, token: object) -> _DirectLoginCaptureStatus:
+        with self._query_state_lock:
+            registration = self._direct_login_capture_registration
+            if registration is None or token is not registration.token:
+                raise ValueError("ctp_direct_login_capture_registration_invalid")
+            if not registration.sealed:
+                if self.on_login is not registration.callback or self._callback_ingress is not None:
+                    registration.conflict = True
+                if self.on_login is registration.callback:
+                    self.on_login = None
+                registration.sealed = True
+            return self._direct_login_capture_status(token)
+
+    @contextmanager
+    def _direct_login_capture_scope(self):
+        stack = getattr(self._direct_login_capture_local, "stack", None)
+        if stack is None:
+            stack = []
+            self._direct_login_capture_local.stack = stack
+        captured = []
+        stack.append(captured)
+        succeeded = False
+        try:
+            yield
+            succeeded = True
+        finally:
+            stack.pop()
+            for registration, lease in captured:
+                with self._query_state_lock:
+                    callback, field, source, delivered = registration.pending.pop(lease)
+                    expected = None if registration.sealed else registration.callback
+                    source_changed = (
+                        self._connection_generation != source.connection_generation
+                        or self._native_api_generation != source.native_api_generation
+                        or self._login_identity_observation is not source.login_observation
+                        or (source.native_api is not None and (
+                            self._api is not source.native_api or self._spi is not source.spi
+                        ))
+                    )
+                    changed = (
+                        self.on_login is not expected or self._callback_ingress is not None
+                        or source_changed
+                    )
+                    if changed:
+                        registration.conflict = True
+                        _retain_direct_login_capture(registration)
+                    if succeeded and delivered and not changed:
+                        registration.completed += 1
+                    else:
+                        registration.failed[lease] = (callback, field, source)
+                    _release_direct_login_capture_if_complete(registration)
+
+    def _capture_direct_login_locked(self, spi: Any, field: Any, callback: Any):
+        registration = self._direct_login_capture_registration
+        if registration is None:
+            return callback
+        if registration.sealed and self.on_login is None and self._callback_ingress is None:
+            return None
+        source = _DirectLoginCaptureSource(
+            self, spi, spi._native_api, self._connection_generation,
+            self._native_api_generation, self._login_identity_observation,
+        )
+        if (registration.sealed or self.on_login is not registration.callback
+                or callback is not registration.callback or self._callback_ingress is not None):
+            registration.conflict = True
+        lease = object()
+        registration.captured += 1
+        stack = getattr(self._direct_login_capture_local, "stack", None)
+        if registration.conflict or not stack:
+            _retain_direct_login_capture(registration)
+            registration.failed[lease] = (registration.callback, field, source)
+            return None
+        registration.pending[lease] = (registration.callback, field, source, False)
+        stack[-1].append((registration, lease))
+        return registration.callback
+
+    def _current_direct_login_capture_pending(self) -> bool:
+        stack = getattr(self._direct_login_capture_local, "stack", None)
+        return bool(stack and stack[-1])
+
+    def _mark_direct_login_capture_delivered(self) -> None:
+        stack = getattr(self._direct_login_capture_local, "stack", None)
+        if not stack or not stack[-1]:
+            return
+        registration, lease = stack[-1][-1]
+        with self._query_state_lock:
+            callback, field, source, _delivered = registration.pending[lease]
+            registration.pending[lease] = (callback, field, source, True)
 
     def _register_error_capture(self, *, on_error: Callable[..., Any]) -> object:
         """Register a private local error-capture observer, not a stop proof."""
