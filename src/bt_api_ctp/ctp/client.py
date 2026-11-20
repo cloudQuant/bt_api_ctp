@@ -5572,6 +5572,56 @@ def _validate_explicit_ctp_front(front: Any) -> None:
         raise ValueError("invalid configured CTP front")
 
 
+# Keep an opt-in capture owner alive while its outcome remains uncertain.
+# The only lock order is the owning Trader's query lock followed by this lock.
+_ORDER_TRADE_CAPTURE_CUSTODY_LOCK = threading.Lock()
+_ORDER_TRADE_CAPTURE_CUSTODY: set[Any] = set()
+
+
+def _retain_order_trade_capture(registration: Any) -> None:
+    with _ORDER_TRADE_CAPTURE_CUSTODY_LOCK:
+        _ORDER_TRADE_CAPTURE_CUSTODY.add(registration)
+
+
+def _release_order_trade_capture_if_complete(registration: Any) -> None:
+    if (registration.sealed and not registration.conflict
+            and not registration.pending and not registration.failed):
+        with _ORDER_TRADE_CAPTURE_CUSTODY_LOCK:
+            _ORDER_TRADE_CAPTURE_CUSTODY.discard(registration)
+
+
+@dataclass(frozen=True)
+class _OrderTradeCaptureStatus:
+    """Local capture observation, not a native producer-stop receipt."""
+
+    sealed: bool
+    captured: int
+    completed: int
+    pending: int
+    failed: int
+    conflict: bool
+
+    @property
+    def complete(self) -> bool:
+        return self.sealed and not self.conflict and self.pending == 0 and self.failed == 0
+
+
+class _OrderTradeCaptureRegistration:
+    """Exact callbacks and retained, unresolved capture leases for one client."""
+
+    def __init__(self, client: Any, order: Callable[..., Any], trade: Callable[..., Any]):
+        self.client = client
+        self.token = object()
+        self.order = order
+        self.trade = trade
+        self.sealed = False
+        self.conflict = False
+        self.captured = 0
+        self.completed = 0
+        self.pending: dict[object, tuple[Any, Any]] = {}
+        self.failed: dict[object, tuple[Any, Any]] = {}
+
+
 class TraderClient:
     """交易客户端封装
 
@@ -5721,6 +5771,8 @@ class TraderClient:
         self._last_commission_rate = None
         self._query_lock = threading.Lock()
         self._query_state_lock = threading.RLock()
+        self._order_trade_capture_registration: _OrderTradeCaptureRegistration | None = None
+        self._legacy_order_callback_inflight = 0
         self._gateway_return_buffer = None
         self._gateway_return_environment = None
         self._query_history: dict[int, _QueryAccumulator] = {}
@@ -9806,6 +9858,114 @@ class TraderClient:
         payload.update(extra)
         return payload
 
+    def _register_order_trade_capture(
+        self, *, on_order: Callable[..., Any], on_trade: Callable[..., Any]
+    ) -> object:
+        """Opt into exact callback capture; other callback slots are unaffected.
+
+        This private, local contract does not establish native or stream shutdown.
+        Direct writes to callback slots do not participate and are detected only
+        if still visible during capture or seal.
+        """
+        if not callable(on_order) or not callable(on_trade):
+            raise ValueError("ctp_order_trade_capture_callback_invalid")
+        with self._query_state_lock:
+            if (self._order_trade_capture_registration is not None
+                    or self._legacy_order_callback_inflight != 0
+                    or self.on_order is not None or self.on_trade is not None):
+                raise RuntimeError("ctp_order_trade_capture_slot_unavailable")
+            registration = _OrderTradeCaptureRegistration(self, on_order, on_trade)
+            _retain_order_trade_capture(registration)
+            self._order_trade_capture_registration = registration
+            self.on_order = on_order
+            self.on_trade = on_trade
+            return registration.token
+
+    def _order_trade_capture_status(self, token: object) -> _OrderTradeCaptureStatus:
+        """Observe only callbacks captured by this registration before seal."""
+        with self._query_state_lock:
+            registration = self._order_trade_capture_registration
+            if registration is None or token is not registration.token:
+                raise ValueError("ctp_order_trade_capture_registration_invalid")
+            if registration.sealed:
+                if self.on_order is not None or self.on_trade is not None:
+                    registration.conflict = True
+            elif self.on_order is not registration.order or self.on_trade is not registration.trade:
+                registration.conflict = True
+            if registration.conflict:
+                _retain_order_trade_capture(registration)
+            _release_order_trade_capture_if_complete(registration)
+            return _OrderTradeCaptureStatus(
+                sealed=registration.sealed,
+                captured=registration.captured,
+                completed=registration.completed,
+                pending=len(registration.pending),
+                failed=len(registration.failed),
+                conflict=registration.conflict,
+            )
+
+    def _seal_order_trade_capture(self, token: object) -> _OrderTradeCaptureStatus:
+        """Stop new captures, preserving any captured callback until it returns."""
+        with self._query_state_lock:
+            registration = self._order_trade_capture_registration
+            if registration is None or token is not registration.token:
+                raise ValueError("ctp_order_trade_capture_registration_invalid")
+            if not registration.sealed:
+                if self.on_order is not registration.order or self.on_trade is not registration.trade:
+                    registration.conflict = True
+                if self.on_order is registration.order:
+                    self.on_order = None
+                if self.on_trade is registration.trade:
+                    self.on_trade = None
+                registration.sealed = True
+            return self._order_trade_capture_status(token)
+
+    def _capture_order_trade_callback_locked(self, kind: str, field: Any):
+        """Capture one registered callback with its field while holding the lock."""
+        registration = self._order_trade_capture_registration
+        callback = self.on_order if kind == "order" else self.on_trade
+        if registration is None:
+            return callback, None
+        expected = registration.order if kind == "order" else registration.trade
+        if registration.sealed:
+            if self.on_order is not None or self.on_trade is not None:
+                registration.conflict = True
+                _retain_order_trade_capture(registration)
+                lease = object()
+                registration.captured += 1
+                registration.failed[lease] = (expected, field)
+            return None, None
+        if self.on_order is not registration.order or self.on_trade is not registration.trade:
+            registration.conflict = True
+        lease = object()
+        registration.captured += 1
+        if registration.conflict:
+            # Keep the exact event and original callback for separate recovery;
+            # a replacement callback is not an authority for this registration.
+            registration.failed[lease] = (expected, field)
+            return None, None
+        registration.pending[lease] = (expected, field)
+        return expected, (registration, lease)
+
+    def _finish_order_trade_capture(self, captured: Any, *, succeeded: bool) -> None:
+        if captured is None:
+            return
+        registration, lease = captured
+        with self._query_state_lock:
+            entry = registration.pending.pop(lease)
+            if succeeded:
+                registration.completed += 1
+            else:
+                registration.failed[lease] = entry
+            if registration.sealed:
+                changed = self.on_order is not None or self.on_trade is not None
+            else:
+                changed = self.on_order is not registration.order or self.on_trade is not registration.trade
+            if changed:
+                registration.conflict = True
+                _retain_order_trade_capture(registration)
+            _release_order_trade_capture_if_complete(registration)
+
     def _emit_execution_listeners(
         self, listeners: list[Any], kind: str, payload: dict[str, Any]
     ) -> None:
@@ -9835,11 +9995,16 @@ class TraderClient:
                 if self._execution_listeners:
                     listeners = list(self._execution_listeners)
                     payload = self._execution_listener_payload_locked(snapshot)
-            callback = self.on_order
-        if listeners:
-            self._emit_execution_listeners(listeners, "order", payload)
-        if callback is not None:
-            callback(field)
+            callback, capture = self._capture_order_trade_callback_locked("order", field)
+        succeeded = False
+        try:
+            if listeners:
+                self._emit_execution_listeners(listeners, "order", payload)
+            if callback is not None:
+                callback(field)
+            succeeded = True
+        finally:
+            self._finish_order_trade_capture(capture, succeeded=succeeded)
 
     def _handle_order_action_callback(
         self,
@@ -13864,8 +14029,29 @@ class TraderClient:
         snapshot = _snapshot_ctp_field(order_field)
         if snapshot:
             self._order_events.put(snapshot)
-        if self.on_order:
-            self.on_order(order_field)
+        with self._query_state_lock:
+            legacy = self._order_trade_capture_registration is None
+            if legacy:
+                # Preserve the legacy helper's two attribute reads while
+                # fencing a concurrent opt-in registration until they finish.
+                self._legacy_order_callback_inflight += 1
+            else:
+                callback, capture = self._capture_order_trade_callback_locked("order", order_field)
+        if legacy:
+            try:
+                if self.on_order:
+                    self.on_order(order_field)
+            finally:
+                with self._query_state_lock:
+                    self._legacy_order_callback_inflight -= 1
+            return
+        succeeded = False
+        try:
+            if capture is not None or callback:
+                callback(order_field)
+            succeeded = True
+        finally:
+            self._finish_order_trade_capture(capture, succeeded=succeeded)
 
     def _install_gateway_return_buffer(self, buffer, *, environment):
         """Install the provider-owned return sink before starting the native API."""
@@ -14000,11 +14186,16 @@ class TraderClient:
                 if self._execution_listeners:
                     listeners = list(self._execution_listeners)
                     payload = self._execution_listener_payload_locked(snapshot)
-            callback = self.on_trade
-        if listeners:
-            self._emit_execution_listeners(listeners, "trade", payload)
-        if callback:
-            callback(trade_field)
+            callback, capture = self._capture_order_trade_callback_locked("trade", trade_field)
+        succeeded = False
+        try:
+            if listeners:
+                self._emit_execution_listeners(listeners, "trade", payload)
+            if capture is not None or callback:
+                callback(trade_field)
+            succeeded = True
+        finally:
+            self._finish_order_trade_capture(capture, succeeded=succeeded)
 
     def _push_error_event(self, event_type, rsp_info=None, field=None, request_id=None) -> None:
         payload = {
