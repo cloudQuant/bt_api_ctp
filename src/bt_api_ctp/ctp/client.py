@@ -4536,7 +4536,20 @@ def _fence_trader_spi_callback(callback):
                 client._callback_inflight_refs = max(0, client._callback_inflight_refs - 1)
                 client._maybe_finish_deferred_native_release_locked()
 
-    return guarded
+    if return_kind not in ("order", "trade"):
+        return guarded
+
+    @wraps(callback)
+    def admission_guarded(self, *args, **kwargs):
+        client = self._c
+        stack = getattr(client._order_trade_spi_admission_local, "stack", None)
+        if stack and stack[-1].outer_unclaimed and stack[-1].spi is self and stack[-1].kind == return_kind:
+            stack[-1].outer_unclaimed = False
+            return guarded(self, *args, **kwargs)
+        with client._order_trade_spi_admission_scope(self, return_kind, args, kwargs):
+            return guarded(self, *args, **kwargs)
+
+    return admission_guarded
 
 
 @dataclass(frozen=True)
@@ -5464,7 +5477,13 @@ class _TraderSpi(CThostFtdcTraderSpi):
 
     @_fence_trader_spi_callback
     def OnRtnOrder(self, pOrder):
-        self._c._handle_order_return(pOrder, origin_api=self._native_api, origin_spi=self)
+        admission = self._c._current_order_trade_spi_admission(self, "order", pOrder)
+        if admission is None:
+            self._c._handle_order_return(pOrder, origin_api=self._native_api, origin_spi=self)
+        else:
+            self._c._handle_order_return(
+                pOrder, origin_api=self._native_api, origin_spi=self, _spi_admission=admission
+            )
 
     @_fence_trader_spi_callback
     def OnRspOrderAction(self, pInputOrderAction, pRspInfo, nRequestID, bIsLast):
@@ -5492,9 +5511,16 @@ class _TraderSpi(CThostFtdcTraderSpi):
 
     @_fence_trader_spi_callback
     def OnRtnTrade(self, pTrade, *, _callback_scope):
-        self._c._push_trade_event(
-            pTrade, origin_api=self._native_api, origin_spi=self, callback_scope=_callback_scope
-        )
+        admission = self._c._current_order_trade_spi_admission(self, "trade", pTrade)
+        if admission is None:
+            self._c._push_trade_event(
+                pTrade, origin_api=self._native_api, origin_spi=self, callback_scope=_callback_scope
+            )
+        else:
+            self._c._push_trade_event(
+                pTrade, origin_api=self._native_api, origin_spi=self, callback_scope=_callback_scope,
+                _spi_admission=admission,
+            )
 
     @_fence_trader_spi_callback
     def OnRtnInstrumentStatus(self, pInstrumentStatus):
@@ -5561,7 +5587,11 @@ def _dispatch_trader_spi_callback(
     client = getattr(spi, "_c", None)
     if client is None:
         return None
-    return client._dispatch_callback_ingress(spi, callback_name, args, kwargs, original)
+    kind = {"OnRtnOrder": "order", "OnRtnTrade": "trade"}.get(callback_name)
+    if kind is None:
+        return client._dispatch_callback_ingress(spi, callback_name, args, kwargs, original)
+    with client._order_trade_spi_admission_scope(spi, kind, args, kwargs, outer=True):
+        return client._dispatch_callback_ingress(spi, callback_name, args, kwargs, original)
 
 
 def _ctp_query_callback_name(request_type: str) -> str | None:
@@ -5644,6 +5674,22 @@ class _OrderTradeCaptureStatus:
         return self.sealed and not self.conflict and self.pending == 0 and self.failed == 0
 
 
+@dataclass
+class _OrderTradeSpiAdmission:
+    registration: Any
+    spi: Any
+    native_api: Any
+    kind: str
+    callback: Any
+    args: Any
+    kwargs: Any
+    field: Any
+    generation: int
+    native_generation: int
+    transferred: bool = False
+    outer_unclaimed: bool = False
+
+
 class _OrderTradeCaptureRegistration:
     """Exact callbacks and retained, unresolved capture leases for one client."""
 
@@ -5658,6 +5704,9 @@ class _OrderTradeCaptureRegistration:
         self.completed = 0
         self.pending: dict[object, tuple[Any, Any]] = {}
         self.failed: dict[object, tuple[Any, Any]] = {}
+        self.spi_admission_enabled = False
+        self.spi_admission_pending: dict[object, _OrderTradeSpiAdmission] = {}
+        self.spi_admission_failed: dict[object, _OrderTradeSpiAdmission] = {}
 
 
 _ERROR_CAPTURE_CUSTODY_LOCK = threading.Lock()
@@ -5969,6 +6018,7 @@ class TraderClient:
         self._query_lock = threading.Lock()
         self._query_state_lock = threading.RLock()
         self._order_trade_capture_registration: _OrderTradeCaptureRegistration | None = None
+        self._order_trade_spi_admission_local = threading.local()
         self._legacy_order_callback_inflight = 0
         self._error_capture_registration: _ErrorCaptureRegistration | None = None
         self._legacy_error_callback_inflight = 0
@@ -10558,6 +10608,126 @@ class TraderClient:
             self.on_trade = on_trade
             return registration.token
 
+    def _enable_order_trade_spi_admission(self, token: object) -> None:
+        """Opt in before native startup; observes Python SPI admission only."""
+        with self._query_state_lock:
+            registration = self._order_trade_capture_registration
+            if (registration is None or token is not registration.token
+                    or registration.sealed or registration.conflict
+                    or registration.spi_admission_enabled or self._api is not None
+                    or self._native_api_generation != 0 or self._native_init_started
+                    or self._starting_generation is not None or self._callback_inflight_refs
+                    or self.on_order is not registration.order
+                    or self.on_trade is not registration.trade):
+                raise RuntimeError("ctp_order_trade_spi_admission_unavailable")
+            registration.spi_admission_enabled = True
+
+    def _begin_order_trade_spi_admission_locked(self, spi, kind, args, kwargs):
+        registration = self._order_trade_capture_registration
+        if registration is None or not registration.spi_admission_enabled or not spi._is_current_locked():
+            return None
+        callback = registration.order if kind == "order" else registration.trade
+        field_name = "pOrder" if kind == "order" else "pTrade"
+        if len(args) == 1 and not kwargs:
+            field = args[0]
+        elif not args and len(kwargs) == 1 and field_name in kwargs:
+            field = kwargs[field_name]
+        else:
+            field = None
+        admission = _OrderTradeSpiAdmission(
+            registration, spi, spi._native_api, kind, callback, args, dict(kwargs),
+            field, self._connection_generation, self._native_api_generation,
+        )
+        registration.spi_admission_pending[id(admission)] = admission
+        self._callback_inflight_refs += 1
+        if registration.sealed:
+            registration.conflict = True
+            _retain_order_trade_capture(registration)
+        return admission
+
+    @contextmanager
+    def _order_trade_spi_admission_scope(self, spi, kind, args, kwargs, *, outer=False):
+        with self._query_state_lock:
+            admission = self._begin_order_trade_spi_admission_locked(spi, kind, args, kwargs)
+            if admission is not None:
+                admission.outer_unclaimed = outer
+        if admission is None:
+            yield
+            return
+        stack = None
+        pushed = False
+        callback_state = None
+        previous_depth = None
+        depth_set = False
+        try:
+            callback_state = self._native_callback_thread_state
+            previous_depth = getattr(callback_state, "depth", 0)
+            callback_state.depth = previous_depth + 1
+            depth_set = True
+            stack = getattr(self._order_trade_spi_admission_local, "stack", None)
+            if stack is None:
+                stack = []
+                self._order_trade_spi_admission_local.stack = stack
+            stack.append(admission)
+            pushed = True
+            yield
+        finally:
+            try:
+                if pushed:
+                    stack.pop()
+            finally:
+                try:
+                    if depth_set:
+                        callback_state.depth = previous_depth
+                finally:
+                    with self._query_state_lock:
+                        self._finish_order_trade_spi_admission_locked(admission)
+
+    def _current_order_trade_spi_admission(self, spi, kind, field):
+        stack = getattr(self._order_trade_spi_admission_local, "stack", None)
+        if not stack:
+            return None
+        admission = stack[-1]
+        if admission.spi is spi and admission.kind == kind and admission.field is field:
+            return admission
+        return None
+
+    def _order_trade_spi_admission_matches_locked(self, admission, spi, kind, field):
+        if admission is None:
+            return True
+        registration = admission.registration
+        return (
+            admission.spi is spi and admission.kind == kind and admission.field is field
+            and self._order_trade_capture_registration is registration
+            and registration.spi_admission_pending.get(id(admission)) is admission
+            and self._spi is spi and self._api is admission.native_api
+            and spi._native_api is admission.native_api
+            and self._connection_generation == admission.generation
+            and self._native_api_generation == admission.native_generation
+        )
+
+    def _transfer_order_trade_spi_admission_locked(self, admission, spi, kind, field, capture):
+        if admission is None or capture is None:
+            return
+        if (capture[0] is admission.registration
+                and self._order_trade_spi_admission_matches_locked(admission, spi, kind, field)):
+            admission.transferred = True
+
+    def _finish_order_trade_spi_admission_locked(self, admission):
+        registration = admission.registration
+        registration.spi_admission_pending.pop(id(admission), None)
+        if not admission.transferred or self._order_trade_capture_registration is not registration:
+            registration.spi_admission_failed[id(admission)] = admission
+            registration.conflict = True
+            _retain_order_trade_capture(registration)
+        if self._callback_inflight_refs <= 0:
+            registration.spi_admission_failed[id(admission)] = admission
+            registration.conflict = True
+            _retain_order_trade_capture(registration)
+        else:
+            self._callback_inflight_refs -= 1
+        self._maybe_finish_deferred_native_release_locked()
+
     def _order_trade_capture_status(self, token: object) -> _OrderTradeCaptureStatus:
         """Observe only callbacks captured by this registration before seal."""
         with self._query_state_lock:
@@ -10588,6 +10758,8 @@ class TraderClient:
             if registration is None or token is not registration.token:
                 raise ValueError("ctp_order_trade_capture_registration_invalid")
             if not registration.sealed:
+                if any(not entry.transferred for entry in registration.spi_admission_pending.values()):
+                    raise RuntimeError("ctp_order_trade_spi_admission_pending")
                 if self.on_order is not registration.order or self.on_trade is not registration.trade:
                     registration.conflict = True
                 if self.on_order is registration.order:
@@ -10652,27 +10824,52 @@ class TraderClient:
             except Exception:
                 _logger.debug("ctp execution listener failed for %s", kind, exc_info=True)
 
-    def _handle_order_return(self, field: Any, *, origin_api: Any, origin_spi: _TraderSpi) -> None:
+    def _handle_order_return(
+        self, field: Any, *, origin_api: Any, origin_spi: _TraderSpi, _spi_admission=None
+    ) -> None:
         callback = None
         listeners: list[Any] = []
         payload: dict[str, Any] = {}
         with self._query_state_lock:
-            if origin_spi._native_api is not origin_api or not origin_spi._is_current_locked():
+            if (origin_spi._native_api is not origin_api or not origin_spi._is_current_locked()
+                    or not self._order_trade_spi_admission_matches_locked(
+                        _spi_admission, origin_spi, "order", field
+                    )):
                 return
             if origin_api is not None:
-                self._record_native_callback_event(
-                    origin_spi,
-                    event_type="OnRtnOrder",
-                    native_field=field,
-                    field_names=_TRADER_ORDER_CALLBACK_FIELDS,
-                )
+                if _spi_admission is None:
+                    self._record_native_callback_event(
+                        origin_spi,
+                        event_type="OnRtnOrder",
+                        native_field=field,
+                        field_names=_TRADER_ORDER_CALLBACK_FIELDS,
+                    )
+                else:
+                    self._record_native_callback_event(
+                        origin_spi,
+                        event_type="OnRtnOrder",
+                        native_field=field,
+                        field_names=_TRADER_ORDER_CALLBACK_FIELDS,
+                        _spi_admission=_spi_admission,
+                    )
+            if not self._order_trade_spi_admission_matches_locked(
+                _spi_admission, origin_spi, "order", field
+            ):
+                return
             snapshot = _snapshot_ctp_field(field)
+            if not self._order_trade_spi_admission_matches_locked(
+                _spi_admission, origin_spi, "order", field
+            ):
+                return
             if snapshot:
                 self._order_events.put(snapshot)
                 if self._execution_listeners:
                     listeners = list(self._execution_listeners)
                     payload = self._execution_listener_payload_locked(snapshot)
             callback, capture = self._capture_order_trade_callback_locked("order", field)
+            self._transfer_order_trade_spi_admission_locked(
+                _spi_admission, origin_spi, "order", field, capture
+            )
         succeeded = False
         try:
             if listeners:
@@ -14615,6 +14812,7 @@ class TraderClient:
         field_names: tuple[str, ...],
         rsp_info: Any = None,
         callback_fields: tuple[tuple[str, Any], ...] = (),
+        _spi_admission=None,
     ) -> CtpTraderCallbackSourceEvent | None:
         """Atomically retain source facts for one current native callback."""
 
@@ -14638,6 +14836,10 @@ class TraderClient:
             raw_fields.extend(snapshot_exact_fields(native_field, field_names))
             raw_fields.extend(snapshot_exact_fields(rsp_info, _TRADER_CALLBACK_RSP_INFO_FIELDS))
             raw_correlation_fields = tuple(raw_fields)
+            if _spi_admission is not None and not self._order_trade_spi_admission_matches_locked(
+                _spi_admission, origin_spi, "order", native_field
+            ):
+                return None
 
             login_verified = bool(
                 self._connected is True
@@ -14841,7 +15043,8 @@ class TraderClient:
         )
 
     def _push_trade_event(
-        self, trade_field, *, origin_api=None, origin_spi=None, callback_scope=None
+        self, trade_field, *, origin_api=None, origin_spi=None, callback_scope=None,
+        _spi_admission=None,
     ) -> None:
         """Capture a fenced SPI trade; origin-free use is a synthetic legacy helper."""
         listeners: list[Any] = []
@@ -14852,6 +15055,9 @@ class TraderClient:
                 origin_spi._native_api is not origin_api
                 or not origin_spi._is_current_locked()
                 or not self._trade_callback_scope_matches_locked(callback_scope)
+                or not self._order_trade_spi_admission_matches_locked(
+                    _spi_admission, origin_spi, "trade", trade_field
+                )
             ):
                 return
             snapshot = _snapshot_ctp_field(trade_field)
@@ -14860,6 +15066,9 @@ class TraderClient:
                 origin_spi._native_api is not origin_api
                 or not origin_spi._is_current_locked()
                 or not self._trade_callback_scope_matches_locked(callback_scope)
+                or not self._order_trade_spi_admission_matches_locked(
+                    _spi_admission, origin_spi, "trade", trade_field
+                )
             ):
                 return
             if snapshot:
@@ -14868,6 +15077,10 @@ class TraderClient:
                     listeners = list(self._execution_listeners)
                     payload = self._execution_listener_payload_locked(snapshot)
             callback, capture = self._capture_order_trade_callback_locked("trade", trade_field)
+            if origin_spi is not None:
+                self._transfer_order_trade_spi_admission_locked(
+                    _spi_admission, origin_spi, "trade", trade_field, capture
+                )
         succeeded = False
         try:
             if listeners:
