@@ -2046,22 +2046,33 @@ class CtpDirectWriteProvider:
                 raise DirectWriteError("ctp_direct_provider_closed")
             trader = self._feed.trader_client
             if trader is None or getattr(trader, "_query_state_lock", None) is None:
+                import logging as _logging
+
+                _logging.getLogger(__name__).warning(
+                    "prepare_order unavailable: trader_is_none=%s has_lock=%s",
+                    trader is None,
+                    getattr(trader, "_query_state_lock", None) is not None,
+                )
                 raise DirectWriteError("ctp_prepared_place_session_unavailable")
             with trader._query_state_lock:
+                _step = "cancel_session"
                 try:
                     scope = self._cancel_session_locked(trader)
                     api, spi = trader._api, trader._spi
+                    _step = "capture_place_source"
                     source = capture_place_source_locked(
                         trader, environment=trader._gateway_return_environment
                     )
+                    _step = "recheck_scope"
                     if (
                         self._cancel_session_locked(trader) != scope
                         or trader._api is not api
                         or trader._spi is not spi
                     ):
-                        raise ValueError
+                        raise ValueError("scope_or_api_changed")
                     if len(self._place_reservations) >= 8192:
                         raise DirectWriteError("ctp_prepared_place_capacity")
+                    _step = "counters_check"
                     broker, investor = scope[:2]
                     if (
                         any(
@@ -2073,18 +2084,24 @@ class CtpDirectWriteProvider:
                         or type(trader._req_id) is not int
                         or not 0 <= trader._req_id < 2**31 - 1
                     ):
-                        raise ValueError
+                        raise ValueError(
+                            f"counter_bounds:ref_type={type(trader._max_order_ref).__name__},"
+                            f"req_type={type(trader._req_id).__name__}"
+                        )
+                    _step = "next_order_ref"
                     raw_ref = trader.next_order_ref()
                     if type(raw_ref) is not str or not raw_ref.isascii() or not raw_ref.isdigit():
-                        raise ValueError
+                        raise ValueError("raw_ref_invalid")
                     order_ref = f"{int(raw_ref):012d}"
+                    _step = "next_request_id"
                     request_id = trader._next_request_id()
                     if (
                         len(order_ref) != 12
                         or type(request_id) is not int
                         or not 0 < request_id < 2**31
                     ):
-                        raise ValueError
+                        raise ValueError("order_ref_or_req_id_invalid")
+                    _step = "recheck_source"
                     if (
                         self._cancel_session_locked(trader) != scope
                         or trader._api is not api
@@ -2094,10 +2111,18 @@ class CtpDirectWriteProvider:
                         )
                         != source
                     ):
-                        raise ValueError
+                        raise ValueError("recheck_source_mismatch")
                 except DirectWriteError:
                     raise
-                except Exception:
+                except Exception as _exc:
+                    import logging as _logging
+
+                    _logging.getLogger(__name__).warning(
+                        "prepare_order failed at step=%s type=%s code=%s",
+                        _step,
+                        type(_exc).__name__,
+                        getattr(_exc, "code", None) or (str(_exc)[:80] if isinstance(_exc, ValueError) else None),
+                    )
                     raise DirectWriteError("ctp_prepared_place_session_unavailable") from None
                 broker, investor, _, day, generation, front, session = scope[:7]
                 identity = NativeOrderIdentity(

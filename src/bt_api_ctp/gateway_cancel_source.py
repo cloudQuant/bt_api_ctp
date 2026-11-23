@@ -28,7 +28,12 @@ def source_tags_digest(tags: object) -> str:
             or len(value.encode("utf-8")) > 256
             for value in tags[:4]
         )
-        or any(type(value) is not int or not 0 < value < 2**63 for value in tags[4:])
+        or type(tags[4]) is not int
+        or not 0 < tags[4] < 2**63
+        or type(tags[5]) is not int
+        # SPI registration generation is captured before the first front
+        # connection and may legitimately be 0 (matching _valid_source_tags).
+        or not 0 <= tags[5] < 2**63
     ):
         raise ValueError("INVALID_CANCEL_SOURCE")
     raw = json.dumps(list(tags), sort_keys=True, ensure_ascii=True, separators=(",", ":"))
