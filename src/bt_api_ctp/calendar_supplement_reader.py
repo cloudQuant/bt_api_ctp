@@ -20,6 +20,8 @@ from __future__ import annotations
 import os
 import stat
 from dataclasses import dataclass
+
+from bt_api_py import _calendar_fdops as fdops
 from typing import Optional, Union
 
 from bt_api_ctp.calendar_supplement import (
@@ -60,6 +62,9 @@ def _identity(value: os.stat_result) -> tuple:
 
 
 def _supported() -> bool:
+    if os.name == "nt":
+        from bt_api_py import _win32_security as security
+        return bool(security.has_privileges_available() and fdops._WIN_OK)
     return (
         os.name == "posix"
         and all(hasattr(os, name) for name in ("O_NOFOLLOW", "O_DIRECTORY", "O_NONBLOCK"))
@@ -84,7 +89,11 @@ def read_supplement(path: Union[os.PathLike, str]) -> SupplementReadResult:
         ):
             return SupplementReadResult("INVALID_PATH")
         absolute = raw_path
-        components = [part for part in absolute.split(os.sep) if part]
+        if os.name == "nt":
+            drive, tail = os.path.splitdrive(absolute)
+            components = [part for part in tail.split(os.sep) if part]
+        else:
+            components = [part for part in absolute.split(os.sep) if part]
         if not components or len(components) > 128 or len(absolute) > 4096:
             return SupplementReadResult("INVALID_PATH")
     except (TypeError, ValueError, OSError):
@@ -93,13 +102,17 @@ def read_supplement(path: Union[os.PathLike, str]) -> SupplementReadResult:
     descriptors = []
     chain = []
     try:
-        root_fd = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        if os.name == "nt":
+            drive, _tail = os.path.splitdrive(absolute)
+            root_fd = fdops.open_root(drive + os.sep, check_owner=False)
+        else:
+            root_fd = fdops.open(os.sep, os.O_RDONLY | fdops.O_DIRECTORY | fdops.O_NOFOLLOW)
         descriptors.append(root_fd)
         parent_fd = root_fd
         for index, name in enumerate(components):
             last = index == len(components) - 1
             try:
-                before_path = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+                before_path = fdops.stat(name, dir_fd=parent_fd, follow_symlinks=False)
             except FileNotFoundError as exc:
                 raise _ReadFailure("MISSING") from exc
             if stat.S_ISLNK(before_path.st_mode):
@@ -108,24 +121,24 @@ def read_supplement(path: Union[os.PathLike, str]) -> SupplementReadResult:
                 raise _ReadFailure("NOT_REGULAR")
             if not last and not stat.S_ISDIR(before_path.st_mode):
                 raise _ReadFailure("NOT_REGULAR")
-            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            flags = os.O_RDONLY | fdops.O_NOFOLLOW | fdops.O_NONBLOCK
             if not last:
-                flags |= os.O_DIRECTORY
+                flags |= fdops.O_DIRECTORY
             try:
-                current_fd = os.open(name, flags, dir_fd=parent_fd)
+                current_fd = fdops.open(name, flags, dir_fd=parent_fd)
             except FileNotFoundError as exc:
                 raise _ReadFailure("CHANGED") from exc
             except OSError as exc:
                 # The entry can be replaced by a symlink after the no-follow stat.
                 try:
-                    now = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+                    now = fdops.stat(name, dir_fd=parent_fd, follow_symlinks=False)
                 except OSError:
                     raise _ReadFailure("CHANGED") from exc
                 if _metadata(now) != _metadata(before_path):
                     raise _ReadFailure("CHANGED") from exc
                 raise _ReadFailure("READ_ERROR") from exc
             descriptors.append(current_fd)
-            before_fd = os.fstat(current_fd)
+            before_fd = fdops.fstat(current_fd)
             if _metadata(before_path) != _metadata(before_fd):
                 raise _ReadFailure("CHANGED")
             chain.append((parent_fd, name, current_fd, _identity(before_fd)))
@@ -135,21 +148,21 @@ def read_supplement(path: Union[os.PathLike, str]) -> SupplementReadResult:
             raise _ReadFailure("TOO_LARGE")
         data = bytearray()
         while len(data) <= MAX_INPUT_BYTES:
-            chunk = os.read(current_fd, min(65536, MAX_INPUT_BYTES + 1 - len(data)))
+            chunk = fdops.read(current_fd, min(65536, MAX_INPUT_BYTES + 1 - len(data)))
             if not chunk:
                 break
             data.extend(chunk)
         if len(data) > MAX_INPUT_BYTES:
             raise _ReadFailure("TOO_LARGE")
         if (
-            _metadata(os.fstat(current_fd)) != _metadata(before_fd)
+            _metadata(fdops.fstat(current_fd)) != _metadata(before_fd)
             or len(data) != before_fd.st_size
         ):
             raise _ReadFailure("CHANGED")
         for directory_fd, name, opened_fd, initial_identity in chain:
             try:
-                path_stat = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
-                current_stat = os.fstat(opened_fd)
+                path_stat = fdops.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                current_stat = fdops.fstat(opened_fd)
             except OSError as exc:
                 raise _ReadFailure("CHANGED") from exc
             if (
@@ -158,7 +171,7 @@ def read_supplement(path: Union[os.PathLike, str]) -> SupplementReadResult:
             ):
                 raise _ReadFailure("CHANGED")
         # Recheck complete file metadata after the pathname walk as well.
-        if _metadata(os.fstat(current_fd)) != _metadata(before_fd):
+        if _metadata(fdops.fstat(current_fd)) != _metadata(before_fd):
             raise _ReadFailure("CHANGED")
         try:
             bytes(data).decode("utf-8-sig", errors="strict")
@@ -181,6 +194,6 @@ def read_supplement(path: Union[os.PathLike, str]) -> SupplementReadResult:
     finally:
         for descriptor in reversed(descriptors):
             try:
-                os.close(descriptor)
+                fdops.close(descriptor)
             except OSError:
                 pass
