@@ -489,6 +489,8 @@ class CtpReadOnlyAccountSessionProvider:
             self._session_scope = scope
             self._native_owner_created = True
             self._native_connection_generation = scope.connection_generation
+            if getattr(feed, "_allow_implicit_connect", None) is True:
+                feed._allow_implicit_connect = False
             if settings is not None:
                 self._execution = _ExecutionGeneration(generation)
         except CtpAccountSessionProviderError:
@@ -779,6 +781,7 @@ class CtpReadOnlyAccountSessionProvider:
             or feed.trader_client is not trader
         ):
             raise CtpAccountSessionProviderError("SESSION_SCOPE_UNTRUSTED")
+        feed._allow_implicit_connect = False
         scope = feed.get_query_session_scope()
         self._validate_scope(scope, trader, account)
         if not _same_session_scope(self._session_scope, scope):
@@ -800,6 +803,7 @@ class CtpReadOnlyAccountSessionProvider:
             or self._execution_settings is not None
         ):
             raise CtpAccountSessionProviderError("SESSION_SCOPE_UNTRUSTED")
+        feed._allow_implicit_connect = False
         scope = feed.get_query_session_scope()
         self._validate_scope(scope, trader, account)
         previous = self._session_scope

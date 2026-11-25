@@ -1259,6 +1259,7 @@ class CtpRequestData(Feed):
         self._native_stop_pending = False
         self._gateway_return_buffer = None
         self._connected = False
+        self._allow_implicit_connect = True
         self._connect_timeout = resolved_kwargs.get("connect_timeout", 15)
         self._execution_gate_capability: object | None = None
         self._managed_runtime_binding: _CtpRuntimeOwnedRequestFeedBinding | None = None
@@ -1759,6 +1760,8 @@ class CtpRequestData(Feed):
             raise BtConnectionError("CTP", "native stop remains unverified")
         self._ensure_read_only_connection_safe()
         if self._trader is None or not self._trader.is_read_only_ready:
+            if not self._allow_implicit_connect:
+                raise BtConnectionError("CTP", "TraderClient is not read-only ready")
             self.connect()
         if not self._trader or not self._trader.is_read_only_ready:
             raise BtConnectionError("CTP", "TraderClient not read-only ready after connect()")

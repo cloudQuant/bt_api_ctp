@@ -792,6 +792,25 @@ class CtpGatewaySession:
         self._require_connected()
         return self._market
 
+    def retained_market_provider(self) -> CtpQuoteV2MarketProvider:
+        """Return this session's market provider while the owner binding stays intact.
+
+        Verifies owner thread/PID, connected session state, flow root, and all
+        immutable feed/trader/API/SPI bindings via ``connection_status()``,
+        without requiring TD login readiness. Transient TD ``reconnecting`` or
+        ``busy`` transitions therefore neither block the Gateway owner nor fail
+        active MD handles/recovery; any binding change still raises
+        ``SESSION_CHANGED``.
+        """
+        self._check_owner()
+        if self._state != "connected":
+            raise CtpGatewaySessionError("SESSION_NOT_CONNECTED")
+        self._flow.verify_root()
+        status = self.connection_status()
+        if status not in {"ready", "reconnecting", "busy"}:
+            raise CtpGatewaySessionError("SESSION_CHANGED")
+        return self._market
+
     @property
     def account_binding(self) -> str:
         self._require_connected()

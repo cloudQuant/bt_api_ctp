@@ -883,10 +883,10 @@ class CtpQuoteV2MarketProvider:
         recovery = self._source_recovery
         recovery_stop_confirmed = False
         if recovery is not None:
-            if not self._recovery_old_stop_settled(recovery):
-                # Until the exact old stop has completed, recovery owns its
-                # client and API. A failed reconnect may close only after the
-                # worker is done and that old stop receipt is fully confirmed.
+            if not self._settle_recovery_for_close(recovery):
+                # Until the exact old stop has completed and no recovery worker
+                # remains in flight, recovery retains ownership of its client
+                # and API.
                 return False
             recovery_stop_confirmed = True
         if stream is not None:
@@ -946,6 +946,114 @@ class CtpQuoteV2MarketProvider:
         except CtpQuoteV2MarketProviderError:
             return False
         return not self._active_handles and not self._pending_start_cleanup and self._stream is None
+
+    @staticmethod
+    def _recovery_old_stop_receipt_valid(recovery: _SourceRecovery) -> bool:
+        receipt = recovery.stop_receipt
+        return bool(
+            recovery.stop_done.is_set()
+            and recovery.stop_error is None
+            and not recovery.stop_timed_out
+            and type(receipt) is CtpNativeStopReceipt
+            and receipt.complete is True
+            and receipt.native_released is True
+            and receipt.thread_alive is False
+            and receipt.timed_out is False
+            and (not receipt.join_required or receipt.join_completed is True)
+            and type(receipt.connection_generation) is int
+            and type(recovery.old_client_generation) is int
+            and receipt.connection_generation == recovery.old_client_generation
+        )
+
+    def _normalize_recovery_stream_for_close(self, recovery: _SourceRecovery) -> bool:
+        """Align a confirmed-stopped recovery stream with ``close()`` cleanup."""
+        stream = recovery.stream
+        current_client = getattr(stream, "_md_client", None)
+        if current_client is recovery.old_client:
+            return (
+                stream.retain_quote_v2_stopped_client_for_retry(
+                    recovery.old_client, recovery.stop_receipt
+                )
+                is True
+            )
+        if current_client is not None:
+            # A replacement client is bound; close() stops it via _stop_stream().
+            return True
+        if stream.state is ConnectionState.ERROR:
+            return True
+        # Detached in _begin_source_recovery() (state=DISCONNECTED, _running=True):
+        # retain the confirmed stop so close() normalizes and stops the wrapper.
+        return (
+            stream.retain_quote_v2_stopped_client_for_retry(
+                recovery.old_client, recovery.stop_receipt
+            )
+            is True
+        )
+
+    def _settle_recovery_for_close(self, recovery: _SourceRecovery) -> bool:
+        """Settle an active source recovery for owner ``close()`` without starting a replacement.
+
+        Stays non-blocking and fail-closed while any stop or reconnect worker is
+        still running. Once all workers have exited, accepts an already confirmed
+        exact ``CtpNativeStopReceipt`` (even if ``recovery.state`` had not yet
+        advanced out of ``stopping``, ``reconnecting``, or ``abandoning``), or
+        performs a bounded owner-thread ``stop_and_wait`` on ``recovery.old_client``
+        when no worker ever ran or a prior stop observer timed out.
+        """
+        if recovery.stream is not self._stream:
+            return False
+        worker = recovery.stop_worker
+        reconnect_worker = recovery.reconnect_worker
+        if reconnect_worker is not None:
+            recovery.reconnect_cancelled.set()
+        for done, thread in (
+            (recovery.stop_done, worker),
+            (recovery.reconnect_done, reconnect_worker),
+        ):
+            if thread is not None and done.is_set() and thread.is_alive():
+                thread.join(timeout=0.5)
+        if worker is not None and (not recovery.stop_done.is_set() or worker.is_alive()):
+            return False
+        if reconnect_worker is not None and (
+            not recovery.reconnect_done.is_set() or reconnect_worker.is_alive()
+        ):
+            return False
+        if isinstance(recovery.stop_error, _SourceRecoveryContractError):
+            return False
+        if self._recovery_old_stop_receipt_valid(recovery):
+            return self._normalize_recovery_stream_for_close(recovery)
+        if recovery.stop_error is not None and not isinstance(
+            recovery.stop_error, _SourceRecoveryRetryableError
+        ):
+            return False
+        stop_and_wait = getattr(recovery.old_client, "stop_and_wait", None)
+        if not callable(stop_and_wait):
+            return False
+        try:
+            receipt = stop_and_wait(timeout=self._stop_timeout_seconds)
+        except Exception:
+            return False
+        if (
+            type(receipt) is not CtpNativeStopReceipt
+            or receipt.complete is not True
+            or receipt.native_released is not True
+            or receipt.thread_alive is not False
+            or receipt.timed_out is not False
+            or (receipt.join_required and receipt.join_completed is not True)
+            or type(receipt.connection_generation) is not int
+            or receipt.connection_generation < 0
+        ):
+            return False
+        expected_generation = recovery.old_client_generation
+        if expected_generation is None:
+            recovery.old_client_generation = receipt.connection_generation
+        elif receipt.connection_generation != expected_generation:
+            return False
+        recovery.stop_receipt = receipt
+        recovery.stop_timed_out = False
+        recovery.stop_error = None
+        recovery.stop_done.set()
+        return self._normalize_recovery_stream_for_close(recovery)
 
     def _recovery_old_stop_settled(self, recovery: _SourceRecovery) -> bool:
         """The lost client's stop is confirmed and no recovery worker runs.
