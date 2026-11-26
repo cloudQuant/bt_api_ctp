@@ -12,10 +12,10 @@ import pytest
 from bt_api_base.market_protocol import MarketInstrumentKey, MarketSubscriptionKey
 from bt_api_base.market_tick_protocol import MARKET_TICK_SCHEMA, MARKET_TICK_SCHEMA_VERSION
 
+from bt_api_ctp import market_provider as market_provider_module
 from bt_api_ctp.ctp.client import CtpNativeStopReceipt
 from bt_api_ctp.feeds import live_ctp_feed
 from bt_api_ctp.feeds.live_ctp_feed import ConnectionState, CtpMarketStream
-from bt_api_ctp import market_provider as market_provider_module
 from bt_api_ctp.market_provider import (
     BoundedCtpQuoteV2Queue,
     CtpQuoteV2MarketProvider,
@@ -63,6 +63,8 @@ class _SyntheticMdClient:
         self.fail_subscribe_additional_after_accept = False
         self.stop_calls = 0
         self.stop_wait_calls = 0
+        self.native_stop_requests = 0
+        self.native_stop_requested = False
         self.stop_receipts = list(self.__class__.stop_receipts_on_create)
         self.__class__.stop_receipts_on_create = []
         self.emit_startup_acks = True
@@ -182,10 +184,18 @@ class _SyntheticMdClient:
 
     def stop(self) -> None:
         self.stop_calls += 1
+        if not self.native_stop_requested:
+            self.native_stop_requested = True
+            self.native_stop_requests += 1
 
     def stop_and_wait(self, *, timeout: float) -> CtpNativeStopReceipt:
         assert timeout >= 0
         self.stop_wait_calls += 1
+        if not self.native_stop_requested:
+            # The real MdClient.stop_and_wait performs the native stop itself
+            # before returning its first lifecycle receipt.
+            self.native_stop_requested = True
+            self.native_stop_requests += 1
         if self.stop_receipts:
             return self.stop_receipts.pop(0)
         return CtpNativeStopReceipt(
@@ -423,7 +433,7 @@ def test_ctp_market_provider_projects_the_native_callback_and_opaque_clock_ident
     assert event.data["event_session_date"] == "2026-10-17"
 
     assert provider.unsubscribe(handle) is True
-    assert client.stop_calls == 1
+    assert client.native_stop_requests == 1
     assert provider.diagnostics["active_handles"] == 0
 
 
@@ -571,10 +581,11 @@ def test_ctp_market_provider_shares_one_authenticated_session_across_keys_and_un
     assert provider.unsubscribe(first) is True
     assert client.unsubscribed == ["IF2612"]
     assert client.stop_calls == 0
+    assert client.native_stop_requests == 0
     assert provider._known_handles[second].active is True
     assert provider.unsubscribe(second) is True
     assert client.unsubscribed == ["IF2612"]
-    assert client.stop_calls == 1
+    assert client.native_stop_requests == 1
     assert provider.diagnostics["active_sessions"] == 0
     assert provider.diagnostics["active_handles"] == 0
 
@@ -675,7 +686,7 @@ def test_incremental_keys_keep_one_md_epoch_and_preserve_queued_ticks(
     assert provider.unsubscribe(first) is True
     assert provider.unsubscribe(second) is True
     assert provider.unsubscribe(third) is True
-    assert client.stop_calls == 1
+    assert client.native_stop_requests == 1
     assert provider.diagnostics["active_sessions"] == 0
     assert provider.diagnostics["active_handles"] == 0
 
@@ -889,7 +900,7 @@ def test_retired_symbol_limit_fences_additions_but_allows_provider_release(
     # the exact native session despite the full retired-symbol ledger.
     assert provider.unsubscribe(second) is True
     assert client.unsubscribed == ["IF2612"]
-    assert client.stop_calls == 1
+    assert client.native_stop_requests == 1
     assert provider.diagnostics["active_handles"] == 0
     assert provider.diagnostics["active_sessions"] == 0
 
@@ -961,7 +972,7 @@ def test_failed_additional_native_subscription_is_rolled_back_and_session_fails_
     # The retained original handle is the cleanup authority for the whole
     # session, including the ambiguous native symbol not present in metadata.
     assert provider.unsubscribe(first) is True
-    assert client.stop_calls == 1
+    assert client.native_stop_requests == 1
     assert provider.diagnostics["active_handles"] == 0
     assert provider.diagnostics["active_sessions"] == 0
 
@@ -1011,7 +1022,7 @@ def test_post_subscribe_metadata_mismatch_fences_the_entire_shared_session(
     assert provider._fanout is not None
     assert set(provider._fanout._queues) == {"IF2612"}
     assert provider.unsubscribe(first) is True
-    assert client.stop_calls == 1
+    assert client.native_stop_requests == 1
     assert provider.diagnostics["active_handles"] == 0
 
 
@@ -1076,11 +1087,79 @@ def test_ctp_market_provider_retains_unconfirmed_native_stop_for_retry(
     assert provider.unsubscribe(handle) is False
     assert provider._known_handles[handle].active is True
     assert provider.diagnostics["active_handles"] == 1
+    stream = provider._known_handles[handle].stream
+    pending = provider._pending_native_stop_receipts[id(stream)]
+    assert stream._md_client is client
+    assert stream._legacy_md_stop_owner is client
+    assert stream._quote_v2_stop_attempt_receipt.complete is False
+    assert pending.client is client and pending.receipt.complete is True
+    assert pending.finalized is False
     assert provider.unsubscribe(handle) is True
     assert provider._known_handles[handle].active is False
-    assert client.stop_calls == 1
+    assert client.native_stop_requests == 1
     assert client.stop_wait_calls == 2
+    assert client.stop_calls == 0
     assert provider.diagnostics["active_handles"] == 0
+
+
+@pytest.mark.parametrize("mismatch", ["client_identity", "client_generation"])
+def test_ctp_market_provider_keeps_confirmed_stop_quarantine_on_binding_mismatch(
+    monkeypatch: pytest.MonkeyPatch, mismatch: str
+) -> None:
+    _SyntheticMdClient.instances.clear()
+    monkeypatch.setattr(live_ctp_feed.ctp_client, "MdClient", _SyntheticMdClient)
+    provider = CtpQuoteV2MarketProvider(
+        stream_factory=_stream_factory,
+        source_ref=_SOURCE_REF,
+        entitlement_ref=_ENTITLEMENT_REF,
+        stop_timeout_seconds=3.0,
+    )
+    handle = provider.subscribe(_key(), generation="hub-generation-r1")
+    (client,) = _SyntheticMdClient.instances
+    client.stop_receipts.extend(
+        (
+            CtpNativeStopReceipt(
+                connection_generation=1,
+                join_required=False,
+                join_completed=True,
+                native_released=False,
+                thread_alive=False,
+                timed_out=False,
+            ),
+            CtpNativeStopReceipt(
+                connection_generation=1,
+                join_required=False,
+                join_completed=True,
+                native_released=True,
+                thread_alive=False,
+                timed_out=False,
+            ),
+        )
+    )
+    assert provider.unsubscribe(handle) is False
+    stream = provider._known_handles[handle].stream
+
+    if mismatch == "client_identity":
+        stream._md_client = object()
+    else:
+        client.connection_generation = 2
+    try:
+        assert provider.unsubscribe(handle) is False
+        assert provider._known_handles[handle].active is True
+        assert provider._pending_native_stop_receipts[id(stream)].finalized is False
+        assert client.native_stop_requests == 1
+        assert client.stop_wait_calls == 2
+    finally:
+        if mismatch == "client_identity":
+            stream._md_client = client
+        else:
+            client.connection_generation = 1
+
+    # Restoring the exact identity and generation lets the already-held
+    # receipt finalize locally without another native request.
+    assert provider.close() is True
+    assert client.native_stop_requests == 1
+    assert client.stop_wait_calls == 2
 
 
 def test_ctp_market_provider_reconnect_requires_stop_ack_tick_and_hub_epoch(
@@ -1564,6 +1643,7 @@ def test_ctp_market_provider_closes_constructor_failed_reconnect_from_exact_old_
     assert stream._running is False
     assert stream._md_client is None
     assert old_client.stop_calls == 0
+    assert old_client.native_stop_requests == 1
     assert old_client.stop_wait_calls == 1
     assert constructor_attempts == 2
 
@@ -1755,21 +1835,14 @@ def test_ctp_market_provider_retains_stream_when_start_and_cleanup_are_interrupt
         (pending,) = provider._pending_start_cleanup
         assert pending.stream is stream
         assert pending.native_client is client
-        assert client.stop_wait_calls == 1
-
-        client.stop_receipts.append(
-            CtpNativeStopReceipt(
-                connection_generation=1,
-                join_required=False,
-                join_completed=True,
-                native_released=True,
-                thread_alive=False,
-                timed_out=False,
-            )
-        )
+        # The provider observed the later receipt once, but keeps local
+        # stream ownership until the next owner close applies it.
+        assert client.stop_wait_calls == 2
+        assert client.native_stop_requests == 1
         assert provider.close() is True
         assert provider.diagnostics["pending_start_cleanup"] == 0
         assert client.stop_wait_calls == 2
+        assert client.native_stop_requests == 1
     finally:
         _SyntheticMdClient.authenticate = True
         _SyntheticMdClient.stop_receipts_on_create = []
@@ -2498,7 +2571,11 @@ def test_a_released_symbol_is_parked_and_served_again_on_the_same_session(
     subscribed_before = tuple(client.subscribed)
 
     assert provider.unsubscribe(first) is True
-    assert client.unsubscribed == [] and client.stop_calls == 0
+    assert (
+        client.unsubscribed == []
+        and client.stop_calls == 0
+        and client.native_stop_requests == 0
+    )
     assert stream._retired_quote_v2_subscriptions == {}
     assert set(stream._quote_v2_subscription_metadata) == {"IF2612", "IH2612"}
     assert provider.diagnostics["parked_symbols"] == 1
@@ -2534,10 +2611,15 @@ def test_a_released_symbol_is_parked_and_served_again_on_the_same_session(
 def test_parked_symbols_do_not_keep_the_session_alive(monkeypatch: pytest.MonkeyPatch) -> None:
     provider, client, streams, first, second = _shared_pair(monkeypatch)
     assert provider.unsubscribe(first) is True
-    assert provider.diagnostics["parked_symbols"] == 1 and client.stop_calls == 0
+    assert (
+        provider.diagnostics["parked_symbols"] == 1
+        and client.stop_calls == 0
+        and client.native_stop_requests == 0
+    )
     # The last consumed symbol goes: the session stops and nothing stays parked.
     assert provider.unsubscribe(second) is True
-    assert client.stop_calls == 1 and client.unsubscribed == []
+    assert client.stop_calls == 0
+    assert client.native_stop_requests == 1 and client.unsubscribed == []
     assert provider.diagnostics["active_sessions"] == 0
     assert provider.diagnostics["parked_symbols"] == 0
     # The next subscribe of either symbol starts a fresh session.

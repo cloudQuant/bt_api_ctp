@@ -388,6 +388,15 @@ class _PendingStreamCleanup:
     native_stop_confirmed: bool
 
 
+@dataclass(frozen=True)
+class _PendingNativeStopReceipt:
+    stream: CtpMarketStream
+    client: object
+    generation: int | None
+    receipt: CtpNativeStopReceipt | None
+    finalized: bool
+
+
 @dataclass
 class _SourceRecovery:
     """One attempt to replace a lost MD source (a retry is a new attempt).
@@ -505,6 +514,11 @@ class CtpQuoteV2MarketProvider:
         self._source_scope: CtpQuoteClockSourceScope | None = None
         self._session_environment: str | None = None
         self._pending_start_cleanup: list[_PendingStreamCleanup] = []
+        # A complete receipt obtained after the stream's own bounded wait is
+        # retained until a later owner operation applies it to that exact
+        # stream/client generation. Incomplete and exceptional outcomes stay
+        # quarantined here and never authorize a replacement stop.
+        self._pending_native_stop_receipts: dict[int, _PendingNativeStopReceipt] = {}
         self._invalid_events = 0
         self._source_recovery: _SourceRecovery | None = None
         self._recovery_member_revision = 0
@@ -2424,6 +2438,25 @@ class CtpQuoteV2MarketProvider:
                 return False
             time.sleep(min(0.02, remaining))
 
+    @staticmethod
+    def _complete_native_stop_receipt(
+        receipt: object, expected_generation: int | None
+    ) -> bool:
+        return bool(
+            type(receipt) is CtpNativeStopReceipt
+            and type(expected_generation) is int
+            and type(receipt.connection_generation) is int
+            and receipt.connection_generation == expected_generation
+            and receipt.complete is True
+            and receipt.native_released is True
+            and receipt.thread_alive is False
+            and receipt.timed_out is False
+            and type(receipt.join_required) is bool
+            and (
+                not receipt.join_required or receipt.join_completed is True
+            )
+        )
+
     def _stop_stream(
         self,
         stream: CtpMarketStream,
@@ -2431,19 +2464,117 @@ class CtpQuoteV2MarketProvider:
         native_stop_confirmed: bool,
     ) -> tuple[bool, bool]:
         current_client = getattr(stream, "_md_client", None)
-        if current_client is not None and current_client is not native_client:
+        pending = self._pending_native_stop_receipts.get(id(stream))
+        if pending is not None:
+            if (
+                pending.stream is not stream
+                or pending.client is None
+                or (native_client is not None and native_client is not pending.client)
+            ):
+                return False, False
+            try:
+                client_generation = getattr(pending.client, "connection_generation", None)
+            except Exception:
+                return False, False
+            if (
+                type(pending.generation) is not int
+                or type(client_generation) is not int
+                or client_generation != pending.generation
+            ):
+                return False, False
+            if not pending.finalized:
+                if (
+                    getattr(stream, "_md_client", None) is not pending.client
+                    or not self._complete_native_stop_receipt(
+                        pending.receipt, pending.generation
+                    )
+                ):
+                    return False, False
+                finalize = getattr(stream, "finalize_quote_v2_confirmed_stop", None)
+                if not callable(finalize):
+                    return False, False
+                try:
+                    finalized = finalize(
+                        pending.client,
+                        pending.receipt,
+                        expected_generation=pending.generation,
+                    )
+                except Exception:
+                    return False, False
+                if finalized is not True:
+                    return False, False
+                pending = _PendingNativeStopReceipt(
+                    stream,
+                    pending.client,
+                    pending.generation,
+                    pending.receipt,
+                    True,
+                )
+                self._pending_native_stop_receipts[id(stream)] = pending
+            elif (
+                getattr(stream, "_md_client", None) is not None
+                or stream.state is not ConnectionState.DISCONNECTED
+            ):
+                return False, False
+            native_client = pending.client
+            native_stop_confirmed = True
+        elif current_client is not None and current_client is not native_client:
             native_client = current_client
             native_stop_confirmed = False
-        if not native_stop_confirmed:
+
+        if pending is None and not native_stop_confirmed:
+            client_before_stop = getattr(stream, "_md_client", None)
+            if client_before_stop is not None:
+                native_client = client_before_stop
             try:
                 stream.stop()
             except Exception:
-                # CtpMarketStream.disconnect clears its current binding before
-                # delegating to MdClient.stop. The retained native client below
-                # gives us a bounded typed receipt even if that delegation
-                # raised after detaching the stream.
-                pass
-            if native_client is not None:
+                current_client = getattr(stream, "_md_client", None)
+                if current_client is not None:
+                    native_client = current_client
+                attempt_client = getattr(stream, "_quote_v2_stop_attempt_client", None)
+                attempt_generation = getattr(
+                    stream, "_quote_v2_stop_attempt_generation", None
+                )
+                attempt_receipt = getattr(
+                    stream, "_quote_v2_stop_attempt_receipt", None
+                )
+                try:
+                    current_generation = getattr(
+                        attempt_client, "connection_generation", None
+                    )
+                except Exception:
+                    current_generation = None
+                exact_attempt = bool(
+                    native_client is not None
+                    and attempt_client is native_client
+                    and type(attempt_generation) is int
+                    and type(current_generation) is int
+                    and current_generation == attempt_generation
+                    and type(attempt_receipt) is CtpNativeStopReceipt
+                    and type(attempt_receipt.connection_generation) is int
+                    and attempt_receipt.connection_generation == attempt_generation
+                )
+                if native_client is not None:
+                    # Quarantine before any follow-up receipt observation. If
+                    # it raises or is incomplete, later closes never replay
+                    # this native stop attempt.
+                    pending = _PendingNativeStopReceipt(
+                        stream,
+                        native_client,
+                        attempt_generation if exact_attempt else None,
+                        attempt_receipt if exact_attempt else None,
+                        False,
+                    )
+                    self._pending_native_stop_receipts[id(stream)] = pending
+                incomplete_exact_attempt = bool(
+                    exact_attempt
+                    and not self._complete_native_stop_receipt(
+                        attempt_receipt, attempt_generation
+                    )
+                )
+                if not incomplete_exact_attempt:
+                    return False, False
                 stop_and_wait = getattr(native_client, "stop_and_wait", None)
                 if not callable(stop_and_wait):
                     return False, False
@@ -2451,16 +2582,83 @@ class CtpQuoteV2MarketProvider:
                     receipt = stop_and_wait(timeout=self._stop_timeout_seconds)
                 except Exception:
                     return False, False
+                try:
+                    generation_after_observation = getattr(
+                        native_client, "connection_generation", None
+                    )
+                except Exception:
+                    generation_after_observation = None
+                pending = _PendingNativeStopReceipt(
+                    stream,
+                    native_client,
+                    attempt_generation
+                    if type(generation_after_observation) is int
+                    and generation_after_observation == attempt_generation
+                    else None,
+                    receipt if type(receipt) is CtpNativeStopReceipt else None,
+                    False,
+                )
+                self._pending_native_stop_receipts[id(stream)] = pending
+                # A complete follow-up receipt is applied locally on the next
+                # owner close. This keeps this call's retained ownership and
+                # makes the finalizer a separate, reviewable transition.
+                return False, False
+
+            current_client = getattr(stream, "_md_client", None)
+            if current_client is not None:
+                # A normal return with a still-bound client is not proof that
+                # native release completed; retain exact ownership.
+                native_client = current_client
+                return False, False
+            if native_client is not None:
+                attempt_client = getattr(stream, "_quote_v2_stop_attempt_client", None)
+                attempt_generation = getattr(
+                    stream, "_quote_v2_stop_attempt_generation", None
+                )
+                attempt_receipt = getattr(
+                    stream, "_quote_v2_stop_attempt_receipt", None
+                )
+                try:
+                    client_generation = getattr(native_client, "connection_generation", None)
+                except Exception:
+                    client_generation = None
                 if (
-                    type(receipt) is not CtpNativeStopReceipt
-                    or receipt.complete is not True
-                    or receipt.native_released is not True
-                    or receipt.thread_alive is not False
-                    or receipt.timed_out is not False
-                    or (receipt.join_required and receipt.join_completed is not True)
+                    attempt_client is not native_client
+                    or type(attempt_generation) is not int
+                    or type(client_generation) is not int
+                    or client_generation != attempt_generation
+                    or not self._complete_native_stop_receipt(
+                        attempt_receipt, attempt_generation
+                    )
                 ):
+                    # The wrapper detached without leaving a source-bound
+                    # complete receipt. Keep the owner quarantined.
+                    self._pending_native_stop_receipts[id(stream)] = (
+                        _PendingNativeStopReceipt(
+                            stream,
+                            native_client,
+                            attempt_generation
+                            if type(attempt_generation) is int
+                            else None,
+                            attempt_receipt
+                            if type(attempt_receipt) is CtpNativeStopReceipt
+                            else None,
+                            False,
+                        )
+                    )
                     return False, False
                 native_stop_confirmed = True
+                pending = _PendingNativeStopReceipt(
+                    stream,
+                    native_client,
+                    attempt_generation,
+                    attempt_receipt,
+                    True,
+                )
+                self._pending_native_stop_receipts[id(stream)] = pending
+            else:
+                native_stop_confirmed = True
+
         thread = getattr(stream, "_thread", None)
         if thread is not None and thread is not threading.current_thread():
             try:
@@ -2468,6 +2666,8 @@ class CtpQuoteV2MarketProvider:
             except Exception:
                 return False, native_stop_confirmed
             if thread.is_alive():
+                if pending is not None:
+                    self._pending_native_stop_receipts[id(stream)] = pending
                 return False, native_stop_confirmed
         confirmed = (
             stream.state is ConnectionState.DISCONNECTED
@@ -2484,6 +2684,8 @@ class CtpQuoteV2MarketProvider:
             # the wrapper has exited, ruling out a late connect-after-stop.
             native_stop_confirmed = True
         confirmed = confirmed and native_stop_confirmed
+        if confirmed and pending is not None:
+            self._pending_native_stop_receipts.pop(id(stream), None)
         return confirmed, native_stop_confirmed
 
     def _retry_pending_start_cleanup(self) -> None:

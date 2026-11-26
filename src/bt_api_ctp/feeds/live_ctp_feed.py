@@ -16,6 +16,7 @@ from sys import float_info
 from typing import Any
 from uuid import uuid4
 
+from bt_api_base.containers.auto_init_mixin import container_class
 from bt_api_base.containers.orders.order import OrderStatus
 from bt_api_base.containers.requestdatas.request_data import RequestData
 from bt_api_base.exceptions import ExchangeConnectionAlias as BtConnectionError
@@ -33,7 +34,6 @@ from bt_api_ctp.containers.ctp.ctp_position_evidence import (
     build_ctp_position_evidence,
 )
 from bt_api_ctp.containers.ctp.ctp_ticker import CtpTickerData
-from bt_api_base.containers.auto_init_mixin import container_class
 from bt_api_ctp.containers.ctp.ctp_trade import CtpTradeData
 from bt_api_ctp.ctp import client as ctp_client
 from bt_api_ctp.ctp.ctp_structs_order import (
@@ -2968,6 +2968,12 @@ class CtpMarketStream(BaseDataStream):
         # reentry preflight from a stop whose outcome is already uncertain.
         self._legacy_md_stop_owner = None
         self._legacy_md_stop_attempted = False
+        # Retain the exact stop attempt when its receipt is incomplete. The
+        # provider may later observe a complete receipt for the same client
+        # generation and request local normalization without replaying stop.
+        self._quote_v2_stop_attempt_client = None
+        self._quote_v2_stop_attempt_generation = None
+        self._quote_v2_stop_attempt_receipt = None
         self._gateway_md_subscription_writers = 0
         self._md_client_token = 0
         # A callback closure receives this opaque capability only from
@@ -3536,6 +3542,108 @@ class CtpMarketStream(BaseDataStream):
                 and self._running is False
             )
 
+    @_gateway_market_stream_writer
+    def finalize_quote_v2_confirmed_stop(
+        self,
+        expected_client: Any,
+        receipt: Any,
+        *,
+        expected_generation: int,
+    ) -> bool:
+        """Release a retained client from an exact, complete stop receipt.
+
+        The original disconnect must have returned a typed receipt for this
+        exact client. A later complete receipt can then normalize local stream
+        state without issuing another native stop or receipt call.
+        """
+
+        receipt_type = getattr(ctp_client, "CtpNativeStopReceipt", None)
+        with self._md_callback_lock:
+            try:
+                client_generation = getattr(expected_client, "connection_generation", None)
+            except Exception:
+                return False
+            attempt_receipt = self._quote_v2_stop_attempt_receipt
+            valid = bool(
+                receipt_type is not None
+                and expected_client is not None
+                and type(expected_generation) is int
+                and expected_generation >= 0
+                and type(client_generation) is int
+                and client_generation == expected_generation
+                and self._quote_v2_service_readiness_enabled is True
+                and self._md_client is expected_client
+                and self._quote_v2_stop_attempt_client is expected_client
+                and type(self._quote_v2_stop_attempt_generation) is int
+                and self._quote_v2_stop_attempt_generation == expected_generation
+                and type(attempt_receipt) is receipt_type
+                and type(attempt_receipt.connection_generation) is int
+                and attempt_receipt.connection_generation == expected_generation
+                and not (
+                    attempt_receipt.complete is True
+                    and attempt_receipt.native_released is True
+                    and attempt_receipt.thread_alive is False
+                    and attempt_receipt.timed_out is False
+                    and type(attempt_receipt.join_required) is bool
+                    and (
+                        not attempt_receipt.join_required
+                        or attempt_receipt.join_completed is True
+                    )
+                )
+                and type(receipt) is receipt_type
+                and receipt.complete is True
+                and receipt.native_released is True
+                and receipt.thread_alive is False
+                and receipt.timed_out is False
+                and type(receipt.join_required) is bool
+                and (
+                    not receipt.join_required or receipt.join_completed is True
+                )
+                and type(receipt.connection_generation) is int
+                and receipt.connection_generation == expected_generation
+                and self._running is False
+                and self.state is ConnectionState.ERROR
+                and self._legacy_md_starting is None
+                and self._gateway_md_starting is None
+                and self._gateway_md_stopping is None
+                and self._gateway_md_subscription_writers == 0
+            )
+            if not valid:
+                return False
+            if self._gateway_md_stream_binding is None:
+                if (
+                    self._legacy_md_stop_owner is not expected_client
+                    or self._legacy_md_stop_attempted is not True
+                ):
+                    return False
+            elif self._legacy_md_stop_owner is not None:
+                return False
+
+            # The native release is proven. Fence callbacks before dropping
+            # the exact client and its retained stop-attempt identity.
+            self._md_client_token += 1
+            self._managed_quote_v2_callback_capability = None
+            self._managed_quote_clock_source_scope = None
+            self._observed_client_generation = None
+            self._quote_v2_service_ready = False
+            self._quote_v2_service_scope_issued = False
+            self._quote_v2_service_login_generation = None
+            self._quote_v2_service_acknowledged_symbols.clear()
+            self._quote_v2_service_symbol_request_ids.clear()
+            self._quote_v2_service_completed_request_ids.clear()
+            self._quote_v2_service_pending_addition_symbols.clear()
+            self._quote_v2_service_pending_addition_request_ids.clear()
+            self._md_client = None
+            self._legacy_md_stop_owner = None
+            self._legacy_md_stop_attempted = False
+            self._quote_v2_stop_attempt_client = None
+            self._quote_v2_stop_attempt_generation = None
+            self._quote_v2_stop_attempt_receipt = None
+            self._gateway_md_stopping = None
+            self._running = False
+            self.state = ConnectionState.DISCONNECTED
+            return self._md_client is None and self.state is ConnectionState.DISCONNECTED
+
     @property
     def quote_v2_service_reconnect_failure(self) -> str | None:
         """Finite reason of the last refused or failed recovery reconnect."""
@@ -3816,6 +3924,9 @@ class CtpMarketStream(BaseDataStream):
                     self._legacy_md_starting = None
                 raise RuntimeError("ctp_md_start_cancelled")
             self._md_client = client
+            self._quote_v2_stop_attempt_client = None
+            self._quote_v2_stop_attempt_generation = None
+            self._quote_v2_stop_attempt_receipt = None
             if gateway_binding is None:
                 self._legacy_md_starting = (client, client_token)
             # Bind the callback to this concrete client and its lifecycle
@@ -4493,9 +4604,16 @@ class CtpMarketStream(BaseDataStream):
             # this exact client's receipt may establish release, and all
             # potentially blocking provider work stays outside our lock.
             generation = client.connection_generation
+            with self._md_callback_lock:
+                if self._gateway_md_stopping is client and self._md_client is client:
+                    self._quote_v2_stop_attempt_client = client
+                    self._quote_v2_stop_attempt_generation = generation
+                    self._quote_v2_stop_attempt_receipt = None
             receipt = client.stop_and_wait(timeout=0.0)
             final_generation = client.connection_generation
             with self._md_callback_lock:
+                if self._quote_v2_stop_attempt_client is client:
+                    self._quote_v2_stop_attempt_receipt = receipt
                 if self._gateway_md_stopping is client and self._md_client is client:
                     if (not self._confirmed_native_stop_receipt(receipt)
                             or type(generation) is not int
@@ -4535,11 +4653,19 @@ class CtpMarketStream(BaseDataStream):
             # stream will not replay it.
             try:
                 generation = client.connection_generation
+                with self._md_callback_lock:
+                    if self._legacy_md_stop_owner is client and self._md_client is client:
+                        self._quote_v2_stop_attempt_client = client
+                        self._quote_v2_stop_attempt_generation = generation
+                        self._quote_v2_stop_attempt_receipt = None
                 stop_and_wait = getattr(client, "stop_and_wait", None)
                 if not callable(stop_and_wait):
                     raise RuntimeError("ctp_md_stop_receipt_unavailable")
                 receipt = stop_and_wait(timeout=2.0)
                 final_generation = client.connection_generation
+                with self._md_callback_lock:
+                    if self._quote_v2_stop_attempt_client is client:
+                        self._quote_v2_stop_attempt_receipt = receipt
                 if (
                     type(generation) is not int
                     or generation < 0
