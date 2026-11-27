@@ -1025,3 +1025,49 @@ def test_ctp_account_provider_rejects_preconnected_borrowed_trader_without_stopp
     assert borrowed.stop_calls == 0
     assert provider.close() is True
     assert borrowed.stop_calls == 0
+
+
+def test_ctp_account_provider_projects_curr_and_frozen_margin_into_locked() -> None:
+    feed = _Feed()
+    feed.rows["orders"] = ()
+    feed.rows["account"] = (
+        {
+            "AccountID": "investor-test",
+            "BrokerID": "broker-test",
+            "CurrencyID": "CNY",
+            "Balance": 10024805.12,
+            "Available": 9998888.72,
+            "CurrMargin": 25916.4,
+            "FrozenMargin": 100.25,
+        },
+    )
+    provider = _provider(feed)
+    provider.connect(account_key=_ACCOUNT_KEY, generation="service-gen-1", timeout=2.0)
+    try:
+        observation = provider.read_account(generation="service-gen-1", timeout=2.0)
+        assert observation.balances[0].locked == "26016.65"
+    finally:
+        assert provider.close() is False
+        assert provider.close() is True
+
+    bad_feed = _Feed()
+    bad_feed.rows["orders"] = ()
+    bad_feed.rows["account"] = (
+        {
+            "AccountID": "investor-test",
+            "BrokerID": "broker-test",
+            "CurrencyID": "CNY",
+            "Balance": 1000.0,
+            "Available": 800.0,
+            "CurrMargin": -1.0,
+        },
+    )
+    bad_provider = _provider(bad_feed)
+    bad_provider.connect(account_key=_ACCOUNT_KEY, generation="service-gen-1", timeout=2.0)
+    try:
+        with pytest.raises(CtpAccountSessionProviderError):
+            bad_provider.read_account(generation="service-gen-1", timeout=2.0)
+    finally:
+        assert bad_provider.close() is False
+        assert bad_provider.close() is True
+

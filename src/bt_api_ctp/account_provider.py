@@ -1669,13 +1669,14 @@ def _build_observation(
             if currency in currencies:
                 raise ValueError
             currencies.add(currency)
+            locked = _ctp_margin_locked_text(row)
             balances.append(
                 AccountBalance(
                     resource=_RESOURCE,
                     currency=currency,
                     total=_decimal_text(_field(row, "Balance")),
                     available=_decimal_text(_field(row, "Available")),
-                    locked=None,
+                    locked=locked,
                     observed_at_utc=observed_at,
                 )
             )
@@ -1848,6 +1849,27 @@ def _optional_text(value: Any) -> str | None:
     if value is None or (type(value) is str and not value) or (type(value) is bytes and not value):
         return None
     return _text(value)
+
+
+def _ctp_margin_locked_text(row: Any) -> str | None:
+    """Project real CTP occupied + frozen margin (``CurrMargin`` + optional ``FrozenMargin``).
+
+    Returns ``None`` when ``CurrMargin`` is absent so rows without margin fields
+    stay explicitly unknown instead of fabricating zero.
+    """
+    raw_curr = row.get("CurrMargin") if isinstance(row, Mapping) else getattr(row, "CurrMargin", None)
+    if raw_curr is None:
+        return None
+    total_margin = Decimal(_decimal_text(raw_curr))
+    if total_margin < 0:
+        raise ValueError
+    raw_frozen = row.get("FrozenMargin") if isinstance(row, Mapping) else getattr(row, "FrozenMargin", None)
+    if raw_frozen is not None:
+        frozen_margin = Decimal(_decimal_text(raw_frozen))
+        if frozen_margin < 0:
+            raise ValueError
+        total_margin += frozen_margin
+    return _decimal_text(total_margin)
 
 
 def _decimal_text(value: Any) -> str:
