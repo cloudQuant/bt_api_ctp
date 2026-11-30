@@ -9,7 +9,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-
 _CTP_QUERY_METHODS = {
     "account": "query_account_result",
     "positions": "query_positions_result",
@@ -25,19 +24,41 @@ _CTP_QUERY_METHODS = {
     "settlement_confirmation": "verify_settlement_confirmation",
 }
 
-_CTP_PUBLIC_SESSION_FIELDS = frozenset({
-    "connected", "auth_state", "login_state", "settlement_state",
-    "settlement_readback_verified", "read_only_ready", "trading_ready", "ready",
-    "auto_settlement_confirm", "front_id", "session_id", "trading_day",
-    "connection_generation", "account_fingerprint", "settlement_request_id",
-    "settlement_connection_generation", "settlement_trading_day",
-    "settlement_late_callback_count", "settlement_proof_source",
-    "settlement_proof_query_request_id", "request_counts", "last_error",
-    "environment_profile", "environment_readiness", "execution_gate_armed",
-    "execution_gate_connection_generation", "execution_gate_instrument",
-    "execution_gate_scope_version", "execution_gate_authorized_instruments",
-    "execution_gate_proof_sha256", "execution_gate_revocation_reason",
-})
+_CTP_PUBLIC_SESSION_FIELDS = frozenset(
+    {
+        "connected",
+        "auth_state",
+        "login_state",
+        "settlement_state",
+        "settlement_readback_verified",
+        "read_only_ready",
+        "trading_ready",
+        "ready",
+        "auto_settlement_confirm",
+        "front_id",
+        "session_id",
+        "trading_day",
+        "connection_generation",
+        "account_fingerprint",
+        "settlement_request_id",
+        "settlement_connection_generation",
+        "settlement_trading_day",
+        "settlement_late_callback_count",
+        "settlement_proof_source",
+        "settlement_proof_query_request_id",
+        "request_counts",
+        "last_error",
+        "environment_profile",
+        "environment_readiness",
+        "execution_gate_armed",
+        "execution_gate_connection_generation",
+        "execution_gate_instrument",
+        "execution_gate_scope_version",
+        "execution_gate_authorized_instruments",
+        "execution_gate_proof_sha256",
+        "execution_gate_revocation_reason",
+    }
+)
 
 
 def ctp_query_method_name(query_type):
@@ -119,11 +140,7 @@ def ctp_recovery_row_matches_identity(row, *, account, trading_day):
         None,
     )
     day_value = next(
-        (
-            row[name]
-            for name in ("TradingDay", "trading_day")
-            if row.get(name) not in (None, "")
-        ),
+        (row[name] for name in ("TradingDay", "trading_day") if row.get(name) not in (None, "")),
         None,
     )
     return str(account_value or "") == account and str(day_value or "") == trading_day

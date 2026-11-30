@@ -123,10 +123,7 @@ def cancel_attempt_key(
         or len(day) != 8
         or not day.isascii()
         or not day.isdigit()
-        or any(
-            type(v) is not int or not 0 < v < 2**31
-            for v in (front, request_id, action_ref)
-        )
+        or any(type(v) is not int or not 0 < v < 2**31 for v in (front, request_id, action_ref))
         or not is_ctp_session_id(session)
     ):
         raise ValueError("INVALID_CANCEL_SOURCE")

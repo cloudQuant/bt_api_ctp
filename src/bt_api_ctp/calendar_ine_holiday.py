@@ -1,4 +1,3 @@
-# ruff: noqa: UP045
 """Extract explicit holiday statements from one INE public HTML page.
 
 Only the single annual article actually present in both desktop and mobile
@@ -14,7 +13,6 @@ import re
 from dataclasses import dataclass
 from datetime import date
 from html.parser import HTMLParser
-from typing import Optional
 
 from bt_api_ctp.calendar_shfe_holiday import _EXPECTED, _Invalid, _row
 
@@ -40,9 +38,9 @@ class IneHolidayRow:
 @dataclass(frozen=True)
 class IneHolidayCandidate:
     status: str
-    source_id: Optional[str] = None
-    sha256: Optional[str] = None
-    year: Optional[int] = None
+    source_id: str | None = None
+    sha256: str | None = None
+    year: int | None = None
     rows: tuple[IneHolidayRow, ...] = ()
     reason: str = ""
     verification: str = "UNVERIFIED"

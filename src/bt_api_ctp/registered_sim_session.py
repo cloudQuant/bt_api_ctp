@@ -18,7 +18,6 @@ from typing import Any
 from bt_api_ctp.ctp.client import TraderClient
 from bt_api_ctp.query import _QUERY_SCOPE_SEAL, _QuerySessionScope
 
-
 _BINDING_SEAL = object()
 _HASH_RE = re.compile(r"^[0-9a-f]{64}$", re.ASCII)
 _ENVIRONMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", re.ASCII)
@@ -67,8 +66,7 @@ class CtpQuerySessionBinding:
         if type(self.generation) is not str or not self.generation.startswith(_GENERATION_PREFIX):
             raise CtpQuerySessionBindingError("ctp_query_session_generation_invalid")
         if self.environment is not None and (
-            type(self.environment) is not str
-            or _ENVIRONMENT_RE.fullmatch(self.environment) is None
+            type(self.environment) is not str or _ENVIRONMENT_RE.fullmatch(self.environment) is None
         ):
             raise CtpQuerySessionBindingError("ctp_query_session_environment_invalid")
         if self.environment_profile is not None and (
@@ -128,9 +126,7 @@ def _trusted_environment(
     value: Any,
     client: TraderClient,
 ) -> tuple[str | None, str | None]:
-    if value is not None and (
-        type(value) is not str or _ENVIRONMENT_RE.fullmatch(value) is None
-    ):
+    if value is not None and (type(value) is not str or _ENVIRONMENT_RE.fullmatch(value) is None):
         raise CtpQuerySessionBindingError("ctp_query_session_environment_invalid")
     profile = client.ctp_env_profile
     if profile is not None and (
@@ -165,9 +161,9 @@ def _read_current_scope(
     investor_id = getattr(client, "_bound_user_id", None)
     if not _exact_text(broker_id) or not _exact_text(investor_id):
         raise CtpQuerySessionBindingError("ctp_query_session_native_identity_invalid")
-    expected_account = hashlib.sha256(
-        (broker_id + ":" + investor_id).encode("utf-8")
-    ).hexdigest()[:16]
+    expected_account = hashlib.sha256((broker_id + ":" + investor_id).encode("utf-8")).hexdigest()[
+        :16
+    ]
     generation = getattr(client, "connection_generation", None)
     trading_day = getattr(scope, "trading_day", None)
     source_tags = getattr(scope, "source_tags", None)

@@ -3,6 +3,7 @@
 Execution retains the durable single-worker claim and completion workflow.
 These CTP-specific structures do not themselves authorize a native call.
 """
+
 from __future__ import annotations
 
 import json
@@ -390,5 +391,3 @@ def _binding_matches_command(
         return binding == CtpManagedDispatchBinding.from_command(command, reservation)
     except ContractValidationError:
         return False
-
-

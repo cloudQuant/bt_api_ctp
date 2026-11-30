@@ -22,7 +22,7 @@ speculation hedge flag, so only an active speculation code counts as positive.
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from bt_api_ctp.trading_permission_facts import (
     KNOWN_NEGATIVE,
@@ -50,7 +50,7 @@ def _text(value: Any) -> str:
     return str(value).strip()
 
 
-def _flag(value: Any) -> Optional[int]:
+def _flag(value: Any) -> int | None:
     """Native bool/int flag as 1/0, ``None`` when unreadable."""
     if value in (1, "1", b"1", True):
         return 1
@@ -65,7 +65,7 @@ def _row_value(row: Any, name: str) -> Any:
     return getattr(row, name, None)
 
 
-def request_filter(result: Any, name: str) -> Optional[str]:
+def request_filter(result: Any, name: str) -> str | None:
     """Value of ``name`` read back from the populated native request, if any."""
     source = getattr(result, "query_source", None)
     if source is None:
@@ -103,8 +103,8 @@ def investor_fact(result: Any) -> PermissionFact:
 
 
 def instrument_fact(
-    result: Any, symbol: str, given_venue: Optional[str]
-) -> tuple[PermissionFact, Optional[str], Optional[str]]:
+    result: Any, symbol: str, given_venue: str | None
+) -> tuple[PermissionFact, str | None, str | None]:
     """``(fact, venue, product_id)`` of ``symbol`` from a filtered instrument query.
 
     ``venue`` is the instrument's exchange when the venue reported exactly one;
@@ -141,8 +141,8 @@ def instrument_fact(
 
 
 def trading_code_fact(
-    result: Any, venue: Optional[str], *, venue_query_complete: bool
-) -> tuple[PermissionFact, tuple[str, ...], Optional[str]]:
+    result: Any, venue: str | None, *, venue_query_complete: bool
+) -> tuple[PermissionFact, tuple[str, ...], str | None]:
     """``(fact, active kinds, blocker)`` of the trading codes on ``venue``.
 
     ``venue_query_complete`` tells whether an unknown venue is itself a
@@ -179,9 +179,7 @@ def trading_code_fact(
         elif flag == 1:
             active.append(row)
     kinds = tuple(
-        sorted(
-            {_CODE_KINDS.get(_text(_row_value(row, "ClientIDType")), "other") for row in active}
-        )
+        sorted({_CODE_KINDS.get(_text(_row_value(row, "ClientIDType")), "other") for row in active})
     )
     if "speculation" in kinds:
         return PermissionFact(name, KNOWN_POSITIVE, "speculation_code_active", True), kinds, None
@@ -200,8 +198,8 @@ def rate_fact(
     name: str,
     result: Any,
     symbol: str,
-    venue: Optional[str],
-    product: Optional[str],
+    venue: str | None,
+    product: str | None,
 ) -> PermissionFact:
     """A commission or margin rate row that applies to ``symbol``.
 

@@ -8,7 +8,7 @@ from collections import deque
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 from math import isfinite
@@ -99,13 +99,9 @@ class _CtpRuntimeOwnedRequestFeedBinding:
         owner_thread_invoker: OwnerThreadCallPort,
     ) -> None:
         if seal is not _CTP_RUNTIME_FEED_BINDING_SEAL:
-            raise ctp_client.CtpExecutionGateError(
-                "ctp_runtime_feed_binding_unavailable"
-            )
+            raise ctp_client.CtpExecutionGateError("ctp_runtime_feed_binding_unavailable")
         if not isinstance(owner_thread_invoker, OwnerThreadCallPort):
-            raise ctp_client.CtpExecutionGateError(
-                "ctp_runtime_owner_call_port_unavailable"
-            )
+            raise ctp_client.CtpExecutionGateError("ctp_runtime_owner_call_port_unavailable")
         self._feed = feed
         self._runtime = runtime
         self._trader = trader
@@ -129,17 +125,11 @@ class _CtpRuntimeOwnedRequestFeedBinding:
         """
 
         if threading.current_thread() is not self._owner_thread:
-            raise ctp_client.CtpExecutionGateError(
-                "ctp_runtime_provider_context_owner_required"
-            )
+            raise ctp_client.CtpExecutionGateError("ctp_runtime_provider_context_owner_required")
         if type(exchange_name) is not str or exchange_name != "CTP___FUTURE":
-            raise ctp_client.CtpExecutionGateError(
-                "ctp_runtime_provider_context_route_invalid"
-            )
+            raise ctp_client.CtpExecutionGateError("ctp_runtime_provider_context_route_invalid")
         if not self._provider_context_shape_matches(context):
-            raise ctp_client.CtpExecutionGateError(
-                "ctp_runtime_provider_context_binding_invalid"
-            )
+            raise ctp_client.CtpExecutionGateError("ctp_runtime_provider_context_binding_invalid")
         if len(self._provider_contexts) >= 64:
             raise ctp_client.CtpExecutionGateError(
                 "ctp_runtime_provider_context_capacity_exhausted"
@@ -212,8 +202,7 @@ class _CtpRuntimeOwnedRequestFeedBinding:
                 or context.execution_store is not runtime._store
                 or context.scope is not runtime.config.execution_scope
                 or context.execution_facade is not runtime._reconciliation_facade
-                or context.cancellation_facade
-                is not runtime._order_provider_cancellation_facade
+                or context.cancellation_facade is not runtime._order_provider_cancellation_facade
                 or context.submit_port is not runtime._submit_port
                 or context.cancel_port is not runtime._cancel_port
                 or context.owner_thread_invoker is not runtime.owner_thread_invoker
@@ -231,16 +220,13 @@ class _CtpRuntimeOwnedRequestFeedBinding:
                 is not getattr(runtime, "_execution_economics_owner", None)
                 or context.execution_economics_issuer
                 is not getattr(runtime, "_execution_economics_issuer", None)
-                or (
-                    context.execution_economics_owner is None
-                )
+                or (context.execution_economics_owner is None)
                 != (context.execution_economics_issuer is None)
                 or (
                     market_stream is not None
                     and (
                         type(market_stream) is not CtpMarketStream
-                        or market_stream.ctp_env_profile
-                        != trader_config.ctp_env_profile
+                        or market_stream.ctp_env_profile != trader_config.ctp_env_profile
                         or market_stream.md_front != trader_config.md_front
                         or market_stream.broker_id != trader_config.broker_id
                         or market_stream.user_id != trader_config.user_id
@@ -294,15 +280,13 @@ class _CtpRuntimeOwnedRequestFeedBinding:
                 and runtime.owner_thread is self._owner_thread
                 and self._execution_owner._trader is self._trader
                 and self._execution_owner._thread is self._owner_thread
-                and self._execution_owner._session_generation_id
-                == self._session_generation_id
+                and self._execution_owner._session_generation_id == self._session_generation_id
                 and runtime._submit_port._thread is self._owner_thread
                 and runtime._cancel_port._thread is self._owner_thread
                 and context.execution_store is runtime._store
                 and context.scope is runtime.config.execution_scope
                 and context.execution_facade is runtime._reconciliation_facade
-                and context.cancellation_facade
-                is runtime._order_provider_cancellation_facade
+                and context.cancellation_facade is runtime._order_provider_cancellation_facade
                 and context.submit_port is runtime._submit_port
                 and context.cancel_port is runtime._cancel_port
                 and context.owner_thread_invoker is runtime.owner_thread_invoker
@@ -328,8 +312,7 @@ class _CtpRuntimeOwnedRequestFeedBinding:
                     market_stream is None
                     or (
                         type(market_stream) is CtpMarketStream
-                        and market_stream.ctp_env_profile
-                        == trader_config.ctp_env_profile
+                        and market_stream.ctp_env_profile == trader_config.ctp_env_profile
                         and market_stream.md_front == trader_config.md_front
                         and market_stream.broker_id == trader_config.broker_id
                         and market_stream.user_id == trader_config.user_id
@@ -340,8 +323,7 @@ class _CtpRuntimeOwnedRequestFeedBinding:
                     or (
                         type(reader) is CtpInstrumentMetadataReader
                         and reader.request_feed is self._feed
-                        and reader.market_stream
-                        is runtime._order_provider_market_stream
+                        and reader.market_stream is runtime._order_provider_market_stream
                         and reader._owner_thread_id == runtime.owner_thread_id
                     )
                 )
@@ -351,9 +333,7 @@ class _CtpRuntimeOwnedRequestFeedBinding:
 
     def resolve_trader(self, feed: object) -> object:
         if feed is not self._feed:
-            raise ctp_client.CtpExecutionGateError(
-                "ctp_runtime_feed_binding_mismatch"
-            )
+            raise ctp_client.CtpExecutionGateError("ctp_runtime_feed_binding_mismatch")
 
         def validate_on_owner() -> object:
             runtime = self._runtime
@@ -399,9 +379,7 @@ class _CtpRuntimeOwnedRequestFeedBinding:
                 or trader_ready is not True
                 or settlement_safe is not False
             ):
-                raise ctp_client.CtpExecutionGateError(
-                    "ctp_runtime_feed_binding_unavailable"
-                )
+                raise ctp_client.CtpExecutionGateError("ctp_runtime_feed_binding_unavailable")
             return trader
 
         if threading.current_thread() is self._owner_thread:
@@ -412,9 +390,7 @@ class _CtpRuntimeOwnedRequestFeedBinding:
                 timeout_seconds=5.0,
             )
         if trader is not self._trader:
-            raise ctp_client.CtpExecutionGateError(
-                "ctp_runtime_feed_binding_mismatch"
-            )
+            raise ctp_client.CtpExecutionGateError("ctp_runtime_feed_binding_mismatch")
         return trader
 
 
@@ -427,9 +403,7 @@ def _attach_runtime_owned_ctp_request_feed(feed: object, runtime: object) -> Non
     """
 
     if type(feed) is not CtpRequestDataFuture:
-        raise ctp_client.CtpExecutionGateError(
-            "ctp_runtime_feed_type_unsupported"
-        )
+        raise ctp_client.CtpExecutionGateError("ctp_runtime_feed_type_unsupported")
     try:
         runtime._assert_owner_thread()
         config = runtime.config.trader
@@ -451,9 +425,7 @@ def _attach_runtime_owned_ctp_request_feed(feed: object, runtime: object) -> Non
         trader_ready = trader.is_read_only_ready
         settlement_safe = trader.auto_settlement_confirm
     except Exception:
-        raise ctp_client.CtpExecutionGateError(
-            "ctp_runtime_feed_binding_unavailable"
-        ) from None
+        raise ctp_client.CtpExecutionGateError("ctp_runtime_feed_binding_unavailable") from None
 
     if (
         ready is not True
@@ -478,9 +450,7 @@ def _attach_runtime_owned_ctp_request_feed(feed: object, runtime: object) -> Non
         or settlement_safe is not False
         or not isinstance(invoker, OwnerThreadCallPort)
     ):
-        raise ctp_client.CtpExecutionGateError(
-            "ctp_runtime_feed_binding_unavailable"
-        )
+        raise ctp_client.CtpExecutionGateError("ctp_runtime_feed_binding_unavailable")
 
     # Confirm the feed was configured for this exact selected route. These
     # fields only bind identity; they do not confer permission to write.
@@ -502,9 +472,7 @@ def _attach_runtime_owned_ctp_request_feed(feed: object, runtime: object) -> Non
         or feed.user_id != feed._execution_bound_user_id
         or feed.ctp_env_profile != feed._execution_bound_profile
     ):
-        raise ctp_client.CtpExecutionGateError(
-            "ctp_runtime_feed_binding_route_mismatch"
-        )
+        raise ctp_client.CtpExecutionGateError("ctp_runtime_feed_binding_route_mismatch")
 
     with feed._connect_lock:
         if (
@@ -513,9 +481,7 @@ def _attach_runtime_owned_ctp_request_feed(feed: object, runtime: object) -> Non
             or feed._connected is not False
             or feed._managed_runtime_binding is not None
         ):
-            raise ctp_client.CtpExecutionGateError(
-                "ctp_runtime_feed_binding_already_attached"
-            )
+            raise ctp_client.CtpExecutionGateError("ctp_runtime_feed_binding_already_attached")
         feed._managed_runtime_binding = _CtpRuntimeOwnedRequestFeedBinding(
             _CTP_RUNTIME_FEED_BINDING_SEAL,
             feed=feed,
@@ -539,7 +505,9 @@ class CtpMarketStreamSubscriptionError(RuntimeError):
     )
 
     def __init__(self, code: str) -> None:
-        self.code = code if type(code) is str and code in self._CODES else "CTP_MD_SUBSCRIPTION_REJECTED"
+        self.code = (
+            code if type(code) is str and code in self._CODES else "CTP_MD_SUBSCRIPTION_REJECTED"
+        )
         super().__init__(self.code)
 
 
@@ -675,7 +643,10 @@ def _is_current_ctp_quote_clock_source_scope(
         and callable(scope._clock_source_callable)
     ):
         return False
-    if require_authenticated and getattr(stream, "state", None) is not ConnectionState.AUTHENTICATED:
+    if (
+        require_authenticated
+        and getattr(stream, "state", None) is not ConnectionState.AUTHENTICATED
+    ):
         return False
     return True
 
@@ -730,8 +701,7 @@ def _get_ctp_managed_quote_v2_receipt(
         and receipt.clock_domain_id == ticker.clock_domain_id
         and receipt.source == ticker.source
         and receipt.clock_source_scope.clock_domain_id == receipt.clock_domain_id
-        and receipt.clock_source_scope.clock_source_session_id
-        == receipt.clock_source_session_id
+        and receipt.clock_source_scope.clock_source_session_id == receipt.clock_source_session_id
     ):
         return None
     return {
@@ -1274,22 +1244,27 @@ class CtpRequestData(Feed):
         self._sdk_write_admission_active = False
         # Private-flow resume type requested for the next native connection:
         # "quick" (default, historical), "restart" or "resume" (I62-01).
-        self.private_topic_mode = str(
-            resolved_kwargs.get("private_topic_mode") or "quick"
-        ).strip().lower()
+        self.private_topic_mode = (
+            str(resolved_kwargs.get("private_topic_mode") or "quick").strip().lower()
+        )
         if self.private_topic_mode not in ("quick", "restart", "resume"):
             raise ValueError("private_topic_mode must be quick, restart or resume")
 
     def _install_gateway_return_buffer(self, buffer):
         """Bind one exact provider buffer to a fresh request feed."""
         from bt_api_ctp.gateway_return_buffer import CtpGatewayReturnBuffer
+
         with self._connect_lock:
-            if (type(buffer) is not CtpGatewayReturnBuffer or self._trader is not None
-                    or self._native_stop_pending is not False
-                    or buffer._broker_id != self._execution_bound_broker_id
-                    or buffer._investor_id != self._execution_bound_user_id
-                    or self._connected is not False or self._managed_runtime_binding is not None
-                    or self._gateway_return_buffer is not None):
+            if (
+                type(buffer) is not CtpGatewayReturnBuffer
+                or self._trader is not None
+                or self._native_stop_pending is not False
+                or buffer._broker_id != self._execution_bound_broker_id
+                or buffer._investor_id != self._execution_bound_user_id
+                or self._connected is not False
+                or self._managed_runtime_binding is not None
+                or self._gateway_return_buffer is not None
+            ):
                 raise ValueError("ctp_gateway_return_binding_invalid")
             self._gateway_return_buffer = buffer
 
@@ -1361,9 +1336,7 @@ class CtpRequestData(Feed):
 
     def _reject_borrowed_runtime_gate_control(self) -> None:
         if self._managed_runtime_binding is not None:
-            raise ctp_client.CtpExecutionGateError(
-                "ctp_runtime_feed_gate_control_unavailable"
-            )
+            raise ctp_client.CtpExecutionGateError("ctp_runtime_feed_gate_control_unavailable")
 
     def configure_execution_gate(self, capability: object) -> dict[str, Any]:
         """Install the SDK-owned gate without changing legacy feed behavior."""
@@ -1396,17 +1369,13 @@ class CtpRequestData(Feed):
 
         self._reject_borrowed_runtime_gate_control()
         if type(binding) is not ctp_client.CtpRuntimeSimNowCredentialBinding:
-            raise ctp_client.CtpExecutionGateError(
-                "ctp_simnow_credential_binding_required"
-            )
+            raise ctp_client.CtpExecutionGateError("ctp_simnow_credential_binding_required")
         with self._connect_lock:
             if (
                 capability is not self._execution_gate_capability
                 or not ctp_client._is_ctp_core_execution_authority(capability)
             ):
-                raise ctp_client.CtpExecutionGateError(
-                    "ctp_execution_gate_capability_mismatch"
-                )
+                raise ctp_client.CtpExecutionGateError("ctp_execution_gate_capability_mismatch")
             if (
                 self._execution_bound_profile != "config_front_pair"
                 or not self._execution_bound_td_front
@@ -1420,9 +1389,7 @@ class CtpRequestData(Feed):
                 or binding.td_front != self._execution_bound_td_front
                 or binding.md_front != self._execution_bound_md_front
             ):
-                raise ctp_client.CtpExecutionGateError(
-                    "ctp_simnow_credential_binding_rejected"
-                )
+                raise ctp_client.CtpExecutionGateError("ctp_simnow_credential_binding_rejected")
             trader = self._trader
             method = getattr(trader, "configure_runtime_simnow_credential_binding", None)
             if trader is None or not callable(method):
@@ -1793,10 +1760,10 @@ class CtpRequestData(Feed):
                     )
                 trader = managed_binding.resolve_trader(self)
                 if type(trader) is not ctp_client.TraderClient:
-                    raise ctp_client.CtpExecutionGateError(
-                        "ctp_runtime_feed_client_unavailable"
-                    )
-                if getattr(trader, "trusted_flow_binding", None) != flow_binding(self._trusted_flow):
+                    raise ctp_client.CtpExecutionGateError("ctp_runtime_feed_client_unavailable")
+                if getattr(trader, "trusted_flow_binding", None) != flow_binding(
+                    self._trusted_flow
+                ):
                     raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
                 self._trader = trader
                 self._connected = True
@@ -1827,7 +1794,9 @@ class CtpRequestData(Feed):
                     ),
                     **flow_options(self._trusted_flow),
                 )
-                if getattr(trader, "trusted_flow_binding", None) != flow_binding(self._trusted_flow):
+                if getattr(trader, "trusted_flow_binding", None) != flow_binding(
+                    self._trusted_flow
+                ):
                     raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
                 if self._execution_gate_capability is not None:
                     trader.configure_execution_gate(self._execution_gate_capability)
@@ -1901,9 +1870,7 @@ class CtpRequestData(Feed):
         try:
             if capability is not None:
                 with suppress(Exception):
-                    trader.disarm_execution_gate(
-                        capability, "ctp_execution_gate_feed_disconnected"
-                    )
+                    trader.disarm_execution_gate(capability, "ctp_execution_gate_feed_disconnected")
 
             if type(trader) is not ctp_client.TraderClient:
                 raise BtConnectionError("CTP", "native stop receipt unavailable")
@@ -1911,9 +1878,7 @@ class CtpRequestData(Feed):
                 stop_and_wait = getattr(trader, "stop_startup_and_wait", None)
                 attempt_before = getattr(trader, "native_startup_attempt", None)
             except Exception:
-                raise BtConnectionError(
-                    "CTP", "native stop receipt unavailable"
-                ) from None
+                raise BtConnectionError("CTP", "native stop receipt unavailable") from None
             if (
                 not callable(stop_and_wait)
                 or type(attempt_before) is not ctp_client.CtpNativeStartupAttempt
@@ -1921,20 +1886,14 @@ class CtpRequestData(Feed):
                 raise BtConnectionError("CTP", "native stop receipt unavailable")
 
             try:
-                receipt = stop_and_wait(
-                    timeout=_CTP_REQUEST_FEED_STOP_TIMEOUT_SECONDS
-                )
+                receipt = stop_and_wait(timeout=_CTP_REQUEST_FEED_STOP_TIMEOUT_SECONDS)
                 attempt_after = trader.native_startup_attempt
             except Exception:
-                raise BtConnectionError(
-                    "CTP", "native stop receipt remains unverified"
-                ) from None
+                raise BtConnectionError("CTP", "native stop receipt remains unverified") from None
 
             if type(attempt_after) is not ctp_client.CtpNativeStartupAttempt:
                 raise BtConnectionError("CTP", "native stop receipt is invalid")
-            if (
-                attempt_after._client_binding is not attempt_before._client_binding
-            ):
+            if attempt_after._client_binding is not attempt_before._client_binding:
                 raise BtConnectionError("CTP", "native stop receipt binding changed")
 
             if type(receipt) is ctp_client.CtpNativeStartupStopReceipt:
@@ -1943,51 +1902,40 @@ class CtpRequestData(Feed):
                     and receipt._client_binding is attempt_after._client_binding
                     and receipt.api_attempt_id == attempt_after.api_attempt_id
                 )
-                completed_startup = (
-                    receipt.complete is True
-                    and (
-                        (
-                            receipt.outcome == "preflight_no_owner"
-                            and attempt_before.phase == "preflight_no_owner"
-                            and attempt_before.api_attempt_id is None
-                            and attempt_after.phase == "preflight_no_owner"
-                            and attempt_after.api_attempt_id is None
-                        )
-                        or (
-                            receipt.outcome == "api_created_released"
-                            and attempt_after.phase == "api_created"
-                            and type(receipt.api_attempt_id) is str
-                            and receipt.api_attempt_id == attempt_after.api_attempt_id
-                        )
+                completed_startup = receipt.complete is True and (
+                    (
+                        receipt.outcome == "preflight_no_owner"
+                        and attempt_before.phase == "preflight_no_owner"
+                        and attempt_before.api_attempt_id is None
+                        and attempt_after.phase == "preflight_no_owner"
+                        and attempt_after.api_attempt_id is None
+                    )
+                    or (
+                        receipt.outcome == "api_created_released"
+                        and attempt_after.phase == "api_created"
+                        and type(receipt.api_attempt_id) is str
+                        and receipt.api_attempt_id == attempt_after.api_attempt_id
                     )
                 )
                 if not matching_attempt or not completed_startup:
-                    raise BtConnectionError(
-                        "CTP", "native startup stop receipt is unverified"
-                    )
+                    raise BtConnectionError("CTP", "native startup stop receipt is unverified")
             elif type(receipt) is ctp_client.CtpNativeStopReceipt:
                 if (
                     attempt_after.api_attempt_id != attempt_before.api_attempt_id
                     or attempt_after.phase != attempt_before.phase
                 ):
-                    raise BtConnectionError(
-                        "CTP", "native stop attempt changed during receipt"
-                    )
+                    raise BtConnectionError("CTP", "native stop attempt changed during receipt")
                 try:
                     current_generation = trader.connection_generation
                 except Exception:
-                    raise BtConnectionError(
-                        "CTP", "native stop generation is unverified"
-                    ) from None
+                    raise BtConnectionError("CTP", "native stop generation is unverified") from None
                 if (
                     receipt.complete is not True
                     or type(receipt.connection_generation) is not int
                     or receipt.connection_generation <= 0
                     or receipt.connection_generation != current_generation
                 ):
-                    raise BtConnectionError(
-                        "CTP", "native stop receipt is unverified"
-                    )
+                    raise BtConnectionError("CTP", "native stop receipt is unverified")
             else:
                 raise BtConnectionError("CTP", "native stop receipt type is invalid")
 
@@ -1999,13 +1947,10 @@ class CtpRequestData(Feed):
                     with client_lock:
                         current_attempt = trader.native_startup_attempt
                         if (
-                            type(current_attempt)
-                            is not ctp_client.CtpNativeStartupAttempt
-                            or current_attempt.api_attempt_id
-                            != attempt_after.api_attempt_id
+                            type(current_attempt) is not ctp_client.CtpNativeStartupAttempt
+                            or current_attempt.api_attempt_id != attempt_after.api_attempt_id
                             or current_attempt.phase != attempt_after.phase
-                            or current_attempt._client_binding
-                            is not attempt_after._client_binding
+                            or current_attempt._client_binding is not attempt_after._client_binding
                             or trader._starting_generation is not None
                             or trader._api is not None
                             or trader._native_stop_in_progress is not False
@@ -2015,11 +1960,9 @@ class CtpRequestData(Feed):
                             )
                         if type(receipt) is ctp_client.CtpNativeStopReceipt:
                             if (
-                                current_attempt.api_attempt_id
-                                != attempt_before.api_attempt_id
+                                current_attempt.api_attempt_id != attempt_before.api_attempt_id
                                 or current_attempt.phase != attempt_before.phase
-                                or trader._connection_generation
-                                != receipt.connection_generation
+                                or trader._connection_generation != receipt.connection_generation
                             ):
                                 raise BtConnectionError(
                                     "CTP", "native stop attempt changed after receipt"
@@ -2122,8 +2065,15 @@ class CtpRequestData(Feed):
         **kwargs,
     ):
         return self._make_order_native(
-            symbol, volume, price, order_type, offset, post_only,
-            client_order_id, extra_data, **kwargs,
+            symbol,
+            volume,
+            price,
+            order_type,
+            offset,
+            post_only,
+            client_order_id,
+            extra_data,
+            **kwargs,
         )
 
     def _make_order_native(
@@ -2144,16 +2094,17 @@ class CtpRequestData(Feed):
         ) and any(
             kwargs.get(name) is not None
             for name in (
-                "runtime_order_id", "managed_intent_id", "runtime_action_id", "managed_cancel_intent_id"
+                "runtime_order_id",
+                "managed_intent_id",
+                "runtime_action_id",
+                "managed_cancel_intent_id",
             )
         ):
             raise ctp_client.CtpExecutionGateError("ctp_sdk_managed_identity_forbidden")
         exchange_id = kwargs.get("exchange_id", "")
         self._ensure_execution_permitted(execution_capability, symbol, exchange_id)
         if not _is_exact_ctp_order_ref(client_order_id):
-            raise ValueError(
-                "managed CTP orders require an exact 12-digit ASCII client_order_id"
-            )
+            raise ValueError("managed CTP orders require an exact 12-digit ASCII client_order_id")
         self._ensure_trading_ready()
         trader = self._trader
         if trader is None:
@@ -2270,7 +2221,10 @@ class CtpRequestData(Feed):
         ) and any(
             kwargs.get(name) is not None
             for name in (
-                "runtime_order_id", "managed_intent_id", "runtime_action_id", "managed_cancel_intent_id"
+                "runtime_order_id",
+                "managed_intent_id",
+                "runtime_action_id",
+                "managed_cancel_intent_id",
             )
         ):
             raise ctp_client.CtpExecutionGateError("ctp_sdk_managed_identity_forbidden")
@@ -2770,7 +2724,7 @@ class CtpRequestData(Feed):
             raise CtpPositionEvidenceError("position_query_expiry_invalid")
         result = self.query_positions_result(timeout=timeout)
         session_scope = self.get_query_session_scope()
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         monotonic_now = time.monotonic()
         source = result.query_source
         try:
@@ -2867,6 +2821,7 @@ def _gateway_market_stream_writer(method):
     coordinator mutex is held while the underlying stream method runs.  This
     is only a partial writer hook and never enables a production claim.
     """
+
     @wraps(method)
     def wrapped(self, *args, **kwargs):
         # Installation and writer entry are mutually exclusive only for this
@@ -2892,11 +2847,13 @@ def _gateway_market_stream_writer(method):
         finally:
             with self._gateway_md_install_lock:
                 self._gateway_md_active_writers -= 1
+
     return wrapped
 
 
 def _gateway_market_subscription_writer(method):
     """Fence the startup snapshot without holding a lock over provider I/O."""
+
     @wraps(method)
     def wrapped(self, *args, **kwargs):
         with self._md_callback_lock:
@@ -2905,7 +2862,9 @@ def _gateway_market_subscription_writer(method):
                 if self._gateway_md_starting is not None:
                     raise _GatewayStreamPreflightRejection("ctp_gateway_md_start_in_progress")
                 if self._gateway_md_stopping is not None:
-                    raise _GatewayStreamPreflightRejection("ctp_gateway_md_stop_in_progress_or_uncertain")
+                    raise _GatewayStreamPreflightRejection(
+                        "ctp_gateway_md_stop_in_progress_or_uncertain"
+                    )
                 self._gateway_md_subscription_writers += 1
         try:
             return method(self, *args, **kwargs)
@@ -2913,6 +2872,7 @@ def _gateway_market_subscription_writer(method):
             if bound:
                 with self._md_callback_lock:
                     self._gateway_md_subscription_writers -= 1
+
     return wrapped
 
 
@@ -3058,8 +3018,11 @@ class CtpMarketStream(BaseDataStream):
         """
         from bt_api_py.gateway_dispatch_claim import GatewayDispatchClaimCoordinator
 
-        if (type(coordinator) is not GatewayDispatchClaimCoordinator
-                or not coordinator.matches_owner(account_scope, service_generation)):
+        if type(
+            coordinator
+        ) is not GatewayDispatchClaimCoordinator or not coordinator.matches_owner(
+            account_scope, service_generation
+        ):
             raise ValueError("ctp_gateway_md_stream_owner_mismatch")
         rejection = None
         with ctp_client._gateway_partial_source_change(coordinator):
@@ -3068,11 +3031,19 @@ class CtpMarketStream(BaseDataStream):
                     rejection = ValueError("ctp_gateway_md_stream_writer_active")
                 else:
                     with self._md_callback_lock:
-                        if (self._gateway_md_stream_binding is not None or self._md_client is not None
-                                or self._has_connected_once or self.state is not ConnectionState.DISCONNECTED):
+                        if (
+                            self._gateway_md_stream_binding is not None
+                            or self._md_client is not None
+                            or self._has_connected_once
+                            or self.state is not ConnectionState.DISCONNECTED
+                        ):
                             rejection = ValueError("ctp_gateway_md_stream_already_started")
                         else:
-                            self._gateway_md_stream_binding = (coordinator, account_scope, service_generation)
+                            self._gateway_md_stream_binding = (
+                                coordinator,
+                                account_scope,
+                                service_generation,
+                            )
         if rejection is not None:
             raise rejection
 
@@ -3138,8 +3109,7 @@ class CtpMarketStream(BaseDataStream):
         }
         if new_instruments and (
             self._quote_v2_additions_fenced_client_token is not None
-            or len(self._retired_quote_v2_subscriptions)
-            >= _MAX_CTP_QUOTE_V2_RETIRED_SYMBOLS
+            or len(self._retired_quote_v2_subscriptions) >= _MAX_CTP_QUOTE_V2_RETIRED_SYMBOLS
         ):
             if self._quote_v2_additions_fenced_client_token is None:
                 self._quote_v2_additions_fenced_client_token = self._md_client_token
@@ -3225,9 +3195,7 @@ class CtpMarketStream(BaseDataStream):
         clock_source = _CTP_MONOTONIC_CLOCK_SOURCE
         scope = CtpQuoteClockSourceScope(
             source="ctp.native.md",
-            clock_domain_id=(
-                f"ctp-md-process:{os.getpid()}:monotonic:{session_id}"
-            ),
+            clock_domain_id=(f"ctp-md-process:{os.getpid()}:monotonic:{session_id}"),
             clock_source_session_id=session_id,
             clock_source=str(clock_source),
             connection_generation=int(self._connection_generation or 0),
@@ -3279,9 +3247,7 @@ class CtpMarketStream(BaseDataStream):
             self._quote_v2_service_fail_closed = False
             self._quote_v2_service_recovery_required = False
             self._quote_v2_service_login_generation = None
-            self._quote_v2_service_required_symbols = set(
-                self._quote_v2_subscription_metadata
-            )
+            self._quote_v2_service_required_symbols = set(self._quote_v2_subscription_metadata)
             self._quote_v2_service_acknowledged_symbols.clear()
             self._quote_v2_service_symbol_request_ids.clear()
             self._quote_v2_service_completed_request_ids.clear()
@@ -3359,13 +3325,9 @@ class CtpMarketStream(BaseDataStream):
         required = self._quote_v2_service_required_symbols
         if not required or not required.issubset(self._quote_v2_service_acknowledged_symbols):
             return False
-        request_ids = {
-            self._quote_v2_service_symbol_request_ids.get(symbol)
-            for symbol in required
-        }
-        return (
-            None not in request_ids
-            and request_ids.issubset(self._quote_v2_service_completed_request_ids)
+        request_ids = {self._quote_v2_service_symbol_request_ids.get(symbol) for symbol in required}
+        return None not in request_ids and request_ids.issubset(
+            self._quote_v2_service_completed_request_ids
         )
 
     def is_quote_v2_service_symbol_ready(self, symbol: str) -> bool:
@@ -3398,10 +3360,14 @@ class CtpMarketStream(BaseDataStream):
                 or self._legacy_md_starting is not None
                 or self._legacy_md_stop_owner is not None
                 or self._quote_v2_service_recovery_stopped_client is not None
-                or (self._gateway_md_stream_binding is not None and (
-                    self._gateway_md_starting is not None or self._gateway_md_stopping is not None
-                    or self._gateway_md_subscription_writers
-                ))
+                or (
+                    self._gateway_md_stream_binding is not None
+                    and (
+                        self._gateway_md_starting is not None
+                        or self._gateway_md_stopping is not None
+                        or self._gateway_md_subscription_writers
+                    )
+                )
             ):
                 return False
             try:
@@ -3418,9 +3384,7 @@ class CtpMarketStream(BaseDataStream):
             self._quote_v2_service_ready = False
             self._quote_v2_service_scope_issued = False
             self._quote_v2_service_login_generation = None
-            self._quote_v2_service_required_symbols = set(
-                self._quote_v2_subscription_metadata
-            )
+            self._quote_v2_service_required_symbols = set(self._quote_v2_subscription_metadata)
             self._quote_v2_service_acknowledged_symbols.clear()
             self._quote_v2_service_symbol_request_ids.clear()
             self._quote_v2_service_completed_request_ids.clear()
@@ -3522,8 +3486,7 @@ class CtpMarketStream(BaseDataStream):
                 or type(receipt.connection_generation) is not int
                 or receipt.connection_generation != stopped_generation
                 or self._quote_v2_service_recovery_stopped_client is not expected_client
-                or getattr(expected_client, "connection_generation", None)
-                != stopped_generation
+                or getattr(expected_client, "connection_generation", None) != stopped_generation
                 or self._quote_v2_service_recovery_required is not True
                 or self._quote_v2_service_reconnect_authorized is not False
                 or self._quote_v2_service_fail_closed is not True
@@ -3586,8 +3549,7 @@ class CtpMarketStream(BaseDataStream):
                     and attempt_receipt.timed_out is False
                     and type(attempt_receipt.join_required) is bool
                     and (
-                        not attempt_receipt.join_required
-                        or attempt_receipt.join_completed is True
+                        not attempt_receipt.join_required or attempt_receipt.join_completed is True
                     )
                 )
                 and type(receipt) is receipt_type
@@ -3596,9 +3558,7 @@ class CtpMarketStream(BaseDataStream):
                 and receipt.thread_alive is False
                 and receipt.timed_out is False
                 and type(receipt.join_required) is bool
-                and (
-                    not receipt.join_required or receipt.join_completed is True
-                )
+                and (not receipt.join_required or receipt.join_completed is True)
                 and type(receipt.connection_generation) is int
                 and receipt.connection_generation == expected_generation
                 and self._running is False
@@ -3689,10 +3649,14 @@ class CtpMarketStream(BaseDataStream):
                 or not self._confirmed_native_stop_receipt(receipt)
                 or self._legacy_md_starting is not None
                 or self._legacy_md_stop_owner is not None
-                or (self._gateway_md_stream_binding is not None and (
-                    self._gateway_md_starting is not None or self._gateway_md_stopping is not None
-                    or self._gateway_md_subscription_writers
-                ))
+                or (
+                    self._gateway_md_stream_binding is not None
+                    and (
+                        self._gateway_md_starting is not None
+                        or self._gateway_md_stopping is not None
+                        or self._gateway_md_subscription_writers
+                    )
+                )
             ):
                 return False
             generation = receipt.connection_generation
@@ -3720,9 +3684,7 @@ class CtpMarketStream(BaseDataStream):
             self._quote_v2_service_ready = False
             self._quote_v2_service_scope_issued = False
             self._quote_v2_service_login_generation = None
-            self._quote_v2_service_required_symbols = set(
-                self._quote_v2_subscription_metadata
-            )
+            self._quote_v2_service_required_symbols = set(self._quote_v2_subscription_metadata)
             self._quote_v2_service_acknowledged_symbols.clear()
             self._quote_v2_service_symbol_request_ids.clear()
             self._quote_v2_service_completed_request_ids.clear()
@@ -3846,9 +3808,7 @@ class CtpMarketStream(BaseDataStream):
                 self._quote_v2_service_ready = False
                 self._quote_v2_service_scope_issued = False
                 self._quote_v2_service_login_generation = None
-                self._quote_v2_service_required_symbols = set(
-                    self._quote_v2_subscription_metadata
-                )
+                self._quote_v2_service_required_symbols = set(self._quote_v2_subscription_metadata)
                 self._quote_v2_service_acknowledged_symbols.clear()
                 self._quote_v2_service_symbol_request_ids.clear()
                 self._quote_v2_service_completed_request_ids.clear()
@@ -3893,17 +3853,16 @@ class CtpMarketStream(BaseDataStream):
             # Pass the opt-in only when enabled so the default construction
             # call stays exactly as before.
             md_client_options = (
-                {"allow_zero_login_response": True}
-                if self._allow_zero_md_login_response
-                else {}
+                {"allow_zero_login_response": True} if self._allow_zero_md_login_response else {}
             )
             md_client_options.update(flow_options(self._trusted_flow))
             try:
                 client = ctp_client.MdClient(
-                    self.md_front, self.broker_id, self.user_id, self.password,
-                    **md_client_options
+                    self.md_front, self.broker_id, self.user_id, self.password, **md_client_options
                 )
-                if getattr(client, "trusted_flow_binding", None) != flow_binding(self._trusted_flow):
+                if getattr(client, "trusted_flow_binding", None) != flow_binding(
+                    self._trusted_flow
+                ):
                     raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
             except BaseException:
                 if gateway_binding is None:
@@ -3953,18 +3912,17 @@ class CtpMarketStream(BaseDataStream):
                 )
             )
             client.on_subscribe_response = (
-                lambda field, rsp_info, request_id, is_last, connection_generation,
-                _client=client,
-                _token=client_token,
-                _capability=callback_capability: self._on_subscribe_response(
-                    field,
-                    rsp_info,
-                    request_id,
-                    is_last,
-                    connection_generation,
-                    client=_client,
-                    client_token=_token,
-                    _managed_callback_capability=_capability,
+                lambda field, rsp_info, request_id, is_last, connection_generation, _client=client, _token=client_token, _capability=callback_capability: (
+                    self._on_subscribe_response(
+                        field,
+                        rsp_info,
+                        request_id,
+                        is_last,
+                        connection_generation,
+                        client=_client,
+                        client_token=_token,
+                        _managed_callback_capability=_capability,
+                    )
                 )
             )
             client.on_error = lambda rsp_info, _client=client, _token=client_token: self._on_error(
@@ -3973,21 +3931,18 @@ class CtpMarketStream(BaseDataStream):
             # A refused login arrives here instead of ``on_error``; the client
             # retries a transient refusal on the same link with bounded
             # backoff and logs in again on every reconnect (continuity-7).
-            client.on_login_failure = (
-                lambda refusal, _client=client, _token=client_token: self._on_login_failure(
-                    refusal, client=_client, client_token=_token
-                )
+            client.on_login_failure = lambda refusal, _client=client, _token=client_token: (
+                self._on_login_failure(refusal, client=_client, client_token=_token)
             )
             client.login_retry_enabled = True
             client.on_disconnect = (
-                lambda reason,
-                _client=client,
-                _token=client_token,
-                _capability=callback_capability: self._on_disconnect(
-                    reason,
-                    client=_client,
-                    client_token=_token,
-                    _managed_callback_capability=_capability,
+                lambda reason, _client=client, _token=client_token, _capability=callback_capability: (
+                    self._on_disconnect(
+                        reason,
+                        client=_client,
+                        client_token=_token,
+                        _managed_callback_capability=_capability,
+                    )
                 )
             )
             instruments = list(self._quote_v2_subscription_metadata)
@@ -4033,8 +3988,11 @@ class CtpMarketStream(BaseDataStream):
             bind = getattr(client, "_bind_gateway_md_dispatch_coordinator", None)
             if not callable(bind):
                 raise RuntimeError("ctp_gateway_md_binding_unavailable")
-            bind(gateway_binding[0], account_scope=gateway_binding[1],
-                 service_generation=gateway_binding[2])
+            bind(
+                gateway_binding[0],
+                account_scope=gateway_binding[1],
+                service_generation=gateway_binding[2],
+            )
             with self._md_callback_lock:
                 if not self._is_current_md_callback(client, client_token):
                     raise RuntimeError("ctp_gateway_md_start_cancelled")
@@ -4098,10 +4056,7 @@ class CtpMarketStream(BaseDataStream):
                 self._managed_quote_clock_source_scope = None
                 return
             if self._quote_v2_service_readiness_enabled:
-                if (
-                    self._quote_v2_service_recovery_required
-                    or self._quote_v2_service_fail_closed
-                ):
+                if self._quote_v2_service_recovery_required or self._quote_v2_service_fail_closed:
                     self._managed_quote_clock_source_scope = None
                     self.state = ConnectionState.ERROR
                     return
@@ -4215,8 +4170,7 @@ class CtpMarketStream(BaseDataStream):
                 return
             reopen_request = (
                 instrument in self._quote_v2_service_pending_addition_symbols
-                and request_id
-                not in self._quote_v2_service_pending_addition_request_ids
+                and request_id not in self._quote_v2_service_pending_addition_request_ids
             )
             if request_id in self._quote_v2_service_completed_request_ids and not reopen_request:
                 self._quote_v2_service_fail_closed = True
@@ -4273,10 +4227,7 @@ class CtpMarketStream(BaseDataStream):
                     service_client_generation = getattr(client, "connection_generation", None)
                 except Exception:
                     service_client_generation = None
-                if (
-                    self._quote_v2_service_fail_closed
-                    or self._quote_v2_service_recovery_required
-                ):
+                if self._quote_v2_service_fail_closed or self._quote_v2_service_recovery_required:
                     return
                 if (
                     type(service_client_generation) is not int
@@ -4352,7 +4303,7 @@ class CtpMarketStream(BaseDataStream):
             clock_source_callable = (
                 scope._clock_source_callable if scope_is_current else _CTP_MONOTONIC_NS
             )
-            received_at = datetime.now(timezone.utc)
+            received_at = datetime.now(UTC)
             received_monotonic_ns = int(clock_source_callable())
             self._ingest_seq += 1
             metadata = dict(self._quote_v2_default_metadata)
@@ -4493,9 +4444,7 @@ class CtpMarketStream(BaseDataStream):
                 # a fresh tick issue its first scope.  The subscription state
                 # of the lost link is void.
                 self._quote_v2_service_login_generation = None
-                self._quote_v2_service_required_symbols = set(
-                    self._quote_v2_subscription_metadata
-                )
+                self._quote_v2_service_required_symbols = set(self._quote_v2_subscription_metadata)
                 self._quote_v2_service_acknowledged_symbols.clear()
                 self._quote_v2_service_symbol_request_ids.clear()
                 self._quote_v2_service_completed_request_ids.clear()
@@ -4505,9 +4454,7 @@ class CtpMarketStream(BaseDataStream):
                 return
             if self._quote_v2_service_readiness_enabled and not self._quote_v2_service_fail_closed:
                 self._quote_v2_service_recovery_required = True
-                self._quote_v2_service_required_symbols = set(
-                    self._quote_v2_subscription_metadata
-                )
+                self._quote_v2_service_required_symbols = set(self._quote_v2_subscription_metadata)
                 self._quote_v2_service_acknowledged_symbols.clear()
                 self._quote_v2_service_symbol_request_ids.clear()
                 self._quote_v2_service_completed_request_ids.clear()
@@ -4519,10 +4466,7 @@ class CtpMarketStream(BaseDataStream):
     def disconnect(self):
         with self._md_callback_lock:
             client = self._md_client
-            if (
-                self._gateway_md_stream_binding is None
-                and self._legacy_md_starting is not None
-            ):
+            if self._gateway_md_stream_binding is None and self._legacy_md_starting is not None:
                 starting_client, starting_token = self._legacy_md_starting
                 if starting_client is None and client is None:
                     # The CONNECTING state waker can re-enter before the
@@ -4546,17 +4490,16 @@ class CtpMarketStream(BaseDataStream):
             if (
                 self._gateway_md_stream_binding is None
                 and self._legacy_md_stop_owner is not None
-                and (
-                    self._legacy_md_stop_owner is not client
-                    or self._legacy_md_stop_attempted
-                )
+                and (self._legacy_md_stop_owner is not client or self._legacy_md_stop_attempted)
             ):
                 # Legacy stop_and_wait can enter native code synchronously.
                 # Its first attempt may have an unknown result, so neither a
                 # concurrent disconnect nor a later close may call it again.
                 raise RuntimeError("ctp_md_stop_in_progress_or_uncertain")
-            if (self._gateway_md_stream_binding is not None
-                    and self._gateway_md_starting is not None):
+            if (
+                self._gateway_md_stream_binding is not None
+                and self._gateway_md_starting is not None
+            ):
                 # Stop must not race an in-flight vendor start. Invalidate
                 # callbacks immediately and retain the exact client for an
                 # explicit cleanup after start returns; do not claim it stopped.
@@ -4566,8 +4509,13 @@ class CtpMarketStream(BaseDataStream):
                 self._quote_v2_service_ready = False
                 self.state = ConnectionState.ERROR
                 raise RuntimeError("ctp_gateway_md_start_in_progress")
-            if self._gateway_md_stream_binding is not None and self._gateway_md_stopping is not None:
-                raise _GatewayStreamPreflightRejection("ctp_gateway_md_stop_in_progress_or_uncertain")
+            if (
+                self._gateway_md_stream_binding is not None
+                and self._gateway_md_stopping is not None
+            ):
+                raise _GatewayStreamPreflightRejection(
+                    "ctp_gateway_md_stop_in_progress_or_uncertain"
+                )
             # Invalidate before stopping so a callback already queued by the
             # old native client cannot enter after this lifecycle boundary.
             self._md_client_token += 1
@@ -4615,10 +4563,12 @@ class CtpMarketStream(BaseDataStream):
                 if self._quote_v2_stop_attempt_client is client:
                     self._quote_v2_stop_attempt_receipt = receipt
                 if self._gateway_md_stopping is client and self._md_client is client:
-                    if (not self._confirmed_native_stop_receipt(receipt)
-                            or type(generation) is not int
-                            or final_generation != generation
-                            or receipt.connection_generation != generation):
+                    if (
+                        not self._confirmed_native_stop_receipt(receipt)
+                        or type(generation) is not int
+                        or final_generation != generation
+                        or receipt.connection_generation != generation
+                    ):
                         # A later explicit retry can observe the same client's
                         # asynchronous release; never construct a replacement.
                         self._gateway_md_stopping = None
@@ -4680,18 +4630,12 @@ class CtpMarketStream(BaseDataStream):
                 # failures and process-control exceptions alike.  No retry is
                 # made because stop may already have partially taken effect.
                 with self._md_callback_lock:
-                    if (
-                        self._legacy_md_stop_owner is client
-                        and self._md_client is client
-                    ):
+                    if self._legacy_md_stop_owner is client and self._md_client is client:
                         self.state = ConnectionState.ERROR
                 raise
 
             with self._md_callback_lock:
-                if (
-                    self._legacy_md_stop_owner is not client
-                    or self._md_client is not client
-                ):
+                if self._legacy_md_stop_owner is not client or self._md_client is not client:
                     self.state = ConnectionState.ERROR
                     raise RuntimeError("ctp_md_stop_owner_changed")
                 self._legacy_md_stop_owner = None
@@ -4866,27 +4810,45 @@ class CtpTradeStream(BaseDataStream):
         trader_lock = getattr(trader, "_query_state_lock", None)
         if feed_lock is None or trader_lock is None:
             raise RuntimeError("ctp_trade_borrowed_lock_unavailable")
-        callbacks = (("on_order", self._on_order), ("on_trade", self._on_trade),
-                     ("on_login", self._on_login), ("on_error", self._on_error))
+        callbacks = (
+            ("on_order", self._on_order),
+            ("on_trade", self._on_trade),
+            ("on_login", self._on_login),
+            ("on_error", self._on_error),
+        )
         binding = {"trader": trader, "callbacks": callbacks, "installed": []}
         with self._trade_lifecycle_lock:
-            if self._trader is not trader or self._owns_trader or self._trade_borrowed_binding is not None:
+            if (
+                self._trader is not trader
+                or self._owns_trader
+                or self._trade_borrowed_binding is not None
+            ):
                 raise RuntimeError("ctp_trade_borrowed_owner_changed")
             self._trade_borrowed_binding = binding
         # CtpRequestData uses feed -> Trader lock ordering. Do not hold the
         # stream lifecycle lock while waiting on either owner.
         with feed_lock:
-            if (getattr(feed, "_managed_runtime_binding", None) is not None
-                    or feed.trader_client is not trader):
+            if (
+                getattr(feed, "_managed_runtime_binding", None) is not None
+                or feed.trader_client is not trader
+            ):
                 raise RuntimeError("ctp_trade_borrowed_owner_changed")
             with trader_lock:
-                if (getattr(trader, "_callback_ingress", None) is not None
-                        or any(getattr(trader, name, None) is not None for name in (
-                            "_order_trade_capture_registration", "_error_capture_registration",
-                            "_direct_login_capture_registration", "_managed_login_capture_registration"))
-                        or getattr(trader, "_legacy_order_callback_inflight", 0) != 0
-                        or getattr(trader, "_legacy_error_callback_inflight", 0) != 0
-                        or any(getattr(trader, name, None) is not None for name, _ in callbacks)):
+                if (
+                    getattr(trader, "_callback_ingress", None) is not None
+                    or any(
+                        getattr(trader, name, None) is not None
+                        for name in (
+                            "_order_trade_capture_registration",
+                            "_error_capture_registration",
+                            "_direct_login_capture_registration",
+                            "_managed_login_capture_registration",
+                        )
+                    )
+                    or getattr(trader, "_legacy_order_callback_inflight", 0) != 0
+                    or getattr(trader, "_legacy_error_callback_inflight", 0) != 0
+                    or any(getattr(trader, name, None) is not None for name, _ in callbacks)
+                ):
                     raise RuntimeError("ctp_trade_borrowed_callback_slot_unavailable")
                 for name, callback in callbacks:
                     # Record first so a setter that mutates then raises remains
@@ -4912,88 +4874,150 @@ class CtpTradeStream(BaseDataStream):
     def _install_owned_trade_capture(self, trader: Any) -> None:
         """Register exact direct callbacks before startup; retain partial setup."""
         callbacks = (self._on_order, self._on_trade, self._on_error, self._on_login)
-        binding = {"trader": trader, "callbacks": callbacks, "order_trade": None,
-                   "error": None, "login": None, "ready": False, "custody_key": object()}
+        binding = {
+            "trader": trader,
+            "callbacks": callbacks,
+            "order_trade": None,
+            "error": None,
+            "login": None,
+            "ready": False,
+            "custody_key": object(),
+        }
         with self._trade_lifecycle_lock:
-            if self._trader is not trader or not self._owns_trader or self._trade_capture_binding is not None:
+            if (
+                self._trader is not trader
+                or not self._owns_trader
+                or self._trade_capture_binding is not None
+            ):
                 raise RuntimeError("ctp_trade_capture_owner_changed")
             self._trade_capture_binding = binding
         with _CTP_TRADE_CAPTURE_CUSTODY_LOCK:
             _CTP_TRADE_CAPTURE_CUSTODY[binding["custody_key"]] = (self, binding)
         with trader._query_state_lock:
-            if (type(trader) is not ctp_client.TraderClient or trader._callback_ingress is not None
-                    or trader._api is not None or trader._starting_generation is not None):
+            if (
+                type(trader) is not ctp_client.TraderClient
+                or trader._callback_ingress is not None
+                or trader._api is not None
+                or trader._starting_generation is not None
+            ):
                 raise RuntimeError("ctp_trade_capture_direct_owner_required")
             order, trade, error, login = callbacks
-            binding["order_trade"] = trader._register_order_trade_capture(on_order=order, on_trade=trade)
+            binding["order_trade"] = trader._register_order_trade_capture(
+                on_order=order, on_trade=trade
+            )
             trader._enable_order_trade_spi_admission(binding["order_trade"])
             binding["error"] = trader._register_error_capture(on_error=error)
             binding["login"] = trader._register_direct_login_capture(on_login=login)
             order_reg = trader._order_trade_capture_registration
             error_reg = trader._error_capture_registration
             login_reg = trader._direct_login_capture_registration
-            if (order_reg is None or order_reg.client is not trader
-                    or order_reg.token is not binding["order_trade"]
-                    or order_reg.order is not order or order_reg.trade is not trade
-                    or not order_reg.spi_admission_enabled
-                    or error_reg is None or error_reg.client is not trader
-                    or error_reg.token is not binding["error"] or error_reg.callback is not error
-                    or login_reg is None or login_reg.client is not trader
-                    or login_reg.token is not binding["login"] or login_reg.callback is not login
-                    or trader.on_order is not order or trader.on_trade is not trade
-                    or trader.on_error is not error or trader.on_login is not login
-                    or order_reg.spi_admission_pending or trader._callback_inflight_refs != 0):
+            if (
+                order_reg is None
+                or order_reg.client is not trader
+                or order_reg.token is not binding["order_trade"]
+                or order_reg.order is not order
+                or order_reg.trade is not trade
+                or not order_reg.spi_admission_enabled
+                or error_reg is None
+                or error_reg.client is not trader
+                or error_reg.token is not binding["error"]
+                or error_reg.callback is not error
+                or login_reg is None
+                or login_reg.client is not trader
+                or login_reg.token is not binding["login"]
+                or login_reg.callback is not login
+                or trader.on_order is not order
+                or trader.on_trade is not trade
+                or trader.on_error is not error
+                or trader.on_login is not login
+                or order_reg.spi_admission_pending
+                or trader._callback_inflight_refs != 0
+            ):
                 raise RuntimeError("ctp_trade_capture_registration_unverified")
             statuses = (
                 trader._order_trade_capture_status(binding["order_trade"]),
                 trader._error_capture_status(binding["error"]),
                 trader._direct_login_capture_status(binding["login"]),
             )
-            expected_types = (ctp_client._OrderTradeCaptureStatus, ctp_client._ErrorCaptureStatus,
-                              ctp_client._DirectLoginCaptureStatus)
-            if any(type(status) is not expected or status.sealed or status.pending
-                   or status.failed or status.conflict or status.captured != 0
-                   or status.completed != 0 for status, expected in zip(statuses, expected_types)):
+            expected_types = (
+                ctp_client._OrderTradeCaptureStatus,
+                ctp_client._ErrorCaptureStatus,
+                ctp_client._DirectLoginCaptureStatus,
+            )
+            if any(
+                type(status) is not expected
+                or status.sealed
+                or status.pending
+                or status.failed
+                or status.conflict
+                or status.captured != 0
+                or status.completed != 0
+                for status, expected in zip(statuses, expected_types)
+            ):
                 raise RuntimeError("ctp_trade_capture_registration_unverified")
             binding["ready"] = True
 
     def _seal_owned_trade_capture_locked(self, trader: Any, binding: Any) -> None:
         """Seal only a drained local capture set; caller holds Trader's lock."""
-        if (type(binding) is not dict or binding.get("trader") is not trader
-                or binding.get("ready") is not True or trader._callback_ingress is not None
-                or trader._callback_inflight_refs != 0):
+        if (
+            type(binding) is not dict
+            or binding.get("trader") is not trader
+            or binding.get("ready") is not True
+            or trader._callback_ingress is not None
+            or trader._callback_inflight_refs != 0
+        ):
             raise RuntimeError("ctp_trade_capture_unconfirmed")
         order, trade, error, login = binding["callbacks"]
         order_reg = trader._order_trade_capture_registration
         error_reg = trader._error_capture_registration
         login_reg = trader._direct_login_capture_registration
-        if (order_reg is None or order_reg.client is not trader
-                or order_reg.token is not binding["order_trade"]
-                or order_reg.order is not order or order_reg.trade is not trade
-                or not order_reg.spi_admission_enabled or order_reg.spi_admission_pending
-                or error_reg is None or error_reg.client is not trader
-                or error_reg.token is not binding["error"] or error_reg.callback is not error
-                or login_reg is None or login_reg.client is not trader
-                or login_reg.token is not binding["login"] or login_reg.callback is not login):
+        if (
+            order_reg is None
+            or order_reg.client is not trader
+            or order_reg.token is not binding["order_trade"]
+            or order_reg.order is not order
+            or order_reg.trade is not trade
+            or not order_reg.spi_admission_enabled
+            or order_reg.spi_admission_pending
+            or error_reg is None
+            or error_reg.client is not trader
+            or error_reg.token is not binding["error"]
+            or error_reg.callback is not error
+            or login_reg is None
+            or login_reg.client is not trader
+            or login_reg.token is not binding["login"]
+            or login_reg.callback is not login
+        ):
             raise RuntimeError("ctp_trade_capture_binding_changed")
         statuses = (
             trader._order_trade_capture_status(binding["order_trade"]),
             trader._error_capture_status(binding["error"]),
             trader._direct_login_capture_status(binding["login"]),
         )
-        expected_types = (ctp_client._OrderTradeCaptureStatus, ctp_client._ErrorCaptureStatus,
-                          ctp_client._DirectLoginCaptureStatus)
-        if any(type(status) is not expected or status.sealed or status.pending
-               or status.failed or status.conflict or status.captured != status.completed
-               for status, expected in zip(statuses, expected_types)):
+        expected_types = (
+            ctp_client._OrderTradeCaptureStatus,
+            ctp_client._ErrorCaptureStatus,
+            ctp_client._DirectLoginCaptureStatus,
+        )
+        if any(
+            type(status) is not expected
+            or status.sealed
+            or status.pending
+            or status.failed
+            or status.conflict
+            or status.captured != status.completed
+            for status, expected in zip(statuses, expected_types)
+        ):
             raise RuntimeError("ctp_trade_capture_unconfirmed")
         sealed = (
             trader._seal_order_trade_capture(binding["order_trade"]),
             trader._seal_error_capture(binding["error"]),
             trader._seal_direct_login_capture(binding["login"]),
         )
-        if any(type(status) is not expected or status.complete is not True
-               for status, expected in zip(sealed, expected_types)):
+        if any(
+            type(status) is not expected or status.complete is not True
+            for status, expected in zip(sealed, expected_types)
+        ):
             raise RuntimeError("ctp_trade_capture_unconfirmed")
 
     def _queue_trade_state_locked(self, new_state: ConnectionState) -> bool:
@@ -5004,9 +5028,7 @@ class CtpTradeStream(BaseDataStream):
         """
         old_state = self._state
         self._state = new_state
-        self._trade_state_notifications.append(
-            (old_state, new_state, old_state != new_state)
-        )
+        self._trade_state_notifications.append((old_state, new_state, old_state != new_state))
         if self._trade_state_notification_draining:
             return False
         self._trade_state_notification_draining = True
@@ -5043,9 +5065,7 @@ class CtpTradeStream(BaseDataStream):
         start_token: int | None = None,
     ) -> bool:
         with self._trade_lifecycle_lock:
-            if login_guard and (
-                self._trade_start_cancelled or self._trade_stop_attempted
-            ):
+            if login_guard and (self._trade_start_cancelled or self._trade_stop_attempted):
                 return False
             if start_token is not None:
                 starting = self._trade_starting
@@ -5063,11 +5083,7 @@ class CtpTradeStream(BaseDataStream):
     def _require_current_trade_start(self, token: int) -> None:
         with self._trade_lifecycle_lock:
             starting = self._trade_starting
-            if (
-                token != self._trade_start_token
-                or starting is None
-                or starting[1] != token
-            ):
+            if token != self._trade_start_token or starting is None or starting[1] != token:
                 raise RuntimeError("ctp_trade_start_cancelled")
 
     def connect(self):
@@ -5077,11 +5093,15 @@ class CtpTradeStream(BaseDataStream):
             if self._trade_borrowed_detaching is not None:
                 raise RuntimeError("ctp_trade_borrowed_detach_uncertain")
             if self._trader is not None:
-                if self.state in (
-                    ConnectionState.CONNECTING,
-                    ConnectionState.CONNECTED,
-                    ConnectionState.AUTHENTICATED,
-                ) and not self._trade_stop_attempted:
+                if (
+                    self.state
+                    in (
+                        ConnectionState.CONNECTING,
+                        ConnectionState.CONNECTED,
+                        ConnectionState.AUTHENTICATED,
+                    )
+                    and not self._trade_stop_attempted
+                ):
                     return
                 raise RuntimeError("ctp_trade_trader_not_detached")
             if self._trade_stop_attempted:
@@ -5107,7 +5127,9 @@ class CtpTradeStream(BaseDataStream):
                 with feed_lock:
                     if getattr(self._request_feed, "_managed_runtime_binding", None) is not None:
                         raise RuntimeError("ctp_trade_borrowed_managed_unavailable")
-                if flow_binding(getattr(self._request_feed, "_trusted_flow", None)) != flow_binding(self._trusted_flow):
+                if flow_binding(getattr(self._request_feed, "_trusted_flow", None)) != flow_binding(
+                    self._trusted_flow
+                ):
                     raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
                 request_profile = getattr(self._request_feed, "_execution_bound_profile", None)
                 if request_profile == "config_front_pair" and (
@@ -5135,7 +5157,9 @@ class CtpTradeStream(BaseDataStream):
                     self._trader = trader
                     self._owns_trader = False
                     self._trade_starting = (trader, token)
-                if getattr(trader, "trusted_flow_binding", None) != flow_binding(self._trusted_flow):
+                if getattr(trader, "trusted_flow_binding", None) != flow_binding(
+                    self._trusted_flow
+                ):
                     raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
                 if getattr(trader, "auto_settlement_confirm", None) is not False:
                     raise ctp_client.CtpExecutionGateError(
@@ -5157,9 +5181,13 @@ class CtpTradeStream(BaseDataStream):
                     app_id=self.app_id,
                     auth_code=self.auth_code,
                     auto_settlement_confirm=self.auto_settlement_confirm,
-                    md_front=(self.md_front if self.ctp_env_profile == "config_front_pair" else None),
+                    md_front=(
+                        self.md_front if self.ctp_env_profile == "config_front_pair" else None
+                    ),
                     ctp_env_profile=(
-                        self.ctp_env_profile if self.ctp_env_profile == "config_front_pair" else None
+                        self.ctp_env_profile
+                        if self.ctp_env_profile == "config_front_pair"
+                        else None
                     ),
                     **flow_options(self._trusted_flow),
                 )
@@ -5169,7 +5197,9 @@ class CtpTradeStream(BaseDataStream):
                     self._trader = trader
                     self._owns_trader = True
                     self._trade_starting = (trader, token)
-                if getattr(trader, "trusted_flow_binding", None) != flow_binding(self._trusted_flow):
+                if getattr(trader, "trusted_flow_binding", None) != flow_binding(
+                    self._trusted_flow
+                ):
                     raise ctp_client.CtpExecutionGateError("ctp_trusted_flow_binding_mismatch")
 
             self._require_current_trade_start(token)
@@ -5184,9 +5214,7 @@ class CtpTradeStream(BaseDataStream):
                 trader.start(block=False, join_observer=False)
                 self._require_current_trade_start(token)
             elif getattr(trader, "is_read_only_ready", False):
-                if not self._set_trade_state(
-                    ConnectionState.AUTHENTICATED, start_token=token
-                ):
+                if not self._set_trade_state(ConnectionState.AUTHENTICATED, start_token=token):
                     raise RuntimeError("ctp_trade_start_cancelled")
 
             # Check cancellation and release the reservation atomically; a
@@ -5219,8 +5247,11 @@ class CtpTradeStream(BaseDataStream):
                     pass
                 else:
                     with self._trade_lifecycle_lock:
-                        if (self._trader is borrowed_trader and not self._owns_trader
-                                and self._trade_borrowed_binding is binding):
+                        if (
+                            self._trader is borrowed_trader
+                            and not self._owns_trader
+                            and self._trade_borrowed_binding is binding
+                        ):
                             self._trader = None
                             self._trade_borrowed_binding = None
             try:
@@ -5276,9 +5307,7 @@ class CtpTradeStream(BaseDataStream):
                 if self._trade_start_token == starting[1]:
                     self._trade_start_token += 1
                 self._trade_start_cancelled = True
-                should_drain_state = self._queue_trade_state_locked(
-                    ConnectionState.ERROR
-                )
+                should_drain_state = self._queue_trade_state_locked(ConnectionState.ERROR)
                 start_in_progress = True
             else:
                 trader = self._trader
@@ -5301,22 +5330,16 @@ class CtpTradeStream(BaseDataStream):
                 elif self._trade_stop_attempted:
                     self._trade_start_cancelled = True
                     stop_already_attempted = True
-                    should_drain_state = self._queue_trade_state_locked(
-                        ConnectionState.ERROR
-                    )
+                    should_drain_state = self._queue_trade_state_locked(ConnectionState.ERROR)
                 else:
                     self._trade_start_cancelled = True
                     callback_state = getattr(trader, "_native_callback_thread_state", None)
                     if getattr(callback_state, "depth", 0) > 0:
                         callback_thread_stop = True
-                        should_drain_state = self._queue_trade_state_locked(
-                            ConnectionState.ERROR
-                        )
+                        should_drain_state = self._queue_trade_state_locked(ConnectionState.ERROR)
                     elif type(trader) is not ctp_client.TraderClient:
                         stop_capability_unavailable = True
-                        should_drain_state = self._queue_trade_state_locked(
-                            ConnectionState.ERROR
-                        )
+                        should_drain_state = self._queue_trade_state_locked(ConnectionState.ERROR)
                     else:
                         # Claim the attempt before any client property access.
                         # This avoids nesting the stream lifecycle lock with
@@ -5324,9 +5347,7 @@ class CtpTradeStream(BaseDataStream):
                         # disconnect callers while receipt capabilities are
                         # inspected outside this lock.
                         self._trade_stop_attempted = True
-                        should_drain_state = self._queue_trade_state_locked(
-                            ConnectionState.ERROR
-                        )
+                        should_drain_state = self._queue_trade_state_locked(ConnectionState.ERROR)
 
         notification_error = None
         notification_traceback = None
@@ -5334,8 +5355,15 @@ class CtpTradeStream(BaseDataStream):
             try:
                 self._drain_trade_state_notifications()
             except BaseException as exc:
-                if (start_in_progress or no_trader or borrowed_detached or borrowed_detach_uncertain
-                        or callback_thread_stop or stop_already_attempted or stop_capability_unavailable):
+                if (
+                    start_in_progress
+                    or no_trader
+                    or borrowed_detached
+                    or borrowed_detach_uncertain
+                    or callback_thread_stop
+                    or stop_already_attempted
+                    or stop_capability_unavailable
+                ):
                     raise
                 # The owned stop was already claimed. Complete that one
                 # attempt before reporting the notification failure.
@@ -5361,10 +5389,15 @@ class CtpTradeStream(BaseDataStream):
                 raise
             with self._trade_lifecycle_lock:
                 detaching = self._trade_borrowed_detaching
-                if (self._trader is not trader or self._owns_trader
-                        or self._trade_borrowed_binding is not borrowed_binding
-                        or type(detaching) is not tuple or len(detaching) != 2
-                        or detaching[0] is not trader or detaching[1] is not borrowed_binding):
+                if (
+                    self._trader is not trader
+                    or self._owns_trader
+                    or self._trade_borrowed_binding is not borrowed_binding
+                    or type(detaching) is not tuple
+                    or len(detaching) != 2
+                    or detaching[0] is not trader
+                    or detaching[1] is not borrowed_binding
+                ):
                     raise RuntimeError("ctp_trade_borrowed_owner_changed")
                 self._trader = None
                 self._trade_borrowed_binding = None
@@ -5385,14 +5418,11 @@ class CtpTradeStream(BaseDataStream):
         try:
             attempt_before = trader.native_startup_attempt
             stop_startup_and_wait = getattr(trader, "stop_startup_and_wait", None)
-            if (
-                type(attempt_before) is not ctp_client.CtpNativeStartupAttempt
-                or not callable(stop_startup_and_wait)
+            if type(attempt_before) is not ctp_client.CtpNativeStartupAttempt or not callable(
+                stop_startup_and_wait
             ):
                 raise RuntimeError("ctp_trade_stop_receipt_unavailable")
-            receipt = stop_startup_and_wait(
-                timeout=_CTP_REQUEST_FEED_STOP_TIMEOUT_SECONDS
-            )
+            receipt = stop_startup_and_wait(timeout=_CTP_REQUEST_FEED_STOP_TIMEOUT_SECONDS)
             attempt_after = trader.native_startup_attempt
             if type(attempt_after) is not ctp_client.CtpNativeStartupAttempt:
                 raise RuntimeError("ctp_trade_stop_receipt_invalid")
@@ -5405,22 +5435,19 @@ class CtpTradeStream(BaseDataStream):
                     and receipt._client_binding is attempt_after._client_binding
                     and receipt.api_attempt_id == attempt_after.api_attempt_id
                 )
-                completed_startup = (
-                    receipt.complete is True
-                    and (
-                        (
-                            receipt.outcome == "preflight_no_owner"
-                            and attempt_before.phase == "preflight_no_owner"
-                            and attempt_before.api_attempt_id is None
-                            and attempt_after.phase == "preflight_no_owner"
-                            and attempt_after.api_attempt_id is None
-                        )
-                        or (
-                            receipt.outcome == "api_created_released"
-                            and attempt_after.phase == "api_created"
-                            and type(receipt.api_attempt_id) is str
-                            and receipt.api_attempt_id == attempt_after.api_attempt_id
-                        )
+                completed_startup = receipt.complete is True and (
+                    (
+                        receipt.outcome == "preflight_no_owner"
+                        and attempt_before.phase == "preflight_no_owner"
+                        and attempt_before.api_attempt_id is None
+                        and attempt_after.phase == "preflight_no_owner"
+                        and attempt_after.api_attempt_id is None
+                    )
+                    or (
+                        receipt.outcome == "api_created_released"
+                        and attempt_after.phase == "api_created"
+                        and type(receipt.api_attempt_id) is str
+                        and receipt.api_attempt_id == attempt_after.api_attempt_id
                     )
                 )
                 if not matching_attempt or not completed_startup:
@@ -5459,8 +5486,10 @@ class CtpTradeStream(BaseDataStream):
                         raise RuntimeError("ctp_trade_stop_generation_changed")
                 binding = self._trade_capture_binding
                 if binding is None:
-                    if not (type(receipt) is ctp_client.CtpNativeStartupStopReceipt
-                            and receipt.outcome == "preflight_no_owner"):
+                    if not (
+                        type(receipt) is ctp_client.CtpNativeStartupStopReceipt
+                        and receipt.outcome == "preflight_no_owner"
+                    ):
                         raise RuntimeError("ctp_trade_capture_unconfirmed")
                 else:
                     self._seal_owned_trade_capture_locked(trader, binding)
@@ -5484,18 +5513,14 @@ class CtpTradeStream(BaseDataStream):
         with self._trade_lifecycle_lock:
             if self._trader is not trader or not self._owns_trader:
                 owner_changed = True
-                should_drain_state = self._queue_trade_state_locked(
-                    ConnectionState.ERROR
-                )
+                should_drain_state = self._queue_trade_state_locked(ConnectionState.ERROR)
             else:
                 owner_changed = False
                 self._trader = None
                 self._owns_trader = False
                 self._trade_stop_attempted = False
                 self._trade_capture_binding = None
-                should_drain_state = self._queue_trade_state_locked(
-                    ConnectionState.DISCONNECTED
-                )
+                should_drain_state = self._queue_trade_state_locked(ConnectionState.DISCONNECTED)
         if not owner_changed and binding is not None:
             with _CTP_TRADE_CAPTURE_CUSTODY_LOCK:
                 key = binding["custody_key"]

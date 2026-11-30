@@ -3,6 +3,7 @@
 An encoded identifier is a value only; it does not verify a provider order or
 grant dispatch authority. This module requires the managed Execution extra.
 """
+
 from __future__ import annotations
 
 import base64
@@ -10,7 +11,6 @@ import json
 from typing import Any
 
 from bt_api_execution import ContractValidationError
-
 
 _CTP_PROVIDER_ORDER_ID_PREFIX = "ctp:v1:"
 _CTP_PROVIDER_ORDER_ID_MAX_LENGTH = 128
@@ -34,9 +34,9 @@ def encode_ctp_provider_order_id(exchange_id: str, order_sys_id: str) -> str:
 
     exchange = _validate_ctp_provider_order_identifier(exchange_id, "ExchangeID")
     order = _validate_ctp_provider_order_identifier(order_sys_id, "OrderSysID")
-    payload = json.dumps(
-        [exchange, order], separators=(",", ":"), ensure_ascii=False
-    ).encode("utf-8")
+    payload = json.dumps([exchange, order], separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
     encoded = base64.urlsafe_b64encode(payload).rstrip(b"=").decode("ascii")
     result = _CTP_PROVIDER_ORDER_ID_PREFIX + encoded
     if len(result) > _CTP_PROVIDER_ORDER_ID_MAX_LENGTH:
@@ -62,9 +62,7 @@ def decode_ctp_provider_order_id(provider_order_id: str) -> tuple[str, str]:
     ):
         raise ContractValidationError("invalid CTP provider order id encoding")
     try:
-        raw = base64.b64decode(
-            encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True
-        )
+        raw = base64.b64decode(encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True)
         decoded = json.loads(raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ContractValidationError("invalid CTP provider order id payload") from error

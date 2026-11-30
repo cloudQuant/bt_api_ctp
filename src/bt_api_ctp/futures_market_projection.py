@@ -40,16 +40,16 @@ from bt_api_base.futures_market_protocol import (
 )
 from bt_api_base.market_protocol import MarketInstrumentKey
 from bt_api_base.query_protocol import QueryCompleteness, QueryRequest
+
 from bt_api_ctp.instrument import normalize_ctp_instrument
 from bt_api_ctp.query import (
     _QUERY_MONOTONIC_CLOCK_DOMAIN,
     _QUERY_SOURCE_SEAL,
-    _QuerySource,
     QueryResult,
     _query_records_digest,
+    _QuerySource,
 )
-from bt_api_ctp.registered_sim_session import CtpQuerySessionBinding, _BINDING_SEAL
-
+from bt_api_ctp.registered_sim_session import _BINDING_SEAL, CtpQuerySessionBinding
 
 _CTP_DATE_RE = re.compile(r"[0-9]{8}\Z", re.ASCII)
 _EXPECTED_NATIVE_FILTERS = {
@@ -189,10 +189,7 @@ def project_futures_market_batch(
     shared_scope_error = _shared_scope_error(parsed, request_errors)
     if shared_scope_error is not None:
         return MappingProxyType(
-            {
-                family: _unavailable(family, shared_scope_error)
-                for family in request_map
-            }
+            {family: _unavailable(family, shared_scope_error) for family in request_map}
         )
 
     environment = binding.environment
@@ -300,9 +297,7 @@ def project_futures_market_batch(
             and depth_result is not quote_result
         ):
             for family in market_families:
-                projections[family] = _unknown(
-                    family, "quote_depth_native_result_not_shared"
-                )
+                projections[family] = _unknown(family, "quote_depth_native_result_not_shared")
         else:
             assert catalog_rows is not None
             projections.update(
@@ -339,9 +334,7 @@ def _validate_results(
     if not isinstance(value, Mapping):
         raise TypeError("results_by_family must be a mapping")
     extra = set(value) - set(requests)
-    market_requested = bool(
-        {FUTURES_QUOTES_FAMILY, FUTURES_DEPTH_FAMILY}.intersection(requests)
-    )
+    market_requested = bool({FUTURES_QUOTES_FAMILY, FUTURES_DEPTH_FAMILY}.intersection(requests))
     allowed_internal = {FUTURES_CATALOG_FAMILY} if market_requested else set()
     if extra - allowed_internal:
         raise ValueError("results contain an unsupported internal dependency")
@@ -358,8 +351,7 @@ def _parse_request_scope(request: QueryRequest) -> _RequestScope:
     base_fields = {"environment", "trading_day", "venues"}
     family_fields = {
         FUTURES_SESSION_FAMILY: base_fields | {"require_active_session"},
-        FUTURES_CATALOG_FAMILY: base_fields
-        | {"products", "instruments", "contract_kinds"},
+        FUTURES_CATALOG_FAMILY: base_fields | {"products", "instruments", "contract_kinds"},
         FUTURES_PRODUCT_UNIVERSE_FAMILY: base_fields | {"products"},
         FUTURES_QUOTES_FAMILY: base_fields
         | {
@@ -420,10 +412,9 @@ def _parse_request_scope(request: QueryRequest) -> _RequestScope:
         if type(quote_fields_value) not in (tuple, list) or not quote_fields_value:
             raise ValueError("required_quote_fields is invalid")
         quote_fields = tuple(quote_fields_value)
-        if (
-            any(type(item) is not str or item not in _QUOTE_FIELDS for item in quote_fields)
-            or len(set(quote_fields)) != len(quote_fields)
-        ):
+        if any(type(item) is not str or item not in _QUOTE_FIELDS for item in quote_fields) or len(
+            set(quote_fields)
+        ) != len(quote_fields):
             raise ValueError("required_quote_fields is invalid")
         _validate_optional_enum(
             filters.get("required_open_interest_unit"), FuturesQuantityUnit, "quantity unit"
@@ -484,8 +475,7 @@ def _shared_scope_error(
     resource_scopes = [
         scope
         for family, scope in parsed.items()
-        if family
-        in {FUTURES_CATALOG_FAMILY, FUTURES_QUOTES_FAMILY, FUTURES_DEPTH_FAMILY}
+        if family in {FUTURES_CATALOG_FAMILY, FUTURES_QUOTES_FAMILY, FUTURES_DEPTH_FAMILY}
     ]
     if resource_scopes:
         resource = resource_scopes[0]
@@ -657,8 +647,7 @@ def _project_product_universe(
     if issue is not None:
         return _unknown(FUTURES_PRODUCT_UNIVERSE_FAMILY, issue)
     products = tuple(
-        product.to_dict()
-        for _key, product in sorted(observed.items(), key=lambda item: item[0])
+        product.to_dict() for _key, product in sorted(observed.items(), key=lambda item: item[0])
     )
     return _projection(FUTURES_PRODUCT_UNIVERSE_FAMILY, products, blockers)
 
@@ -672,9 +661,7 @@ def _project_market_rows(
     session_day: date,
 ) -> dict[str, CtpFuturesFamilyProjection]:
     families = [
-        family
-        for family in (FUTURES_QUOTES_FAMILY, FUTURES_DEPTH_FAMILY)
-        if family in requests
+        family for family in (FUTURES_QUOTES_FAMILY, FUTURES_DEPTH_FAMILY) if family in requests
     ]
     scope = scopes.get(FUTURES_QUOTES_FAMILY) or scopes.get(FUTURES_DEPTH_FAMILY)
     assert scope is not None
@@ -682,14 +669,12 @@ def _project_market_rows(
     depth_scope = scopes.get(FUTURES_DEPTH_FAMILY)
     if not catalog.all_rows:
         return {
-            family: _unavailable(family, "futures_catalog_scope_unavailable")
-            for family in families
+            family: _unavailable(family, "futures_catalog_scope_unavailable") for family in families
         }
     for family in families:
         if not _valid_required_request(requests[family]):
             return {
-                item: _unavailable(item, "futures_complete_scope_required")
-                for item in families
+                item: _unavailable(item, "futures_complete_scope_required") for item in families
             }
     issue = _validate_native_result(result, FUTURES_QUOTES_FAMILY, binding)
     if issue is not None:
@@ -1070,13 +1055,21 @@ def _native_catalog_row(
     product_id = _native_text(_native_value(row, "ProductID"))
     if venue is not None and scope.venues is not None and venue not in scope.venues:
         return None
-    if scope.instruments is not None and instrument_id is not None and not any(
-        item.venue == venue and item.instrument_id == instrument_id
-        for item in scope.instruments
+    if (
+        scope.instruments is not None
+        and instrument_id is not None
+        and not any(
+            item.venue == venue and item.instrument_id == instrument_id
+            for item in scope.instruments
+        )
     ):
         return None
-    if scope.products is not None and product_id is not None and not any(
-        item.venue == venue and item.product_id == product_id for item in scope.products
+    if (
+        scope.products is not None
+        and product_id is not None
+        and not any(
+            item.venue == venue and item.product_id == product_id for item in scope.products
+        )
     ):
         return None
     if instrument_id is None or venue is None or product_id is None:
@@ -1087,9 +1080,7 @@ def _native_catalog_row(
         normalized_kind = normalize_ctp_instrument(row).get("contract_type")
     except Exception:
         normalized_kind = None
-    contract_kind = _NORMALIZED_CTP_CONTRACT_KINDS.get(
-        normalized_kind, FuturesContractKind.UNKNOWN
-    )
+    contract_kind = _NORMALIZED_CTP_CONTRACT_KINDS.get(normalized_kind, FuturesContractKind.UNKNOWN)
     try:
         instrument = MarketInstrumentKey(
             provider="ctp",
@@ -1135,7 +1126,10 @@ def _native_catalog_row(
             disposition = FuturesCatalogDisposition.INCLUDED
             reason = "sdk_product_classification"
 
-    if contract_kind in scope.contract_kinds and disposition is not FuturesCatalogDisposition.EXCLUDED:
+    if (
+        contract_kind in scope.contract_kinds
+        and disposition is not FuturesCatalogDisposition.EXCLUDED
+    ):
         if is_trading is None:
             blockers.append("catalog_tradability_unavailable")
         if expiry is None:
@@ -1158,7 +1152,9 @@ def _native_catalog_row(
             expiry_date=expiry,
             disposition=disposition,
             disposition_reason=reason,
-            underlying_instrument_id=underlying if contract_kind is FuturesContractKind.OPTION else None,
+            underlying_instrument_id=underlying
+            if contract_kind is FuturesContractKind.OPTION
+            else None,
             option_right=option_right if contract_kind is FuturesContractKind.OPTION else None,
             strike_price=strike if contract_kind is FuturesContractKind.OPTION else None,
         )

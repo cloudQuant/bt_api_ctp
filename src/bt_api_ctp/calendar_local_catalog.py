@@ -1,4 +1,3 @@
-# ruff: noqa: UP045
 """Read an explicitly selected CTP instrument cache without native queries.
 
 The cache is reference data, not a source of venue, listing, clock, account or
@@ -22,7 +21,6 @@ import stat
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 from bt_api_ctp.instrument_catalog_cache import (
     _ENTRY_FIELDS,
@@ -85,14 +83,14 @@ class LocalCatalogSnapshot:
 
     status: str
     reason: str
-    scope: Optional[str] = field(default=None, repr=False)
-    trading_day: Optional[str] = None
+    scope: str | None = field(default=None, repr=False)
+    trading_day: str | None = None
     entries: tuple[LocalCatalogItem, ...] = field(default=(), repr=False)
     conflicts: tuple[str, ...] = field(default=(), repr=False)
-    skipped_rows: Optional[int] = None
-    built_at_utc: Optional[str] = None
-    published_at_utc: Optional[str] = None
-    content_sha256: Optional[str] = field(default=None, repr=False)
+    skipped_rows: int | None = None
+    built_at_utc: str | None = None
+    published_at_utc: str | None = None
+    content_sha256: str | None = field(default=None, repr=False)
     completeness: str = "UNVERIFIED_DECLARATION"
     source_authentication: str = "NOT_PROVEN"
     freshness: str = "NOT_PROVEN"

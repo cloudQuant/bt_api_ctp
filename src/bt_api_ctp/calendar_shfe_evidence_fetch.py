@@ -1,4 +1,3 @@
-# ruff: noqa: UP045
 """Supervised one-request capture of unverified public SHFE page bytes.
 
 Raw bytes are private evidence, never a publication or source-authenticity proof.
@@ -13,10 +12,11 @@ import hashlib
 import json
 import math
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
 from bt_api_ctp import calendar_shfe_fetch as shfe
 from bt_api_ctp._calendar_child_supervisor import supervise
@@ -40,7 +40,7 @@ class PublicPageEvidence:
 class EvidenceFetchResult:
     transport_status: str
     collected_at: datetime
-    evidence: Optional[PublicPageEvidence] = field(default=None, repr=False)
+    evidence: PublicPageEvidence | None = field(default=None, repr=False)
     transport_assurance: str = "INJECTED_UNVERIFIED"
     source_authentication: str = "NOT_PROVEN"
 
@@ -150,13 +150,13 @@ def collect_shfe_evidence(
             raise ValueError("invalid evidence")
     return EvidenceFetchResult(
         status,
-        datetime.now(timezone.utc),
+        datetime.now(UTC),
         evidence,
         "SUPERVISED_DEFAULT_TLS_POLICY" if runner is _run else "INJECTED_UNVERIFIED",
     )
 
 
-def evidence_utf8(evidence: PublicPageEvidence) -> Optional[str]:
+def evidence_utf8(evidence: PublicPageEvidence) -> str | None:
     """Return lossless UTF-8 including BOM, or None; never replace bytes."""
     if type(evidence) is not PublicPageEvidence:
         return None

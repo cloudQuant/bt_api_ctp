@@ -68,8 +68,7 @@ class CtpInstrumentProvider:
         # 查询阶段可能持续十几分钟（实测盘前 37 秒、盘中 11 分钟以上），先说明等待
         # 范围，否则运行中的进程与"卡死"无法区分。
         _logger.info(
-            "instrument query start: exchanges=%s idle_timeout=%.1fs "
-            "max_duration=%.1fs retries=%d",
+            "instrument query start: exchanges=%s idle_timeout=%.1fs max_duration=%.1fs retries=%d",
             ",".join(self._exchanges),
             self._query_timeout_sec,
             self._query_max_duration_sec,
@@ -87,9 +86,7 @@ class CtpInstrumentProvider:
             elapsed = time.monotonic() - started
             if getattr(result, "complete", None) is not True:
                 incomplete.append(exchange)
-                partial_records_by_exchange[exchange] = len(
-                    getattr(result, "records", ()) or ()
-                )
+                partial_records_by_exchange[exchange] = len(getattr(result, "records", ()) or ())
                 _logger.warning(
                     "instrument query %s exhausted: attempts=%d in %.1fs partial_records=%d "
                     "terminal=%s timed_out=%s idle_timeout=%.1fs max_duration=%.1fs "

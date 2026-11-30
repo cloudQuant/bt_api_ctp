@@ -1,4 +1,3 @@
-# ruff: noqa: UP007, UP045
 """Provider-local neutral projection of CTP ``OnRtnInstrumentStatus``.
 
 This module owns only CTP venue facts.  It turns the exact native status
@@ -52,7 +51,6 @@ import threading
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from types import MappingProxyType
-from typing import Optional, Union
 
 __all__ = (
     "CtpInstrumentStatusObservationError",
@@ -282,20 +280,20 @@ class InstrumentStatusObservation:
     """Neutral projection result; refusals carry no native value."""
 
     accepted: bool
-    reason_code: Optional[str] = None
-    venue: Optional[str] = None
-    native_symbol: Optional[str] = None
-    exchange_symbol: Optional[str] = None
+    reason_code: str | None = None
+    venue: str | None = None
+    native_symbol: str | None = None
+    exchange_symbol: str | None = None
     status_category: str = STATUS_UNKNOWN
-    native_status_code: Optional[str] = None
+    native_status_code: str | None = None
     enter_reason: str = ENTER_REASON_UNKNOWN
-    enter_time: Optional[str] = None
-    trading_segment_sn: Optional[int] = None
-    trading_day: Optional[str] = None
-    session_generation: Optional[str] = None
-    source_sequence: Optional[int] = None
-    received_at: Optional[Union[int, str]] = None
-    receive_clock_domain: Optional[str] = None
+    enter_time: str | None = None
+    trading_segment_sn: int | None = None
+    trading_day: str | None = None
+    session_generation: str | None = None
+    source_sequence: int | None = None
+    received_at: int | str | None = None
+    receive_clock_domain: str | None = None
     missing_fields: tuple[str, ...] = ()
     invalid_fields: tuple[str, ...] = ()
     schema: str = OBSERVATION_SCHEMA
@@ -305,13 +303,13 @@ class InstrumentStatusObservation:
 class InstrumentStatusApplyResult:
     applied: bool
     action: str
-    reason_code: Optional[str] = None
+    reason_code: str | None = None
 
 
 @dataclass(frozen=True)
 class InstrumentStatusGenerationResult:
     action: str
-    reason_code: Optional[str] = None
+    reason_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -327,7 +325,7 @@ class InstrumentStatusPriorPause:
     trading_day: str
     source_sequence: int
     invalidated: bool
-    invalidation_reason: Optional[str] = None
+    invalidation_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -337,34 +335,34 @@ class InstrumentStatusListenerHealth:
     healthy: bool
     trader_bound: bool
     listener_registered: bool
-    session_generation: Optional[str] = None
-    trading_day: Optional[str] = None
-    trader_id: Optional[str] = None
-    listener_id: Optional[str] = None
-    spi_id: Optional[str] = None
-    reason_code: Optional[str] = None
+    session_generation: str | None = None
+    trading_day: str | None = None
+    trader_id: str | None = None
+    listener_id: str | None = None
+    spi_id: str | None = None
+    reason_code: str | None = None
 
 
 @dataclass(frozen=True)
 class InstrumentStatusRecoveryState:
     """Provider-local D67-16 recovery and listener-health sample."""
 
-    venue: Optional[str]
-    native_symbol: Optional[str]
-    session_generation: Optional[str]
-    trading_day: Optional[str]
+    venue: str | None
+    native_symbol: str | None
+    session_generation: str | None
+    trading_day: str | None
     prior_pause_observed: bool
     prior_pause_invalidated: bool
-    prior_pause_generation: Optional[str]
-    prior_pause_trading_day: Optional[str]
-    prior_pause_status: Optional[str]
+    prior_pause_generation: str | None
+    prior_pause_trading_day: str | None
+    prior_pause_status: str | None
     return_recovery_completed: bool
     listener_healthy: bool
-    trader_id: Optional[str]
-    listener_id: Optional[str]
-    spi_id: Optional[str]
-    recovery_fence: Optional[str]
-    reason_code: Optional[str] = None
+    trader_id: str | None
+    listener_id: str | None
+    spi_id: str | None
+    recovery_fence: str | None
+    reason_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -377,25 +375,25 @@ class InstrumentStatusView:
     false.
     """
 
-    venue: Optional[str]
-    native_symbol: Optional[str]
+    venue: str | None
+    native_symbol: str | None
     state: str
     effective_status_category: str
-    observed_status_category: Optional[str]
+    observed_status_category: str | None
     usable: bool
-    reason_code: Optional[str]
-    observation: Optional[InstrumentStatusObservation]
-    session_generation: Optional[str]
-    trading_day: Optional[str]
-    prior_pause: Optional[InstrumentStatusPriorPause] = None
-    recovery_state: Optional[InstrumentStatusRecoveryState] = None
+    reason_code: str | None
+    observation: InstrumentStatusObservation | None
+    session_generation: str | None
+    trading_day: str | None
+    prior_pause: InstrumentStatusPriorPause | None = None
+    recovery_state: InstrumentStatusRecoveryState | None = None
 
 
 @dataclass(frozen=True)
 class _Entry:
     observation: InstrumentStatusObservation
     state: str
-    stale_reason: Optional[str]
+    stale_reason: str | None
 
 
 def _identifier(value: object, max_length: int) -> bool:
@@ -445,7 +443,7 @@ def _valid_receive_stamp(domain: object, value: object) -> bool:
     return False
 
 
-def _session_issue(session: object) -> Optional[str]:
+def _session_issue(session: object) -> str | None:
     if type(session) is not InstrumentStatusSessionFacts:
         return CODE_SESSION_INVALID
     if type(session.source_available) is not bool:
@@ -468,7 +466,7 @@ def _session_issue(session: object) -> Optional[str]:
     return None
 
 
-def _observation_issue(observation: InstrumentStatusObservation) -> Optional[str]:
+def _observation_issue(observation: InstrumentStatusObservation) -> str | None:
     # Re-validate an accepted projection so a forged or reconstructed object
     # cannot inject an identity, ordering key or category into the ledger.
     if observation.accepted is not True:
@@ -829,7 +827,7 @@ class InstrumentStatusLedger:
 
     def prior_pause(
         self, venue: object, native_symbol: object
-    ) -> Optional[InstrumentStatusPriorPause]:
+    ) -> InstrumentStatusPriorPause | None:
         """Return any un-superseded prior trusted pause for one instrument."""
 
         if not _identifier(venue, _MAX_EXCHANGE_ID_LENGTH) or not _identifier(
@@ -849,7 +847,7 @@ class InstrumentStatusLedger:
         self,
         prior_pauses: object,
         *,
-        reason: Optional[str] = None,
+        reason: str | None = None,
     ) -> None:
         """Seed invalidated prior pauses across bridge/SPI replacement."""
 
@@ -894,7 +892,7 @@ class InstrumentStatusLedger:
         self,
         previous: object,
         *,
-        reason: Optional[str] = None,
+        reason: str | None = None,
     ) -> None:
         """Carry forward stale observations and prior pauses from an older ledger."""
 

@@ -1,4 +1,5 @@
 """CTP-native request and identity binding for the managed Execution worker."""
+
 from __future__ import annotations
 
 import re
@@ -16,6 +17,7 @@ from bt_api_execution.store import (
     CtpOrderTargetProjectionHandle,
     CtpVerifiedOrderTargetProjection,
 )
+
 from .managed_dispatch_contracts import (
     CtpManagedDispatchBinding,
     CtpManagedPreparedDispatch,
@@ -38,14 +40,10 @@ class CtpManagedDispatchBindingMixin:
     ) -> CtpManagedDispatchBinding:
         if type(prepared) is not CtpManagedPreparedDispatch:
             raise ContractValidationError("typed managed CTP prepared dispatch is required")
-        if (
-            position_baseline_authorization is not None
-            and recovery_close_authorization is not None
-        ):
+        if position_baseline_authorization is not None and recovery_close_authorization is not None:
             raise ContractValidationError("CTP position dispatch authorizations are exclusive")
         if prepared.operation != "submit" and (
-            position_baseline_authorization is not None
-            or recovery_close_authorization is not None
+            position_baseline_authorization is not None or recovery_close_authorization is not None
         ):
             raise ContractValidationError("position dispatch authorization is SUBMIT-only")
         reservation = self._store.read_ctp_order_identity(self._scope, prepared.managed_intent_id)

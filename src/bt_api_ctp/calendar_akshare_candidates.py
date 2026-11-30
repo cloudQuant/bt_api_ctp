@@ -1,5 +1,3 @@
-# Keep annotations resolvable by typing.get_type_hints on Python 3.9.
-# ruff: noqa: UP045
 """Unverified single-contract AKShare detail candidates, with no network client.
 
 The caller supplies a fetch port that behaves like
@@ -20,9 +18,9 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
-from typing import Callable, Optional
+from datetime import UTC, date, datetime
 
 _VENUES = frozenset({"SHFE", "INE", "CZCE", "DCE", "CFFEX", "GFEX"})
 _CONTRACT = re.compile(r"[A-Za-z]{1,8}[0-9]{3,4}\Z", re.ASCII)
@@ -32,10 +30,10 @@ _CONTRACT = re.compile(r"[A-Za-z]{1,8}[0-9]{3,4}\Z", re.ASCII)
 class CandidateField:
     """One source row, retaining its original text and normalized text."""
 
-    raw_name: Optional[str]
-    raw_value: Optional[str]
-    name: Optional[str]
-    value: Optional[str]
+    raw_name: str | None
+    raw_value: str | None
+    name: str | None
+    value: str | None
 
 
 @dataclass(frozen=True)
@@ -46,13 +44,13 @@ class CandidateResult:
     requested_date: date
     collected_at: datetime
     source: str
-    source_version: Optional[str]
+    source_version: str | None
     fields: tuple[CandidateField, ...] = ()
     verification: str = "UNVERIFIED"
     timeout_enforced: bool = False
 
 
-def _text(value: object) -> Optional[str]:
+def _text(value: object) -> str | None:
     # Pandas can represent absent cells as None, float NaN, pd.NA or NaT.
     if value is None:
         return None
@@ -69,7 +67,7 @@ def _text(value: object) -> Optional[str]:
     raise ValueError("unsupported cell")
 
 
-def _normalize(value: Optional[str]) -> Optional[str]:
+def _normalize(value: str | None) -> str | None:
     if value is None:
         return None
     normalized = " ".join(unicodedata.normalize("NFKC", value).split())
@@ -81,7 +79,7 @@ def collect_contract_candidate(
     venue: str,
     contract: str,
     requested_date: date,
-    source_version: Optional[str],
+    source_version: str | None,
     fetch: Callable[..., object],
 ) -> CandidateResult:
     """Collect a single future's raw detail; results are never verified facts.
@@ -127,7 +125,7 @@ def collect_contract_candidate(
     else:
         fetch_status = None
     finally:
-        collected_at = datetime.now(timezone.utc)
+        collected_at = datetime.now(UTC)
 
     if fetch_status is not None:
         return result(fetch_status)

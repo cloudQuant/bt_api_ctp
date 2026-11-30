@@ -8,9 +8,9 @@ binds an authorized account or trading scope.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, Union
+from typing import Literal
 
-CallbackScalar = Union[str, bytes, int, float, bool, None]
+CallbackScalar = str | bytes | int | float | bool | None
 
 
 @dataclass(frozen=True)
@@ -82,9 +82,10 @@ class CtpTraderCallbackSourceEvent:
         for value in (self.login_front_id, self.login_session_id):
             if value is not None and type(value) is not int:
                 raise ValueError("login session identifiers must be integers or None")
-        if self.callback_session_matches_login is not None and type(
-            self.callback_session_matches_login
-        ) is not bool:
+        if (
+            self.callback_session_matches_login is not None
+            and type(self.callback_session_matches_login) is not bool
+        ):
             raise ValueError("invalid callback/login comparison fact")
         if type(self.raw_correlation_fields) is not tuple or any(
             type(entry) is not tuple

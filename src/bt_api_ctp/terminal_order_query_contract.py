@@ -3,6 +3,7 @@
 These values do not issue evidence or grant dispatch authority; the SDK reader
 retains its source-bound readback, lifecycle and session ownership.
 """
+
 from __future__ import annotations
 
 import math
@@ -11,8 +12,8 @@ from datetime import datetime
 from typing import Any, ClassVar
 
 from bt_api_execution import ContractValidationError, payload_sha256
-from .managed_order_identifier import encode_ctp_provider_order_id
 
+from .managed_order_identifier import encode_ctp_provider_order_id
 
 _MAX_EVIDENCE_TTL_NS = 5_000_000_000
 
@@ -181,7 +182,9 @@ class CtpTerminalOrderQueryEvidenceV1:
             "verified_at_ns",
             "expires_at_ns",
         ):
-            minimum = 0 if name in {"query_start_source_sequence", "query_connection_generation"} else 1
+            minimum = (
+                0 if name in {"query_start_source_sequence", "query_connection_generation"} else 1
+            )
             value = getattr(self, name)
             if type(value) is not int or value < minimum:
                 raise ContractValidationError("invalid CTP terminal-query " + name)
@@ -203,12 +206,17 @@ class CtpTerminalOrderQueryEvidenceV1:
             or not self.query_fence_id
             or type(self.query_callback_ingress_digests) is not tuple
             or len(self.query_callback_ingress_digests) != 2
-            or any(type(item) is not str or len(item) != 64 for item in self.query_callback_ingress_digests)
+            or any(
+                type(item) is not str or len(item) != 64
+                for item in self.query_callback_ingress_digests
+            )
         ):
             raise ContractValidationError("invalid CTP terminal-query source window")
         for name in self.query_callback_ingress_digests:
             _digest_text(name, "query callback ingress digest")
-        if self.provider_order_id != encode_ctp_provider_order_id(self.exchange_id, self.order_sys_id):
+        if self.provider_order_id != encode_ctp_provider_order_id(
+            self.exchange_id, self.order_sys_id
+        ):
             raise ContractValidationError("CTP provider order ID differs from its native identity")
         if (
             type(self.query_started_at_utc) is not str

@@ -1,5 +1,3 @@
-# Keep annotations resolvable by typing.get_type_hints on Python 3.9.
-# ruff: noqa: UP045
 """Experimental bounded fetch of public SHFE trading-hours and holiday pages.
 
 Only the fixed HTTPS endpoint is requested, with default certificate and host
@@ -31,14 +29,13 @@ import http.client
 import importlib.util
 import json
 import math
-import socket
 import ssl
 import subprocess  # noqa: F401 - existing offline test injection port
 import sys
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Callable, Optional
 
 # Direct child execution loads the adjacent parser without importing provider
 # session modules. The path is derived from this file, never from user input.
@@ -126,7 +123,7 @@ class ShfeFetchResult:
     status: str
     transport_status: str
     collected_at: datetime
-    page: Optional[PageCandidate] = None
+    page: PageCandidate | None = None
     source: str = _SOURCE
     verification: str = "UNVERIFIED"
     transport_assurance: str = "INJECTED_UNVERIFIED"
@@ -137,7 +134,7 @@ class ShfeHolidayFetchResult:
     status: str
     transport_status: str
     collected_at: datetime
-    page: Optional[HolidayCandidate] = None
+    page: HolidayCandidate | None = None
     source: str = _HOLIDAY_SOURCE
     verification: str = "UNVERIFIED"
     coverage: str = "NOT_PROVEN"
@@ -152,8 +149,8 @@ def _fetch_and_parse(
     connection_factory: Callable = http.client.HTTPSConnection,
     parser: Callable = parse_shfe_page,
     _holiday: bool = False,
-    _capture: Optional[Callable] = None,
-) -> tuple[str, Optional[PageCandidate]]:
+    _capture: Callable | None = None,
+) -> tuple[str, PageCandidate | None]:
     connection = None
     path = _HOLIDAY_PATH if _holiday else _PATH
     source = _HOLIDAY_SOURCE if _holiday else _SOURCE
@@ -206,7 +203,7 @@ def _fetch_and_parse(
         return "HTTP_OK", page
     except ssl.SSLError:
         return "TLS_ERROR", None
-    except (TimeoutError, socket.timeout):
+    except TimeoutError:
         return "NETWORK_TIMEOUT", None
     except Exception:
         return "NETWORK_ERROR", None
@@ -218,7 +215,7 @@ def _fetch_and_parse(
                 pass
 
 
-def _encode_result(status: str, page: Optional[PageCandidate]) -> bytes:
+def _encode_result(status: str, page: PageCandidate | None) -> bytes:
     if page is not None:
         if (
             len(page.products) > _MAX_PRODUCTS
@@ -263,7 +260,7 @@ def _fetch_holiday(
     )
 
 
-def _encode_holiday_result(status: str, page: Optional[HolidayCandidate]) -> bytes:
+def _encode_holiday_result(status: str, page: HolidayCandidate | None) -> bytes:
     try:
         data = asdict(page) if page is not None else None
         if data is not None:
@@ -281,7 +278,7 @@ def _encode_holiday_result(status: str, page: Optional[HolidayCandidate]) -> byt
         return b'{"transport":"PARSER_ERROR","page":null}'
 
 
-def _decode_holiday_result(output: bytes) -> tuple[str, Optional[HolidayCandidate]]:
+def _decode_holiday_result(output: bytes) -> tuple[str, HolidayCandidate | None]:
     try:
         if len(output) > _MAX_RESULT:
             raise ValueError
@@ -386,7 +383,7 @@ def _decode_holiday_result(output: bytes) -> tuple[str, Optional[HolidayCandidat
         return "CHILD_ERROR", None
 
 
-def _decode_result(output: bytes) -> tuple[str, Optional[PageCandidate]]:
+def _decode_result(output: bytes) -> tuple[str, PageCandidate | None]:
     try:
         envelope = json.loads(output)
         if type(envelope) is not dict or set(envelope) != {"transport", "page"}:
@@ -480,7 +477,7 @@ def _run_child(
     max_bytes: int,
     *,
     _holiday: bool = False,
-) -> tuple[str, Optional[PageCandidate]]:
+) -> tuple[str, PageCandidate | None]:
     command = [
         sys.executable,
         str(Path(__file__).absolute()),
@@ -527,7 +524,7 @@ def collect_shfe_page(
     return ShfeFetchResult(
         status=page.status if page else transport,
         transport_status=transport,
-        collected_at=datetime.now(timezone.utc),
+        collected_at=datetime.now(UTC),
         page=page,
         transport_assurance="SUPERVISED_DEFAULT_TLS_POLICY"
         if runner is _run_child
@@ -566,7 +563,7 @@ def collect_shfe_holiday(
     return ShfeHolidayFetchResult(
         status=page.status if page else transport,
         transport_status=transport,
-        collected_at=datetime.now(timezone.utc),
+        collected_at=datetime.now(UTC),
         page=page,
         transport_assurance="SUPERVISED_DEFAULT_TLS_POLICY"
         if runner is _run_holiday_child

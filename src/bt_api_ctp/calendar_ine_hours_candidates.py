@@ -1,10 +1,8 @@
-# ruff: noqa: UP045
 """INE public-page candidate conversion; no source or coverage is authenticated."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 from bt_api_ctp.calendar_ine_holiday import IneHolidayCandidate
 from bt_api_ctp.calendar_ine_holiday_candidates import IneUnresolvedNight, convert_ine_holiday
@@ -22,7 +20,7 @@ from bt_api_ctp.calendar_supplement import SupplementCandidate, _validate
 @dataclass(frozen=True)
 class IneHoursMergeResult:
     status: str
-    supplement: Optional[SupplementCandidate] = None
+    supplement: SupplementCandidate | None = None
     holiday_unresolved_nights: tuple[IneUnresolvedNight, ...] = ()
     hours_unresolved_nights: tuple[NightReview, ...] = ()
     page_notes: tuple[str, ...] = ()

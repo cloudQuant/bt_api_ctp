@@ -192,8 +192,12 @@ def native_account_query_filters(
         filters.update(ExchangeID=exchange_id, InvestUnitID="", InstrumentID=instrument_id)
     elif request_type == "orders":
         filters.update(
-            ExchangeID=exchange_id, InvestUnitID="", InstrumentID=instrument_id,
-            OrderSysID=order_sys_id, InsertTimeStart="", InsertTimeEnd="",
+            ExchangeID=exchange_id,
+            InvestUnitID="",
+            InstrumentID=instrument_id,
+            OrderSysID=order_sys_id,
+            InsertTimeStart="",
+            InsertTimeEnd="",
         )
     else:
         raise ValueError("unsupported account query type")

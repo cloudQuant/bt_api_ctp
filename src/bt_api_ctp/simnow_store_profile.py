@@ -15,7 +15,6 @@ from .ctp_env_selector import (
     verify_official_simnow_profile,
 )
 
-
 _SIMNOW_PROFILE_ERROR_CODES = frozenset(
     {
         "CTP_CONFIG_MAPPINGS_REQUIRED",
@@ -35,8 +34,10 @@ class SimNowProfileError(ValueError):
     """Finite, endpoint-free rejection of an unverified SimNow route config."""
 
     def __init__(self, code: str) -> None:
-        self.code = code if type(code) is str and code in _SIMNOW_PROFILE_ERROR_CODES else (
-            "CTP_PROFILE_NOT_OFFICIAL_SIMNOW"
+        self.code = (
+            code
+            if type(code) is str and code in _SIMNOW_PROFILE_ERROR_CODES
+            else ("CTP_PROFILE_NOT_OFFICIAL_SIMNOW")
         )
         super().__init__(self.code)
 
@@ -94,9 +95,8 @@ def validate_official_simnow_store_profile(
         or not verify_official_simnow_profile(td_front, md_front, profile)
     ):
         raise SimNowProfileError("CTP_PROFILE_FRONT_MISMATCH")
-    return MappingProxyType(
-        {"verified": True, "environment": "simnow", "profile": profile}
-    )
+    return MappingProxyType({"verified": True, "environment": "simnow", "profile": profile})
+
 
 __all__ = [
     "official_simnow_fronts",

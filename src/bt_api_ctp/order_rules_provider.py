@@ -10,12 +10,11 @@ position-evidence validator is available to this capability.
 from __future__ import annotations
 
 from collections import OrderedDict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from threading import RLock
-from typing import Optional, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from bt_api_base.execution_correlation_protocol import SelectedExecutionRoute
-from bt_api_base.market_protocol import MarketInstrumentKey
 from bt_api_base.execution_rules_protocol import (
     ExecutionRuleDecision,
     ExecutionRuleRequest,
@@ -26,6 +25,8 @@ from bt_api_base.execution_rules_protocol import (
     ExecutionRulesSnapshotPort,
     InstrumentExecutionRulesSnapshot,
 )
+from bt_api_base.market_protocol import MarketInstrumentKey
+
 from bt_api_ctp.execution_economics_registration import (
     CtpExecutionEconomicsOwner,
     CtpExecutionRulesSnapshotEvidenceIssuer,
@@ -95,7 +96,7 @@ class CtpOrderRulesProvider(ExecutionRulesPort, ExecutionRulesPreparationPort):
         route: SelectedExecutionRoute,
         runtime_context: CtpOrderProviderRuntimeContext,
         snapshot_owner: ExecutionRulesSnapshotPort,
-        position_evidence_issuer: Optional[CtpOrderRulesPositionEvidenceIssuer] = None,
+        position_evidence_issuer: CtpOrderRulesPositionEvidenceIssuer | None = None,
     ) -> None:
         if (
             type(route) is not SelectedExecutionRoute
@@ -107,8 +108,7 @@ class CtpOrderRulesProvider(ExecutionRulesPort, ExecutionRulesPreparationPort):
                 position_evidence_issuer is not None
                 and (
                     not isinstance(position_evidence_issuer, CtpOrderRulesPositionEvidenceIssuer)
-                    or position_evidence_issuer
-                    is not runtime_context.execution_economics_issuer
+                    or position_evidence_issuer is not runtime_context.execution_economics_issuer
                 )
             )
         ):
@@ -184,9 +184,7 @@ class CtpOrderRulesProvider(ExecutionRulesPort, ExecutionRulesPreparationPort):
             )
 
         if not self._snapshot_is_current(snapshot):
-            raise ExecutionRulesPreparationUnavailable(
-                "execution_rules_preparation_not_current"
-            )
+            raise ExecutionRulesPreparationUnavailable("execution_rules_preparation_not_current")
 
         key = (
             instrument,
@@ -222,7 +220,7 @@ class CtpOrderRulesProvider(ExecutionRulesPort, ExecutionRulesPreparationPort):
             type(snapshot) is not InstrumentExecutionRulesSnapshot
             or type(now_utc) is not datetime
             or now_utc.tzinfo is None
-            or now_utc.utcoffset() != timezone.utc.utcoffset(now_utc)
+            or now_utc.utcoffset() != UTC.utcoffset(now_utc)
         ):
             return False
         facts = snapshot.facts
@@ -325,7 +323,7 @@ class CtpOrderRulesProvider(ExecutionRulesPort, ExecutionRulesPreparationPort):
     def _current_snapshot(
         self,
         request: ExecutionRuleRequest,
-    ) -> Optional[InstrumentExecutionRulesSnapshot]:
+    ) -> InstrumentExecutionRulesSnapshot | None:
         key = (request.instrument, request.session_generation, request.hedge_class)
         with self.__snapshot_lock:
             cached = self.__snapshot_cache.get(key)
@@ -387,7 +385,7 @@ class CtpOrderRulesProvider(ExecutionRulesPort, ExecutionRulesPreparationPort):
             return (
                 self.__snapshot_owner.validate_execution_rules_snapshot(
                     snapshot,
-                    now_utc=datetime.now(timezone.utc),
+                    now_utc=datetime.now(UTC),
                 )
                 is True
             )
@@ -435,7 +433,7 @@ def register_ctp_order_rules_provider(registry: ExecutionRulesProviderRegistryPo
 
 def _create_ctp_order_rules_provider(
     route: SelectedExecutionRoute,
-) -> Optional[CtpOrderRulesProvider]:
+) -> CtpOrderRulesProvider | None:
     """Resolve only the exact CTP runtime owner already selected by the SDK."""
 
     if type(route) is not SelectedExecutionRoute or route.exchange_name != _CTP_FUTURE_ROUTE:
@@ -454,9 +452,7 @@ def _create_ctp_order_rules_provider(
         return None
     try:
         position_evidence_issuer = (
-            issuer
-            if isinstance(issuer, CtpOrderRulesPositionEvidenceIssuer)
-            else None
+            issuer if isinstance(issuer, CtpOrderRulesPositionEvidenceIssuer) else None
         )
         return CtpOrderRulesProvider(
             route,
@@ -471,9 +467,9 @@ def _create_ctp_order_rules_provider(
 def _request_needs_position_evidence(request: ExecutionRuleRequest) -> bool:
     """Mirror the CTP evaluator's exact close-position dependency predicate."""
 
-    return (
-        request.position_mode == "net" and request.offset is None
-    ) or (request.offset is not None and request.offset != "open")
+    return (request.position_mode == "net" and request.offset is None) or (
+        request.offset is not None and request.offset != "open"
+    )
 
 
 def _unavailable(

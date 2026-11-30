@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 
 

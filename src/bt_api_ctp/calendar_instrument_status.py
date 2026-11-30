@@ -1,4 +1,3 @@
-# ruff: noqa: UP045
 """Unverified CTP 6.7.7 instrument-status scalar projection, not a live gate.
 
 Input is a plain dictionary of the seven selected native fields. The three
@@ -18,7 +17,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Optional
 
 _STATES = {
     "0": "BEFORE_TRADING",
@@ -49,11 +47,11 @@ class InstrumentStatusCandidate:
     status: str
     instrument_status: str = "UNKNOWN"
     enter_reason: str = "UNKNOWN"
-    exchange_id: Optional[str] = None
-    exchange_instrument_id: Optional[str] = None
-    instrument_id: Optional[str] = None
-    trading_segment_sn: Optional[int] = None
-    enter_time: Optional[str] = None
+    exchange_id: str | None = None
+    exchange_instrument_id: str | None = None
+    instrument_id: str | None = None
+    trading_segment_sn: int | None = None
+    enter_time: str | None = None
     missing_fields: tuple[str, ...] = ()
     invalid_fields: tuple[str, ...] = ()
     verification: str = "UNVERIFIED"

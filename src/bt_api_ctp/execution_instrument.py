@@ -112,5 +112,3 @@ def canonical_ctp_bundle_wire_instrument(value, exchange_id=None):
         return ""
     exchange, instrument = canonical.split(".", 1)
     return canonical if instrument == value and exchange == exchange_id else ""
-
-

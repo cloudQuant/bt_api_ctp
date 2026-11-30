@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass, replace
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from types import MappingProxyType
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -177,8 +177,8 @@ def _window(day: date, local_date: date, template: tuple) -> CalendarWindow:
         name,
         phase,
         day,
-        start_local.astimezone(timezone.utc),
-        end_local.astimezone(timezone.utc),
+        start_local.astimezone(UTC),
+        end_local.astimezone(UTC),
         start_local,
         end_local,
     )
@@ -522,9 +522,7 @@ class CalendarSnapshot:
                 status, reason = "COMPLETE", "COMPILED_SCOPE_COMPLETE"
             else:
                 status, reason, advance, spill = "UNKNOWN", "RULE_COVERAGE_INCOMPLETE", None, None
-        return SimulationCalendarOwnerBounds(
-            status, reason, self._ref, *scope, advance, spill
-        )
+        return SimulationCalendarOwnerBounds(status, reason, self._ref, *scope, advance, spill)
 
     def query_venue_day(self, *, venue: str, trading_day: date) -> VenueDayResult:
         """Return the explicit venue-day declaration, without inferring from windows.

@@ -1,4 +1,3 @@
-# ruff: noqa: UP045
 """Bounded in-memory automatic calendar candidate, not a release path.
 
 The caller supplies already-parsed JSON-like data; this module performs no IO,
@@ -15,7 +14,6 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import date
-from typing import Optional
 
 from bt_api_ctp.calendar_supplement import MAX_LIST_ITEMS, SupplementCandidate, _validate
 
@@ -30,10 +28,10 @@ _VENUES = frozenset({"SHFE", "INE", "CZCE", "DCE", "CFFEX", "GFEX"})
 @dataclass(frozen=True)
 class AutoCandidateResult:
     status: str
-    candidate: Optional[SupplementCandidate] = None
-    venue: Optional[str] = None
-    coverage_start: Optional[date] = None
-    coverage_end: Optional[date] = None
+    candidate: SupplementCandidate | None = None
+    venue: str | None = None
+    coverage_start: date | None = None
+    coverage_end: date | None = None
     reason: str = ""
     verification: str = "UNVERIFIED"
     coverage: str = "NOT_PROVEN"

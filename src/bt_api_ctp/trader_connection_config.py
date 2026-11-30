@@ -1,4 +1,5 @@
 """Validated CTP Trader/market front configuration; no connection is opened."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

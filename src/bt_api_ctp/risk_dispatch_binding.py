@@ -8,8 +8,8 @@ import math
 from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 from typing import Any
-from bt_api_ctp.native_session_id import is_ctp_session_id
 
+from bt_api_ctp.native_session_id import is_ctp_session_id
 
 CTP_MANAGED_RISK_ORDER_SCHEMA = "ctp-managed-risk-order-v1"
 CTP_DISPATCH_BINDING_SCHEMA = "ctp-risk-ctp-submit-binding-v1"
@@ -68,8 +68,11 @@ def build_ctp_managed_risk_order_payload(intent, mapped, *, is_recovery_close, r
 def validate_ctp_managed_target_order(payload, *, target_intent, target_claim):
     """Match the exact existing CTP target-order shape without issuing authority."""
     return (
-        set(payload) == {
-            "schema", "execution_intent", "execution_intent_sha256",
+        set(payload)
+        == {
+            "schema",
+            "execution_intent",
+            "execution_intent_sha256",
             "risk_intent_sha256",
         }
         and payload.get("schema") == CTP_MANAGED_RISK_ORDER_SCHEMA
@@ -80,7 +83,12 @@ def validate_ctp_managed_target_order(payload, *, target_intent, target_claim):
 
 
 def ctp_native_dispatch_payload_invalid(
-    native_payload, *, binding, instrument, exchange_name, payload_sha256,
+    native_payload,
+    *,
+    binding,
+    instrument,
+    exchange_name,
+    payload_sha256,
 ):
     """Compare a native CTP request with its already-selected dispatch binding."""
     return (
@@ -92,8 +100,17 @@ def ctp_native_dispatch_payload_invalid(
 
 
 def build_ctp_dispatch_binding_payload(
-    *, reservation, session_payload, binding, native_payload, native_request_id,
-    risk_intent_id, permit_id, claim, risk_scope_key, callback_owner_intent_id,
+    *,
+    reservation,
+    session_payload,
+    binding,
+    native_payload,
+    native_request_id,
+    risk_intent_id,
+    permit_id,
+    claim,
+    risk_scope_key,
+    callback_owner_intent_id,
     payload_sha256,
 ):
     """Project the CTP reservation and native dispatch identity for the journal."""
@@ -208,7 +225,12 @@ def build_ctp_zero_fill_observations(*, evidence, intent, claim, account_id, ris
 
 
 def ctp_zero_fill_evidence_mismatch(
-    evidence, *, intent, dispatch, record, execution_ack_state,
+    evidence,
+    *,
+    intent,
+    dispatch,
+    record,
+    execution_ack_state,
 ):
     """Compare CTP zero-fill fields; callers retain source and lease authority."""
     return (
@@ -220,25 +242,20 @@ def ctp_zero_fill_evidence_mismatch(
         or evidence.managed_intent_id != dispatch.get("managed_intent_id")
         or evidence.local_queue_receipt_id != dispatch.get("local_queue_receipt_id")
         or evidence.native_request_id != dispatch.get("native_request_id")
-        or evidence.session_binding.session_generation_id
-        != dispatch.get("session_generation_id")
-        or evidence.session_binding.session_binding_sha256
-        != dispatch.get("session_binding_sha256")
+        or evidence.session_binding.session_generation_id != dispatch.get("session_generation_id")
+        or evidence.session_binding.session_binding_sha256 != dispatch.get("session_binding_sha256")
         or evidence.projection.account_key != dispatch.get("account_key")
         or evidence.projection.scope_key != dispatch.get("scope_key")
         or evidence.projection.trading_day != dispatch.get("trading_day")
         or evidence.projection.runtime_order_id != dispatch.get("runtime_order_id")
         or evidence.projection.order_ref != dispatch.get("order_ref")
-        or evidence.projection.registration_digest
-        != dispatch.get("reservation_digest_sha256")
+        or evidence.projection.registration_digest != dispatch.get("reservation_digest_sha256")
         or evidence.projection.instrument_id != dispatch.get("instrument_id")
         or evidence.projection.exchange_id != dispatch.get("exchange_id")
         or evidence.quantity != intent.quantity
         or evidence.projection.quantity != evidence.quantity
-        or evidence.callback_snapshot.owner_intent_id
-        != dispatch.get("callback_owner_intent_id")
-        or evidence.callback_snapshot.session_generation_id
-        != dispatch.get("session_generation_id")
+        or evidence.callback_snapshot.owner_intent_id != dispatch.get("callback_owner_intent_id")
+        or evidence.callback_snapshot.session_generation_id != dispatch.get("session_generation_id")
         or evidence.provider_observation.state is not execution_ack_state
         or evidence.provider_observation.filled_quantity != 0
         or evidence.projection.provider_state != "OPEN"
@@ -330,9 +347,7 @@ def validate_ctp_zero_fill_dispatch_history(
     """Bind a CTP DISPATCHING identity to its exact zero-fill evidence pair."""
 
     if (
-        not validate_claim_binding(
-            value, claim=claim, risk_scope_key=risk_scope_key
-        )
+        not validate_claim_binding(value, claim=claim, risk_scope_key=risk_scope_key)
         or type(command) is not journal_command_type
         or type(proof) is not risk_tracked_proof_type
         or type(order_event) is not journal_event_type
@@ -515,16 +530,30 @@ def validate_ctp_zero_fill_dispatch_history(
     # nested and whose source generation differs from the live connection one.
     session_payload = {
         "binding_type": "ctp_callback_session_binding.v1",
-        **{key: session.get(key) for key in (
-            "owner_intent_id", "account_key", "scope_key", "trading_day",
-            "session_generation_id", "dispatch_front_id", "dispatch_session_id",
-            "source_high_watermark",
-        )},
+        **{
+            key: session.get(key)
+            for key in (
+                "owner_intent_id",
+                "account_key",
+                "scope_key",
+                "trading_day",
+                "session_generation_id",
+                "dispatch_front_id",
+                "dispatch_session_id",
+                "source_high_watermark",
+            )
+        },
         "source_tags": {
-            **{key: session.get(key) for key in (
-                "source_instance_id", "native_client_epoch", "native_api_source_id",
-                "native_spi_source_id", "native_api_generation",
-            )},
+            **{
+                key: session.get(key)
+                for key in (
+                    "source_instance_id",
+                    "native_client_epoch",
+                    "native_api_source_id",
+                    "native_spi_source_id",
+                    "native_api_generation",
+                )
+            },
             "connection_generation": session.get("source_connection_generation"),
         },
     }
@@ -624,8 +653,7 @@ def validate_ctp_zero_fill_dispatch_history(
             or type(query_trade.get("store_fence_id")) is not str
             or not query_trade.get("store_fence_id")
             or any(
-                type(query_trade.get(name)) is not str
-                or not query_trade.get(name)
+                type(query_trade.get(name)) is not str or not query_trade.get(name)
                 for name in (
                     "account_key",
                     "scope_key",
@@ -674,8 +702,7 @@ def validate_ctp_zero_fill_dispatch_history(
             or not math.isfinite(query_completed)
             or query_started <= 0
             or query_completed < query_started
-            or query_trade.get("store_observed_at_ns") / 1_000_000_000
-            < query_completed
+            or query_trade.get("store_observed_at_ns") / 1_000_000_000 < query_completed
             or query_trade.get("target_order_trade_count") != 0
             or type(query_trade.get("target_order_trade_count")) is not int
             or query_trade.get("account_key") != reservation.get("account_key")
@@ -687,12 +714,9 @@ def validate_ctp_zero_fill_dispatch_history(
             or query_trade.get("instrument_id") != intent.get("instrument_id")
             or query_trade.get("target_order_sys_id") != callback.get("order_sys_id")
             or query_trade.get("owner_intent_id") != session.get("owner_intent_id")
-            or query_trade.get("session_binding_sha256")
-            != session.get("session_binding_sha256")
-            or query_trade.get("session_generation_id")
-            != session.get("session_generation_id")
-            or query_trade.get("connection_generation")
-            != session.get("connection_generation")
+            or query_trade.get("session_binding_sha256") != session.get("session_binding_sha256")
+            or query_trade.get("session_generation_id") != session.get("session_generation_id")
+            or query_trade.get("connection_generation") != session.get("connection_generation")
         ):
             return False
 
@@ -721,8 +745,7 @@ def validate_ctp_zero_fill_dispatch_history(
         # is not journal_command_type.order_request_sha256, which hashes Risk's
         # normalized provider request.  For submit bindings the native payload
         # is the exact logical payload, so the two CTP digests must agree.
-        or binding.get("request_payload_sha256")
-        != binding.get("native_request_payload_sha256")
+        or binding.get("request_payload_sha256") != binding.get("native_request_payload_sha256")
         or intent.get("intent_id") != command.intent_id
         or intent.get("intent_id") != claim.intent_id
         or intent.get("fingerprint") != order_record.get("execution_intent_sha256")
@@ -958,8 +981,7 @@ def validate_ctp_terminal_evidence(
         or not evidence.get("provider_order_id")
         or type(evidence.get("order_sys_id")) is not str
         or not evidence.get("order_sys_id")
-        or evidence.get("cancel_action_state")
-        not in {None, "ACKNOWLEDGED", "REJECTED", "TERMINAL"}
+        or evidence.get("cancel_action_state") not in {None, "ACKNOWLEDGED", "REJECTED", "TERMINAL"}
         or (evidence.get("cancel_command_id") is None)
         != (evidence.get("cancel_action_state") is None)
         or (
@@ -1079,8 +1101,7 @@ def validate_ctp_terminal_observations(
         }
         or type(order_event.payload.get("updated_at_ns")) is not int
         or order_event.payload.get("updated_at_ns") <= 0
-        or
-        order_event.payload.get("schema") != "ctp-risk-terminal-dispatch-order-observation-v1"
+        or order_event.payload.get("schema") != "ctp-risk-terminal-dispatch-order-observation-v1"
         or order_event.payload.get("claim") != claim_payload(claim)
         or order_event.payload.get("permit_id") != claim.permit_id
         or order_event.payload.get("risk_intent_id") != command.risk_intent_id

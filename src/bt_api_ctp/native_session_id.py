@@ -15,11 +15,7 @@ CTP_SESSION_ID_MAX = 2**31 - 1
 
 def is_ctp_session_id(value: object) -> bool:
     """Return True for a nonzero signed 32-bit ``int`` (``bool`` excluded)."""
-    return (
-        type(value) is int
-        and value != 0
-        and CTP_SESSION_ID_MIN <= value <= CTP_SESSION_ID_MAX
-    )
+    return type(value) is int and value != 0 and CTP_SESSION_ID_MIN <= value <= CTP_SESSION_ID_MAX
 
 
 def parse_ctp_session_id(value: object) -> int | None:

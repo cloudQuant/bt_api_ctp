@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from decimal import Decimal
-from typing import Any, Callable
+from typing import Any
 
 from bt_api_base.account_protocol import AccountOpenOrder, AccountResourceKey
 from bt_api_base.execution_correlation_protocol import (
@@ -20,23 +20,23 @@ from bt_api_base.execution_correlation_protocol import (
     OrderCorrelation,
 )
 from bt_api_base.execution_query_protocol import (
+    NOTIONAL_RATE_UNIT_FRACTION_OF_NOTIONAL,
+    RATE_AMOUNT_UNIT_CURRENCY_PER_CONTRACT,
     CommissionRateRecord,
     ExecutionOrderRecord,
     ExecutionTradeRecord,
     MarginRateRecord,
-    NOTIONAL_RATE_UNIT_FRACTION_OF_NOTIONAL,
-    RATE_AMOUNT_UNIT_CURRENCY_PER_CONTRACT,
 )
 from bt_api_base.market_protocol import MarketInstrumentKey
+
 from bt_api_ctp.account_provider import (
     _ctp_datetime_utc,
     _decimal_text,
     _field,
     _integer,
-    _utc_text,
 )
-from bt_api_ctp.registered_sim_session import CtpQuerySessionBinding
 from bt_api_ctp.native_session_id import is_ctp_session_id
+from bt_api_ctp.registered_sim_session import CtpQuerySessionBinding
 
 _OFFSET_EFFECTS = {
     "0": "open",
@@ -67,12 +67,8 @@ _FEE_FIELDS = {
 _INVESTOR_RANGE = {"1": "all", "2": "group", "3": "single"}
 _MISSING = object()
 _PROVIDER_NAME = "CTP___FUTURE"
-_ORDER_OBSERVATION_ID = re.compile(
-    r"^sdk-order-observation-v1-[0-9a-f]{64}$", re.ASCII
-)
-_TRADE_OBSERVATION_ID = re.compile(
-    r"^sdk-trade-observation-v1-[0-9a-f]{64}$", re.ASCII
-)
+_ORDER_OBSERVATION_ID = re.compile(r"^sdk-order-observation-v1-[0-9a-f]{64}$", re.ASCII)
+_TRADE_OBSERVATION_ID = re.compile(r"^sdk-trade-observation-v1-[0-9a-f]{64}$", re.ASCII)
 _ACTIVE_ORDER_STATUSES = frozenset({"1", "3", "b", "c"})
 _TERMINAL_ORDER_STATUSES = frozenset({"0", "2", "4", "5"})
 
@@ -111,9 +107,7 @@ class CtpExecutionQueryProjector:
                 type(value) is not str or not value or value != value.strip()
             ):
                 raise ValueError("observation scope must be exact nonempty text")
-        if (observation_issuer is None) != (
-            ledger_environment is None or account_ref is None
-        ):
+        if (observation_issuer is None) != (ledger_environment is None or account_ref is None):
             raise ValueError("observation issuer and trusted scope must be supplied together")
         if managed_order_resolver is not None and not callable(managed_order_resolver):
             raise TypeError("managed_order_resolver must be callable")
@@ -174,20 +168,21 @@ class CtpExecutionQueryProjector:
 
                 status_code = _optional_text(_field(row, "OrderStatus"))
                 status = _ORDER_STATUSES.get(status_code or "", "unknown")
-                if (status == "filled" and filled != quantity) or (
-                    status in {"partially_filled", "partially_filled_terminal"}
-                    and not 0 < filled < quantity
-                ) or (status == "open" and filled != 0) or (
-                    status == "terminal_unfilled" and filled != 0
+                if (
+                    (status == "filled" and filled != quantity)
+                    or (
+                        status in {"partially_filled", "partially_filled_terminal"}
+                        and not 0 < filled < quantity
+                    )
+                    or (status == "open" and filled != 0)
+                    or (status == "terminal_unfilled" and filled != 0)
                 ):
                     raise _ProjectionIssue("order_status_quantity_conflict")
 
                 price_type_code = _optional_text(_field(row, "OrderPriceType"))
                 order_type = _ORDER_TYPES.get(price_type_code or "", "unknown")
                 limit_price = (
-                    _decimal_text(_field(row, "LimitPrice"))
-                    if order_type == "limit"
-                    else None
+                    _decimal_text(_field(row, "LimitPrice")) if order_type == "limit" else None
                 )
                 if limit_price is not None and _decimal_value(limit_price) <= 0:
                     raise _ProjectionIssue("order_limit_price_invalid")
@@ -201,7 +196,9 @@ class CtpExecutionQueryProjector:
                     side=side,
                     position_effect=effect,
                     position_side=position_side,
-                    position_side_status=("verified" if position_side is not None else "unavailable"),
+                    position_side_status=(
+                        "verified" if position_side is not None else "unavailable"
+                    ),
                     order_type=order_type,
                     status=status,
                     quantity=str(quantity),
@@ -282,7 +279,9 @@ class CtpExecutionQueryProjector:
                     side=side,
                     position_effect=effect,
                     position_side=position_side,
-                    position_side_status=("verified" if position_side is not None else "unavailable"),
+                    position_side_status=(
+                        "verified" if position_side is not None else "unavailable"
+                    ),
                     quantity=str(quantity),
                     qty_unit="contract",
                     price=price,
@@ -371,9 +370,7 @@ class CtpExecutionQueryProjector:
                 if order_type not in {"market", "limit"}:
                     raise _ProjectionIssue("open_order_type_unavailable")
                 limit_price = (
-                    _decimal_text(_field(row, "LimitPrice"))
-                    if order_type == "limit"
-                    else None
+                    _decimal_text(_field(row, "LimitPrice")) if order_type == "limit" else None
                 )
                 if limit_price is not None and _decimal_value(limit_price) <= 0:
                     raise _ProjectionIssue("open_order_limit_price_invalid")
@@ -566,7 +563,11 @@ class CtpExecutionQueryProjector:
             raise _ProjectionIssue("exchange_filter_mismatch")
         product_type = catalog_types.get((exchange_id, instrument_id))
         environment = self._session.environment
-        if product_type not in {"future", "option"} or type(environment) is not str or not environment:
+        if (
+            product_type not in {"future", "option"}
+            or type(environment) is not str
+            or not environment
+        ):
             raise _ProjectionIssue("instrument_reference_unavailable")
         return MarketInstrumentKey(
             provider="ctp",
@@ -769,10 +770,7 @@ class CtpExecutionQueryProjector:
             )
         except Exception:
             observed_reservation_valid = False
-        if (
-            type(observed_reservation_valid) is not bool
-            or observed_reservation_valid is not True
-        ):
+        if type(observed_reservation_valid) is not bool or observed_reservation_valid is not True:
             return None, "managed_order_correlation_unavailable"
         return correlation.client_order_id, None
 
@@ -849,11 +847,7 @@ def _ctp_text(value: Any) -> str:
     if type(value) is not str:
         raise TypeError("CTP text field must be text")
     result = value.strip()
-    if (
-        not result
-        or not result.isprintable()
-        or len(result.encode("utf-8", errors="strict")) > 256
-    ):
+    if not result or not result.isprintable() or len(result.encode("utf-8", errors="strict")) > 256:
         raise ValueError("CTP text field is invalid")
     return result
 
@@ -862,8 +856,10 @@ def _position_projection(side: str, offset: str | None) -> tuple[str, str | None
     effect = _OFFSET_EFFECTS.get(offset or "")
     if effect is None:
         return "unavailable", None
-    position_side = ("long" if side == "buy" else "short") if effect == "open" else (
-        "short" if side == "buy" else "long"
+    position_side = (
+        ("long" if side == "buy" else "short")
+        if effect == "open"
+        else ("short" if side == "buy" else "long")
     )
     return effect, position_side
 
@@ -895,7 +891,9 @@ def _decimal_value(value: str) -> Decimal:
     return Decimal(value)
 
 
-def _rate_dimensions(row: Any, notional_field: str, amount_field: str) -> tuple[str | None, str | None]:
+def _rate_dimensions(
+    row: Any, notional_field: str, amount_field: str
+) -> tuple[str | None, str | None]:
     notional = _optional_rate(row, notional_field)
     amount = _optional_rate(row, amount_field)
     if notional is None and amount is None:

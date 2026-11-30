@@ -16,9 +16,9 @@ continuous sessions begin at 09:30. Official contract-rule references:
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta, timezone
-from typing import Optional
+from datetime import UTC, date, datetime, time, timedelta, timezone
 
+from bt_api_base.market_protocol import MarketInstrumentKey
 from bt_api_base.market_session_protocol import (
     MarketSessionCalendar,
     MarketSessionProviderRouteError,
@@ -27,17 +27,13 @@ from bt_api_base.market_session_protocol import (
     MarketSessionSegmentKind,
     SelectedMarketSessionRoute,
 )
-from bt_api_base.market_protocol import MarketInstrumentKey
 from bt_api_base.market_tick_protocol import (
-    MarketClockQuality,
-    MarketFreshnessStatus,
     MarketTickEvent,
 )
 
-
 CTP_MARKET_SESSION_TIME_CONTRACT = "ctp-asia-shanghai-fixed-utc8-v1"
 _CHINA_OFFSET = timezone(timedelta(hours=8))
-_UTC = timezone.utc
+_UTC = UTC
 _CFFEX_INDEX_PRODUCTS = frozenset(("IF", "IH", "IC", "IM"))
 _CFFEX_AUCTION_START = time(9, 25)
 _CFFEX_AUCTION_END = time(9, 30)
@@ -55,11 +51,15 @@ class CtpMarketSessionProjectionError(ValueError):
     )
 
     def __init__(self, code: str) -> None:
-        self.code = code if type(code) is str and code in self._CODES else "CTP_MARKET_SESSION_EVENT_INVALID"
+        self.code = (
+            code
+            if type(code) is str and code in self._CODES
+            else "CTP_MARKET_SESSION_EVENT_INVALID"
+        )
         super().__init__(self.code)
 
 
-def _parse_day(value: object) -> Optional[date]:
+def _parse_day(value: object) -> date | None:
     if type(value) is not str:
         return None
     try:
@@ -69,7 +69,7 @@ def _parse_day(value: object) -> Optional[date]:
     return parsed if parsed.isoformat() == value else None
 
 
-def _parse_utc(value: object) -> Optional[datetime]:
+def _parse_utc(value: object) -> datetime | None:
     if type(value) is not str:
         return None
     try:
@@ -79,7 +79,11 @@ def _parse_utc(value: object) -> Optional[datetime]:
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         return None
     normalized = parsed.astimezone(_UTC)
-    return normalized if normalized.isoformat(timespec="microseconds").replace("+00:00", "Z") == value else None
+    return (
+        normalized
+        if normalized.isoformat(timespec="microseconds").replace("+00:00", "Z") == value
+        else None
+    )
 
 
 def _unknown(
@@ -88,9 +92,9 @@ def _unknown(
     *,
     status: MarketSessionResolutionStatus,
     blocker: str,
-    trading_date: Optional[date],
-    event_session_date: Optional[date],
-    event_time_utc: Optional[datetime],
+    trading_date: date | None,
+    event_session_date: date | None,
+    event_time_utc: datetime | None,
 ) -> MarketSessionResolution:
     data = event.data
     return MarketSessionResolution(
@@ -261,8 +265,7 @@ def resolve_ctp_market_session(
             tzinfo=_CHINA_OFFSET,
         ).astimezone(_UTC)
         if not any(
-            window.start_at_utc == continuous_open
-            and window.session_date == trading_date
+            window.start_at_utc == continuous_open and window.session_date == trading_date
             for window in trading_windows
         ):
             return _unknown(
@@ -325,7 +328,7 @@ def _complete(
     session_date: date,
     event_session_date: date,
     event_time_utc: datetime,
-    session_id: Optional[str],
+    session_id: str | None,
     segment_kind: MarketSessionSegmentKind,
 ) -> MarketSessionResolution:
     data = event.data

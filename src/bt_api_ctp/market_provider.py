@@ -18,9 +18,9 @@ import threading
 import time
 import weakref
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
-from typing import Callable
 
 from bt_api_base.market_protocol import (
     MarketProviderEvent,
@@ -318,9 +318,15 @@ def _md_identity_signature(identity: MdIdentityObservation) -> tuple:
     """Freeze all native login observation fields independently of its object."""
     if type(identity) is not MdIdentityObservation:
         raise ValueError("invalid MD identity")
-    values = (identity.front, identity.broker_id, identity.user_id,
-              identity.connection_generation, identity.request_id,
-              identity.trading_day, identity.authenticated)
+    values = (
+        identity.front,
+        identity.broker_id,
+        identity.user_id,
+        identity.connection_generation,
+        identity.request_id,
+        identity.trading_day,
+        identity.authenticated,
+    )
     MdIdentityObservation(*values)
     return tuple((type(value), value) for value in values)
 
@@ -329,8 +335,13 @@ def _recovery_scope_signature(scope: CtpQuoteClockSourceScope) -> tuple:
     """Freeze the public source identity without copying private capabilities."""
     if type(scope) is not CtpQuoteClockSourceScope:
         raise ValueError("invalid MD source scope")
-    values = (scope.source, scope.clock_domain_id, scope.clock_source_session_id,
-              scope.clock_source, scope.connection_generation)
+    values = (
+        scope.source,
+        scope.clock_domain_id,
+        scope.clock_source_session_id,
+        scope.clock_source,
+        scope.connection_generation,
+    )
     if any(type(value) is not str for value in values[:4]) or type(values[4]) is not int:
         raise ValueError("invalid MD source scope")
     return values
@@ -342,15 +353,30 @@ def _recovery_member_signature(members: tuple) -> tuple:
         raise ValueError("invalid recovery members")
     result = []
     for member in members:
-        if type(member) is not RecoveryObservationMember or type(member.key) is not MarketSubscriptionKey:
+        if (
+            type(member) is not RecoveryObservationMember
+            or type(member.key) is not MarketSubscriptionKey
+        ):
             raise ValueError("invalid recovery member")
         key = MarketSubscriptionKey.from_dict(member.key.to_dict())
         RecoveryObservationMember(key, member.generation)
         instrument = key.instrument
-        result.append((key.source_ref, key.entitlement_ref, instrument.provider,
-                       instrument.venue, instrument.environment, instrument.product_type,
-                       instrument.instrument_id, instrument.native_symbol, key.channel,
-                       key.depth, key.timeframe, member.generation))
+        result.append(
+            (
+                key.source_ref,
+                key.entitlement_ref,
+                instrument.provider,
+                instrument.venue,
+                instrument.environment,
+                instrument.product_type,
+                instrument.instrument_id,
+                instrument.native_symbol,
+                key.channel,
+                key.depth,
+                key.timeframe,
+                member.generation,
+            )
+        )
     return tuple(result)
 
 
@@ -484,7 +510,9 @@ class CtpQuoteV2MarketProvider:
             or type(max_parked_symbols) is not int
             or not 0 <= max_parked_symbols <= MAX_CTP_PARKED_SYMBOLS
             or type(recovery_observation_capacity) is not int
-            or not (recovery_observation_capacity == 0 or 2 <= recovery_observation_capacity <= 4096)
+            or not (
+                recovery_observation_capacity == 0 or 2 <= recovery_observation_capacity <= 4096
+            )
             or not _valid_timeout(connect_timeout_seconds, MAX_CTP_CONNECT_TIMEOUT_SECONDS)
             or not _valid_timeout(stop_timeout_seconds, MAX_CTP_STOP_TIMEOUT_SECONDS)
         ):
@@ -532,7 +560,9 @@ class CtpQuoteV2MarketProvider:
             try:
                 from bt_api_ctp.recovery_observation import RecoveryObservationBuffer
 
-                self._recovery_observation = RecoveryObservationBuffer(recovery_observation_capacity)
+                self._recovery_observation = RecoveryObservationBuffer(
+                    recovery_observation_capacity
+                )
             except Exception:
                 self._recovery_observation_unavailable = True
         # Throttle of the failed-attempt log lines of one recovery.
@@ -572,7 +602,10 @@ class CtpQuoteV2MarketProvider:
         from bt_api_ctp.recovery_observation import RecoveryObservationUnavailable
 
         try:
-            if self._source_recovery is not None and self._source_recovery.stream is not self._stream:
+            if (
+                self._source_recovery is not None
+                and self._source_recovery.stream is not self._stream
+            ):
                 self._observe_recovery("invalidate", "SCOPE_CHANGED", self._source_recovery)
                 if self._recovery_observation_unavailable:
                     raise RecoveryObservationUnavailable
@@ -654,8 +687,11 @@ class CtpQuoteV2MarketProvider:
                 or state.key.instrument.environment != self._session_environment
                 or public.key is not state.key
                 or public.generation != state.generation
-                or state.key.instrument.native_symbol not in stream._quote_v2_service_acknowledged_symbols
-                or stream._quote_v2_service_symbol_request_ids.get(state.key.instrument.native_symbol)
+                or state.key.instrument.native_symbol
+                not in stream._quote_v2_service_acknowledged_symbols
+                or stream._quote_v2_service_symbol_request_ids.get(
+                    state.key.instrument.native_symbol
+                )
                 not in stream._quote_v2_service_completed_request_ids
             ):
                 raise ValueError("recovery members unavailable")
@@ -668,24 +704,45 @@ class CtpQuoteV2MarketProvider:
         if len(set(ordering)) != len(ordering):
             raise ValueError("recovery members unavailable")
         with fanout._lock:
-            if (set(fanout._queues) != set(self._handles_by_symbol)
-                    or any(fanout._queues.get(state.key.instrument.native_symbol) is not state.queue
-                           for _, state, _ in pairs)):
+            if set(fanout._queues) != set(self._handles_by_symbol) or any(
+                fanout._queues.get(state.key.instrument.native_symbol) is not state.queue
+                for _, state, _ in pairs
+            ):
                 raise ValueError("recovery members unavailable")
-        if (getattr(client, "active_md_identity", None) is not identity
-                or not stream.quote_v2_service_binding_matches()):
+        if (
+            getattr(client, "active_md_identity", None) is not identity
+            or not stream.quote_v2_service_binding_matches()
+        ):
             raise ValueError("recovery members unavailable")
         return (
-            epoch, sequence, scope.connection_generation, tuple(item[0] for item in pairs),
-            tuple((item[1], item[2]) for item in pairs), self._recovery_member_revision,
-            client, identity, scope, _md_identity_signature(identity),
+            epoch,
+            sequence,
+            scope.connection_generation,
+            tuple(item[0] for item in pairs),
+            tuple((item[1], item[2]) for item in pairs),
+            self._recovery_member_revision,
+            client,
+            identity,
+            scope,
+            _md_identity_signature(identity),
             _recovery_scope_signature(scope),
         )
 
     @staticmethod
     def _recovery_member_inputs_match(issued: _RecoveryMemberIssuance, inputs: tuple) -> bool:
-        (epoch, sequence, generation, members, states, revision, client, identity, scope,
-         identity_values, scope_values) = inputs
+        (
+            epoch,
+            sequence,
+            generation,
+            members,
+            states,
+            revision,
+            client,
+            identity,
+            scope,
+            identity_values,
+            scope_values,
+        ) = inputs
         return bool(
             issued.source_epoch == epoch
             and issued.sequence == sequence
@@ -700,32 +757,44 @@ class CtpQuoteV2MarketProvider:
             and issued.scope_values == scope_values
             and issued.scope_values == _recovery_scope_signature(scope)
             and len(issued.states) == len(states)
-            and all(old_state is state and old_handle is handle
-                    for (old_state, old_handle), (state, handle) in zip(issued.states, states))
+            and all(
+                old_state is state and old_handle is handle
+                for (old_state, old_handle), (state, handle) in zip(issued.states, states)
+            )
         )
 
     @staticmethod
-    def _recovery_member_snapshot_matches(snapshot: CtpRecoveryMemberSnapshot,
-                                          issued: _RecoveryMemberIssuance) -> bool:
+    def _recovery_member_snapshot_matches(
+        snapshot: CtpRecoveryMemberSnapshot, issued: _RecoveryMemberIssuance
+    ) -> bool:
         return bool(
-            type(snapshot.source_epoch) is str and snapshot.source_epoch == issued.source_epoch
-            and type(snapshot.sequence) is int and snapshot.sequence == issued.sequence
-            and type(snapshot.md_generation) is int and snapshot.md_generation == issued.md_generation
+            type(snapshot.source_epoch) is str
+            and snapshot.source_epoch == issued.source_epoch
+            and type(snapshot.sequence) is int
+            and snapshot.sequence == issued.sequence
+            and type(snapshot.md_generation) is int
+            and snapshot.md_generation == issued.md_generation
             and _recovery_member_signature(snapshot.members) == issued.members
             and snapshot._provider is issued.provider
-            and type(snapshot._owner_pid) is int and snapshot._owner_pid == issued.owner_pid
+            and type(snapshot._owner_pid) is int
+            and snapshot._owner_pid == issued.owner_pid
             and snapshot._owner_thread is issued.owner_thread
-            and snapshot._buffer is issued.buffer and snapshot._stream is issued.stream
-            and snapshot._client is issued.client and snapshot._md_identity is issued.md_identity
+            and snapshot._buffer is issued.buffer
+            and snapshot._stream is issued.stream
+            and snapshot._client is issued.client
+            and snapshot._md_identity is issued.md_identity
             and _md_identity_signature(snapshot._md_identity) == issued.md_identity_values
             and snapshot._scope is issued.scope
             and _recovery_scope_signature(snapshot._scope) == issued.scope_values
-            and type(snapshot._revision) is int and snapshot._revision == issued.revision
+            and type(snapshot._revision) is int
+            and snapshot._revision == issued.revision
             and snapshot._seal is _RECOVERY_MEMBER_SNAPSHOT_SEAL
-            and type(snapshot._states) is tuple and len(snapshot._states) == len(issued.states)
-            and all(type(pair) is tuple and len(pair) == 2
-                    and pair[0] is old[0] and pair[1] is old[1]
-                    for pair, old in zip(snapshot._states, issued.states))
+            and type(snapshot._states) is tuple
+            and len(snapshot._states) == len(issued.states)
+            and all(
+                type(pair) is tuple and len(pair) == 2 and pair[0] is old[0] and pair[1] is old[1]
+                for pair, old in zip(snapshot._states, issued.states)
+            )
         )
 
     def capture_recovery_member_snapshot(self) -> CtpRecoveryMemberSnapshot:
@@ -744,16 +813,52 @@ class CtpQuoteV2MarketProvider:
         try:
             with stream._md_callback_lock:
                 inputs = self._recovery_member_inputs_locked(stream, buffer)
-                (epoch, sequence, generation, members, states, revision, client, identity, scope,
-                 identity_values, scope_values) = inputs
+                (
+                    epoch,
+                    sequence,
+                    generation,
+                    members,
+                    states,
+                    revision,
+                    client,
+                    identity,
+                    scope,
+                    identity_values,
+                    scope_values,
+                ) = inputs
                 issued = _RecoveryMemberIssuance(
-                    epoch, sequence, generation, _recovery_member_signature(members), self,
-                    self._owner_pid, self._owner_thread, buffer, stream, client, identity,
-                    identity_values, scope, scope_values, revision, states,
+                    epoch,
+                    sequence,
+                    generation,
+                    _recovery_member_signature(members),
+                    self,
+                    self._owner_pid,
+                    self._owner_thread,
+                    buffer,
+                    stream,
+                    client,
+                    identity,
+                    identity_values,
+                    scope,
+                    scope_values,
+                    revision,
+                    states,
                 )
                 snapshot = CtpRecoveryMemberSnapshot(
-                    epoch, sequence, generation, members, self, self._owner_pid,
-                    self._owner_thread, buffer, stream, client, identity, scope, revision, states,
+                    epoch,
+                    sequence,
+                    generation,
+                    members,
+                    self,
+                    self._owner_pid,
+                    self._owner_thread,
+                    buffer,
+                    stream,
+                    client,
+                    identity,
+                    scope,
+                    revision,
+                    states,
                     _RECOVERY_MEMBER_SNAPSHOT_SEAL,
                 )
                 if not self._recovery_member_inputs_match(
@@ -774,10 +879,13 @@ class CtpQuoteV2MarketProvider:
             raise CtpQuoteV2MarketProviderError("RECOVERY_OBSERVATION_INVALID")
         issued = self._recovery_member_snapshots.get(snapshot)
         try:
-            valid = (issued is not None and issued.provider is self
-                     and issued.owner_pid == self._owner_pid
-                     and issued.owner_thread is self._owner_thread
-                     and self._recovery_member_snapshot_matches(snapshot, issued))
+            valid = (
+                issued is not None
+                and issued.provider is self
+                and issued.owner_pid == self._owner_pid
+                and issued.owner_thread is self._owner_thread
+                and self._recovery_member_snapshot_matches(snapshot, issued)
+            )
         except Exception:
             valid = False
         if not valid:
@@ -1093,10 +1201,7 @@ class CtpQuoteV2MarketProvider:
             or (worker is not None and worker.is_alive())
             or (
                 reconnect_worker is not None
-                and (
-                    not recovery.reconnect_done.is_set()
-                    or reconnect_worker.is_alive()
-                )
+                and (not recovery.reconnect_done.is_set() or reconnect_worker.is_alive())
             )
             or recovery.stop_error is not None
             or recovery.stop_timed_out
@@ -1107,9 +1212,7 @@ class CtpQuoteV2MarketProvider:
             or recovery.stream is not self._stream
         )
 
-    def _unsubscribe_during_recovery(
-        self, handle: _HandleState, recovery: _SourceRecovery
-    ) -> bool:
+    def _unsubscribe_during_recovery(self, handle: _HandleState, recovery: _SourceRecovery) -> bool:
         """Release one of several channels once the old stop is settled."""
 
         stream = recovery.stream
@@ -1122,9 +1225,7 @@ class CtpQuoteV2MarketProvider:
                 stream.unsubscribe_topics([{"topic": "tick", "symbol": symbol}])
             except CtpMarketStreamSubscriptionError as exc:
                 if exc.code == "CTP_MD_RETIRED_SUBSCRIPTION_LIMIT":
-                    raise CtpQuoteV2MarketProviderError(
-                        "CTP_MARKET_RETIRED_SYMBOL_LIMIT"
-                    ) from None
+                    raise CtpQuoteV2MarketProviderError("CTP_MARKET_RETIRED_SYMBOL_LIMIT") from None
                 return False
             except Exception:
                 return False
@@ -1160,11 +1261,19 @@ class CtpQuoteV2MarketProvider:
                 self._invalid_events += 1
                 raise CtpQuoteV2MarketProviderError("CTP_MARKET_EVENT_INVALID") from None
         for event in events:
-            fields = ("provider_sequence", "provider_subscription_epoch",
-                      "event_time_provenance", "trading_date", "provider_connection_generation",
-                      "provider_event_time_utc", "received_at_utc", "received_monotonic_ns")
-            handle.clock_events.append((weakref.ref(handle.source_scope),
-                                        {name: event.data.get(name) for name in fields}))
+            fields = (
+                "provider_sequence",
+                "provider_subscription_epoch",
+                "event_time_provenance",
+                "trading_date",
+                "provider_connection_generation",
+                "provider_event_time_utc",
+                "received_at_utc",
+                "received_monotonic_ns",
+            )
+            handle.clock_events.append(
+                (weakref.ref(handle.source_scope), {name: event.data.get(name) for name in fields})
+            )
         return tuple(events)
 
     def retained_events_ready(self, handle: object) -> bool:
@@ -1314,12 +1423,7 @@ class CtpQuoteV2MarketProvider:
 
         self._check_owner()
         handle = self._state_for_handle(handle)
-        if (
-            handle is None
-            or not handle.active
-            or type(epoch) is not str
-            or not epoch
-        ):
+        if handle is None or not handle.active or type(epoch) is not str or not epoch:
             return False
         recovery = self._source_recovery
         with handle.stream._md_callback_lock:
@@ -1616,7 +1720,10 @@ class CtpQuoteV2MarketProvider:
             return None
         state = self._known_handles.get(handle)
         if state is not None and state.active:
-            if state.public_handle is not handle or self._active_handles.get(id(handle)) is not state:
+            if (
+                state.public_handle is not handle
+                or self._active_handles.get(id(handle)) is not state
+            ):
                 return None
         return state
 
@@ -1638,8 +1745,10 @@ class CtpQuoteV2MarketProvider:
                         and stream.quote_v2_service_recovery_required
                     ):
                         self._observe_recovery(
-                            "invalidate", "REENTRY_FAILED" if _reentry else "BEGIN_FAILED",
-                            None, tuple(self._active_handles.values()),
+                            "invalidate",
+                            "REENTRY_FAILED" if _reentry else "BEGIN_FAILED",
+                            None,
+                            tuple(self._active_handles.values()),
                         )
                 except Exception:
                     self._recovery_observation_unavailable = True
@@ -1801,9 +1910,10 @@ class CtpQuoteV2MarketProvider:
             if recovery.retry:
                 # Detach a stopped failed replacement (or keep the retained
                 # origin) and wait for the backoff before the next start.
-                if stream.retain_quote_v2_stopped_client_for_retry(
-                    recovery.old_client, receipt
-                ) is not True:
+                if (
+                    stream.retain_quote_v2_stopped_client_for_retry(recovery.old_client, receipt)
+                    is not True
+                ):
                     self._fail_source_recovery(reason="retry_retain_refused")
                     return
                 recovery.state = "retry_wait"
@@ -1821,9 +1931,10 @@ class CtpQuoteV2MarketProvider:
             if time.monotonic() < recovery.retry_at:
                 return
             receipt = recovery.stop_receipt
-            if stream.rearm_quote_v2_reconnect_after_confirmed_stop(
-                recovery.old_client, receipt
-            ) is not True:
+            if (
+                stream.rearm_quote_v2_reconnect_after_confirmed_stop(recovery.old_client, receipt)
+                is not True
+            ):
                 self._fail_source_recovery(reason="retry_rearm_refused")
                 return
             self._start_source_recovery_reconnect(recovery, receipt)
@@ -1985,9 +2096,7 @@ class CtpQuoteV2MarketProvider:
                         recovery.stop_receipt = receipt
                         return
                 elif receipt.connection_generation != expected_generation:
-                    recovery.stop_error = _SourceRecoveryRetryableError(
-                        "stop_generation_changed"
-                    )
+                    recovery.stop_error = _SourceRecoveryRetryableError("stop_generation_changed")
                     return
                 else:
                     recovery.stop_receipt = receipt
@@ -2039,9 +2148,7 @@ class CtpQuoteV2MarketProvider:
 
         stream = recovery.stream
         try:
-            result = stream.reconnect_quote_v2_after_confirmed_stop(
-                recovery.old_client, receipt
-            )
+            result = stream.reconnect_quote_v2_after_confirmed_stop(recovery.old_client, receipt)
             recovery.reconnected_client = getattr(stream, "_md_client", None)
             recovery.reconnect_succeeded = result is True
             if result is not True:
@@ -2061,10 +2168,7 @@ class CtpQuoteV2MarketProvider:
             recovery.reconnect_error = exc
             recovery.reconnect_failure = f"start_worker_raised:{type(exc).__name__}"
         finally:
-            if (
-                recovery.reconnect_cancelled.is_set()
-                or time.monotonic() >= recovery.deadline
-            ):
+            if recovery.reconnect_cancelled.is_set() or time.monotonic() >= recovery.deadline:
                 # The native startup method has returned, so its callback lock
                 # is available. Keep a late successful client owned but fenced.
                 with stream._md_callback_lock:
@@ -2109,9 +2213,7 @@ class CtpQuoteV2MarketProvider:
             current_scope = stream.get_quote_v2_service_ready_scope()
             stream_generation = getattr(stream, "_connection_generation", None)
             client_token = getattr(stream, "_md_client_token", None)
-            callback_capability = getattr(
-                stream, "_managed_quote_v2_callback_capability", None
-            )
+            callback_capability = getattr(stream, "_managed_quote_v2_callback_capability", None)
         except Exception:
             return False
         old_scope = recovery.old_scope
@@ -2169,10 +2271,7 @@ class CtpQuoteV2MarketProvider:
 
         return bool(
             (recovery.stop_worker is not None and not recovery.stop_done.is_set())
-            or (
-                recovery.reconnect_worker is not None
-                and not recovery.reconnect_done.is_set()
-            )
+            or (recovery.reconnect_worker is not None and not recovery.reconnect_done.is_set())
         )
 
     def _fence_source_recovery_publication(self) -> None:
@@ -2231,9 +2330,10 @@ class CtpQuoteV2MarketProvider:
             and receipt.connection_generation == previous.old_client_generation
         )
         if reuse_stop:
-            if stream.retain_quote_v2_stopped_client_for_retry(
-                previous.old_client, receipt
-            ) is not True:
+            if (
+                stream.retain_quote_v2_stopped_client_for_retry(previous.old_client, receipt)
+                is not True
+            ):
                 self._fail_source_recovery(reason="retry_retain_refused")
                 return
             origin = previous.old_client
@@ -2319,10 +2419,7 @@ class CtpQuoteV2MarketProvider:
                     reason,
                     recovery.attempt,
                 )
-            if (
-                recovery.reconnect_worker is not None
-                and not recovery.reconnect_done.is_set()
-            ):
+            if recovery.reconnect_worker is not None and not recovery.reconnect_done.is_set():
                 self._fail_source_recovery_without_stream_lock(recovery)
                 return
             stream = recovery.stream
@@ -2439,9 +2536,7 @@ class CtpQuoteV2MarketProvider:
             time.sleep(min(0.02, remaining))
 
     @staticmethod
-    def _complete_native_stop_receipt(
-        receipt: object, expected_generation: int | None
-    ) -> bool:
+    def _complete_native_stop_receipt(receipt: object, expected_generation: int | None) -> bool:
         return bool(
             type(receipt) is CtpNativeStopReceipt
             and type(expected_generation) is int
@@ -2452,9 +2547,7 @@ class CtpQuoteV2MarketProvider:
             and receipt.thread_alive is False
             and receipt.timed_out is False
             and type(receipt.join_required) is bool
-            and (
-                not receipt.join_required or receipt.join_completed is True
-            )
+            and (not receipt.join_required or receipt.join_completed is True)
         )
 
     def _stop_stream(
@@ -2483,11 +2576,10 @@ class CtpQuoteV2MarketProvider:
             ):
                 return False, False
             if not pending.finalized:
-                if (
-                    getattr(stream, "_md_client", None) is not pending.client
-                    or not self._complete_native_stop_receipt(
-                        pending.receipt, pending.generation
-                    )
+                if getattr(
+                    stream, "_md_client", None
+                ) is not pending.client or not self._complete_native_stop_receipt(
+                    pending.receipt, pending.generation
                 ):
                     return False, False
                 finalize = getattr(stream, "finalize_quote_v2_confirmed_stop", None)
@@ -2533,16 +2625,10 @@ class CtpQuoteV2MarketProvider:
                 if current_client is not None:
                     native_client = current_client
                 attempt_client = getattr(stream, "_quote_v2_stop_attempt_client", None)
-                attempt_generation = getattr(
-                    stream, "_quote_v2_stop_attempt_generation", None
-                )
-                attempt_receipt = getattr(
-                    stream, "_quote_v2_stop_attempt_receipt", None
-                )
+                attempt_generation = getattr(stream, "_quote_v2_stop_attempt_generation", None)
+                attempt_receipt = getattr(stream, "_quote_v2_stop_attempt_receipt", None)
                 try:
-                    current_generation = getattr(
-                        attempt_client, "connection_generation", None
-                    )
+                    current_generation = getattr(attempt_client, "connection_generation", None)
                 except Exception:
                     current_generation = None
                 exact_attempt = bool(
@@ -2569,9 +2655,7 @@ class CtpQuoteV2MarketProvider:
                     self._pending_native_stop_receipts[id(stream)] = pending
                 incomplete_exact_attempt = bool(
                     exact_attempt
-                    and not self._complete_native_stop_receipt(
-                        attempt_receipt, attempt_generation
-                    )
+                    and not self._complete_native_stop_receipt(attempt_receipt, attempt_generation)
                 )
                 if not incomplete_exact_attempt:
                     return False, False
@@ -2612,12 +2696,8 @@ class CtpQuoteV2MarketProvider:
                 return False, False
             if native_client is not None:
                 attempt_client = getattr(stream, "_quote_v2_stop_attempt_client", None)
-                attempt_generation = getattr(
-                    stream, "_quote_v2_stop_attempt_generation", None
-                )
-                attempt_receipt = getattr(
-                    stream, "_quote_v2_stop_attempt_receipt", None
-                )
+                attempt_generation = getattr(stream, "_quote_v2_stop_attempt_generation", None)
+                attempt_receipt = getattr(stream, "_quote_v2_stop_attempt_receipt", None)
                 try:
                     client_generation = getattr(native_client, "connection_generation", None)
                 except Exception:
@@ -2627,24 +2707,16 @@ class CtpQuoteV2MarketProvider:
                     or type(attempt_generation) is not int
                     or type(client_generation) is not int
                     or client_generation != attempt_generation
-                    or not self._complete_native_stop_receipt(
-                        attempt_receipt, attempt_generation
-                    )
+                    or not self._complete_native_stop_receipt(attempt_receipt, attempt_generation)
                 ):
                     # The wrapper detached without leaving a source-bound
                     # complete receipt. Keep the owner quarantined.
-                    self._pending_native_stop_receipts[id(stream)] = (
-                        _PendingNativeStopReceipt(
-                            stream,
-                            native_client,
-                            attempt_generation
-                            if type(attempt_generation) is int
-                            else None,
-                            attempt_receipt
-                            if type(attempt_receipt) is CtpNativeStopReceipt
-                            else None,
-                            False,
-                        )
+                    self._pending_native_stop_receipts[id(stream)] = _PendingNativeStopReceipt(
+                        stream,
+                        native_client,
+                        attempt_generation if type(attempt_generation) is int else None,
+                        attempt_receipt if type(attempt_receipt) is CtpNativeStopReceipt else None,
+                        False,
                     )
                     return False, False
                 native_stop_confirmed = True
@@ -2758,8 +2830,6 @@ def _quote_topic(key: MarketSubscriptionKey) -> dict[str, str]:
         "symbol": key.instrument.native_symbol,
         "asset_type": key.instrument.product_type,
     }
-
-
 
 
 def _valid_ref(value: object) -> bool:

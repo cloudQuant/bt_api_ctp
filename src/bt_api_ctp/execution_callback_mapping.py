@@ -3,6 +3,7 @@
 The Execution package owns correlation and durable event types; mapping fields
 does not attest their source or create execution authority.
 """
+
 from __future__ import annotations
 
 import math
@@ -10,17 +11,17 @@ from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 
-from bt_api_execution.errors import ContractValidationError
-from bt_api_execution.store import CtpDispatchCorrelationKey
 from bt_api_execution.ctp_native_callbacks import (
+    _ORDER_ACTION_SOURCES,
+    _ORDER_INSERT_SOURCES,
     CtpNativeCallbackEnvelope,
     CtpNativeSessionContext,
     CtpNativeTradeFactV2,
-    _ORDER_ACTION_SOURCES,
-    _ORDER_INSERT_SOURCES,
     _make_callback_key,
     _validate_text,
 )
+from bt_api_execution.errors import ContractValidationError
+from bt_api_execution.store import CtpDispatchCorrelationKey
 
 
 def _read_field(field: object, name: str) -> object:
@@ -499,5 +500,3 @@ def map_ctp_native_trade_fact_v2(
             ("TradeSource", trade_source),
         ),
     )
-
-

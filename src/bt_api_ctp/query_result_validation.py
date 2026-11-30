@@ -4,21 +4,21 @@ from __future__ import annotations
 
 import math
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from bt_api_ctp.query import (
     _QUERY_EVIDENCE_MAX_TTL_SECONDS,
     _QUERY_MONOTONIC_CLOCK_DOMAIN,
     _QUERY_SOURCE_SEAL,
-    _query_records_digest,
     QueryResult,
-    native_account_query_filters,
+    _query_records_digest,
     _QuerySource,
+    native_account_query_filters,
 )
 from bt_api_ctp.registered_sim_session import CtpQuerySessionBinding
 
-_UTC = timezone.utc
+_UTC = UTC
 
 
 def validate_ctp_reconciliation_query_result(

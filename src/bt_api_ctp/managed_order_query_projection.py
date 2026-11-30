@@ -3,6 +3,7 @@
 This projection cannot establish the origin of a query, a callback, an owner,
 or a lease. The SDK reader keeps its query fence and evidence issuance.
 """
+
 from __future__ import annotations
 
 import math
@@ -10,15 +11,19 @@ from decimal import Decimal
 from typing import Any
 
 from bt_api_execution import (
+    ContractValidationError,
+    CtpCallbackSessionBindingV1,
+    CtpOrderIdentityReservation,
     CtpOwnerCallbackObservationSnapshotV1,
-    ContractValidationError, CtpCallbackSessionBindingV1, CtpOrderIdentityReservation,
-    OrderIntent, OrderType, PositionEffect, Side, TimeInForce,
+    OrderIntent,
+    OrderType,
+    PositionEffect,
+    Side,
+    TimeInForce,
 )
 
-
-from .query import QueryResult
 from .containers.ctp.ctp_native_query_certificate import _record_value
-
+from .query import QueryResult
 
 _SAFE_ORDER_FIELDS = (
     "BrokerID",
@@ -171,7 +176,6 @@ def _intent_native_payload(
     }
 
 
-
 def validate_open_order_query_row(
     result: QueryResult[Any],
     intent: OrderIntent,
@@ -209,7 +213,9 @@ def validate_open_order_query_row(
         "OrderSubmitStatus": "3",
         "VolumeTotalOriginal": int(intent.quantity),
     }
-    if any(type(row[name]) is not type(value) or row[name] != value for name, value in exact.items()):
+    if any(
+        type(row[name]) is not type(value) or row[name] != value for name, value in exact.items()
+    ):
         _reject("CTP query row differs from the reserved native order identity")
     if type(row["RequestID"]) is not int or row["RequestID"] < 0:
         _reject("CTP native order RequestID is invalid")
@@ -282,7 +288,9 @@ def validate_terminal_order_query_row(
         "VolumeTraded": 0,
         "VolumeTotal": int(intent.quantity),
     }
-    if any(type(row[name]) is not type(value) or row[name] != value for name, value in exact.items()):
+    if any(
+        type(row[name]) is not type(value) or row[name] != value for name, value in exact.items()
+    ):
         _reject("CTP terminal query row differs from the exact durable target")
     for name in ("SequenceNo", "NotifySequence"):
         _exact_int(row[name], name)
@@ -304,4 +312,3 @@ def validate_terminal_order_query_row(
     ):
         _reject("CTP terminal query row LIMIT price differs from the durable intent")
     return row, state
-

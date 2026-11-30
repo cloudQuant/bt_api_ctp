@@ -1,4 +1,3 @@
-# ruff: noqa: UP045
 """Offline experimental extractor for the SHFE annual holiday page.
 
 Only the recognised annual article is examined. A candidate records explicit
@@ -15,7 +14,6 @@ import re
 from dataclasses import dataclass
 from datetime import date
 from html.parser import HTMLParser
-from typing import Optional
 
 _MAX_BYTES = 1024 * 1024
 _MAX_EVENTS = 40000
@@ -53,14 +51,14 @@ class HolidayRow:
 @dataclass(frozen=True)
 class HolidayCandidate:
     status: str
-    source_id: Optional[str] = None
-    sha256: Optional[str] = None
-    year: Optional[int] = None
+    source_id: str | None = None
+    sha256: str | None = None
+    year: int | None = None
     rows: tuple[HolidayRow, ...] = ()
     reasons: tuple[str, ...] = ()
     verification: str = "UNVERIFIED"
     coverage: str = "NOT_PROVEN"
-    raw_title: Optional[str] = None
+    raw_title: str | None = None
 
 
 class _Invalid(Exception):

@@ -23,7 +23,6 @@ from bt_api_base.provider_configuration_protocol import (
     ProviderConfigurationRequest,
 )
 
-
 CTP_FUTURE_ROUTE = "CTP___FUTURE"
 _MAX_CONFIG_BYTES = 1024 * 1024
 _FRONT_PROBE_SAMPLES = 3
@@ -141,8 +140,7 @@ def _consume_ctp_provider_configuration(
     if (
         type(configuration) is not ProviderConfiguration
         or configuration.exchange_name != CTP_FUTURE_ROUTE
-        or type(configuration.provider_configuration_handle)
-        is not ProviderConfigurationHandle
+        or type(configuration.provider_configuration_handle) is not ProviderConfigurationHandle
     ):
         raise ProviderConfigurationError("PROVIDER_CONFIGURATION_RESULT_INVALID")
     with _CONFIGURATION_VAULT_LOCK:
@@ -193,10 +191,7 @@ def _configured_pairs(block: Mapping[str, object]) -> tuple[dict[str, str], ...]
             raise ProviderConfigurationError("PROVIDER_CONFIGURATION_FAILED")
         md_front, td_front = item.get("md_front"), item.get("td_front")
         kind = item.get("kind", "standard")
-        if any(
-            type(value) is not str or not value.strip()
-            for value in (md_front, td_front)
-        ):
+        if any(type(value) is not str or not value.strip() for value in (md_front, td_front)):
             raise ProviderConfigurationError("PROVIDER_CONFIGURATION_FAILED")
         if type(kind) is not str or not kind.strip() or kind != kind.strip():
             raise ProviderConfigurationError("PROVIDER_CONFIGURATION_FAILED")
@@ -224,9 +219,7 @@ def _resolve_credentials(
     values: dict[str, str] = {}
     aliases = {"investor_id": ("investor_id", "user_id")}
     for field_name in _CREDENTIAL_FIELDS:
-        credential_name = configured_names.get(
-            field_name, _DEFAULT_CREDENTIAL_NAMES[field_name]
-        )
+        credential_name = configured_names.get(field_name, _DEFAULT_CREDENTIAL_NAMES[field_name])
         if type(credential_name) is not str or not credential_name.strip():
             raise ProviderConfigurationError("PROVIDER_CONFIGURATION_REQUEST_INVALID")
         name = credential_name.strip()
@@ -243,7 +236,11 @@ def _resolve_credentials(
                     value = candidate
                     break
         if not value:
-            for alias in (() if field_name in {"broker_id", "investor_id"} else aliases.get(field_name, (field_name,))):
+            for alias in (
+                ()
+                if field_name in {"broker_id", "investor_id"}
+                else aliases.get(field_name, (field_name,))
+            ):
                 candidate = block.get(alias)
                 if type(candidate) is str and candidate:
                     value = candidate
@@ -482,9 +479,7 @@ def _select_configured_fronts(
         "eligible": [
             {
                 key: item[key]
-                for key in (
-                    "index", "kind", "whitelisted", "score_ms", "md_success", "td_success"
-                )
+                for key in ("index", "kind", "whitelisted", "score_ms", "md_success", "td_success")
             }
             for item in candidates
         ],
@@ -513,7 +508,7 @@ def _median_success(samples: tuple[float | None, ...]) -> float | None:
 
 
 def _in_czce_session() -> bool:
-    moment = _datetime.datetime.now(_datetime.timezone.utc).astimezone(_BEIJING)
+    moment = _datetime.datetime.now(_datetime.UTC).astimezone(_BEIJING)
     for start_text, end_text in _CZCE_SESSIONS:
         start_hour, start_minute = (int(part) for part in start_text.split(":"))
         end_hour, end_minute = (int(part) for part in end_text.split(":"))

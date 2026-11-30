@@ -20,7 +20,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING
 
 from bt_api_base.execution_capacity_protocol import (
     OrderCapacitySnapshot,
@@ -35,6 +35,7 @@ from bt_api_base.execution_correlation_protocol import (
 if TYPE_CHECKING:
     from bt_api_execution.contracts import ExecutionScope
     from bt_api_execution.store import CtpOrderIdentityReservation, SqliteExecutionStore
+
     from bt_api_ctp.managed_order_authority import CtpRegisteredSimNativeAuthority
 
 
@@ -117,11 +118,11 @@ class CtpManagedCorrelationBinding:
         self,
         *,
         provider_owner: object,
-        issuer: Optional[OrderCorrelationIssuer],
-        execution_store: Optional["SqliteExecutionStore"] = None,
-        scope: Optional["ExecutionScope"] = None,
-        selected_trader_client: Optional[object] = None,
-        registered_sim_authority: Optional["CtpRegisteredSimNativeAuthority"] = None,
+        issuer: OrderCorrelationIssuer | None,
+        execution_store: SqliteExecutionStore | None = None,
+        scope: ExecutionScope | None = None,
+        selected_trader_client: object | None = None,
+        registered_sim_authority: CtpRegisteredSimNativeAuthority | None = None,
     ) -> None:
         if provider_owner is None:
             raise CtpManagedCorrelationBindingError("ctp_provider_owner_required")
@@ -133,13 +134,9 @@ class CtpManagedCorrelationBinding:
                 )
         else:
             if not callable(getattr(issuer, "validate_order_correlation", None)):
-                raise CtpManagedCorrelationBindingError(
-                    "ctp_order_correlation_issuer_unavailable"
-                )
+                raise CtpManagedCorrelationBindingError("ctp_order_correlation_issuer_unavailable")
             if execution_store is None or scope is None:
-                raise CtpManagedCorrelationBindingError(
-                    "ctp_execution_identity_store_unavailable"
-                )
+                raise CtpManagedCorrelationBindingError("ctp_execution_identity_store_unavailable")
             try:
                 from bt_api_execution.contracts import ExecutionScope
                 from bt_api_execution.store import SqliteExecutionStore
@@ -149,19 +146,13 @@ class CtpManagedCorrelationBinding:
                 ) from None
 
             if type(execution_store) is not SqliteExecutionStore:
-                raise CtpManagedCorrelationBindingError(
-                    "ctp_execution_identity_store_unavailable"
-                )
+                raise CtpManagedCorrelationBindingError("ctp_execution_identity_store_unavailable")
             if type(scope) is not ExecutionScope or scope.provider != "ctp":
                 raise CtpManagedCorrelationBindingError("ctp_execution_scope_invalid")
             if type(scope.trading_day) is not str or len(scope.trading_day) != 8:
-                raise CtpManagedCorrelationBindingError(
-                    "ctp_execution_trading_day_invalid"
-                )
+                raise CtpManagedCorrelationBindingError("ctp_execution_trading_day_invalid")
             if not scope.trading_day.isascii() or not scope.trading_day.isdigit():
-                raise CtpManagedCorrelationBindingError(
-                    "ctp_execution_trading_day_invalid"
-                )
+                raise CtpManagedCorrelationBindingError("ctp_execution_trading_day_invalid")
 
         if registered_sim_authority is not None:
             try:
@@ -171,9 +162,7 @@ class CtpManagedCorrelationBinding:
                     "ctp_registered_sim_authority_unavailable"
                 ) from None
             if type(registered_sim_authority) is not CtpRegisteredSimNativeAuthority:
-                raise CtpManagedCorrelationBindingError(
-                    "ctp_registered_sim_authority_unavailable"
-                )
+                raise CtpManagedCorrelationBindingError("ctp_registered_sim_authority_unavailable")
             try:
                 is_bound = registered_sim_authority.is_bound_to_client(selected_trader_client)
             except Exception:
@@ -214,9 +203,7 @@ class CtpManagedCorrelationBinding:
             correlation,
             issuer_reservation=issuer_reservation,
         )
-        return _ProviderReservation(
-            self, correlation, managed_intent_id, identity, self._seal
-        )
+        return _ProviderReservation(self, correlation, managed_intent_id, identity, self._seal)
 
     def resolve_order_reservation(
         self,
@@ -241,9 +228,7 @@ class CtpManagedCorrelationBinding:
             correlation,
             issuer_reservation=issuer_reservation,
         )
-        return _ProviderReservation(
-            self, correlation, managed_intent_id, identity, self._seal
-        )
+        return _ProviderReservation(self, correlation, managed_intent_id, identity, self._seal)
 
     def managed_intent_id(
         self,
@@ -281,7 +266,7 @@ class CtpManagedCorrelationBinding:
         *,
         issuer_reservation: object,
         provider_owner: object,
-    ) -> "CtpOrderIdentityReservation":
+    ) -> CtpOrderIdentityReservation:
         """Revalidate and return native identity for CTP provider-internal use.
 
         The returned SDK DTO contains the CTP ``order_ref`` and must never be
@@ -307,10 +292,7 @@ class CtpManagedCorrelationBinding:
         current = self._read_authoritative_identity(managed_intent_id)
         if current is None:
             raise CtpManagedCorrelationBindingError("ctp_provider_reservation_missing")
-        if (
-            provider_reservation._identity is not None
-            and current != provider_reservation._identity
-        ):
+        if provider_reservation._identity is not None and current != provider_reservation._identity:
             raise CtpManagedCorrelationBindingError("ctp_provider_reservation_changed")
         return current
 
@@ -366,7 +348,10 @@ class CtpManagedCorrelationBinding:
         limit = facts.get("terminal_order_limit")
         respected = facts.get("terminal_limit_respected")
         if (
-            any(type(value) is not int or value < 0 for value in (active, unknown, terminal, dispatching))
+            any(
+                type(value) is not int or value < 0
+                for value in (active, unknown, terminal, dispatching)
+            )
             or dispatching != 0
             or type(limit) is not int
             or limit <= 0
@@ -452,7 +437,7 @@ class CtpManagedCorrelationBinding:
     def _read_authoritative_identity(
         self,
         managed_intent_id: str,
-    ) -> "CtpOrderIdentityReservation | None":
+    ) -> CtpOrderIdentityReservation | None:
         try:
             identity = self._execution_store.read_ctp_order_identity(
                 self._scope,
@@ -495,9 +480,7 @@ class CtpManagedCorrelationBinding:
                 "ctp_order_observation_binding_unavailable"
             ) from None
         if type(bound) is not bool or bound is not True:
-            raise CtpManagedCorrelationBindingError(
-                "ctp_order_observation_binding_unavailable"
-            )
+            raise CtpManagedCorrelationBindingError("ctp_order_observation_binding_unavailable")
 
     def _validate_identity(
         self,
@@ -507,7 +490,9 @@ class CtpManagedCorrelationBinding:
         try:
             from bt_api_execution.store import CtpOrderIdentityReservation
         except ImportError:
-            raise CtpManagedCorrelationBindingError("ctp_execution_identity_store_unavailable") from None
+            raise CtpManagedCorrelationBindingError(
+                "ctp_execution_identity_store_unavailable"
+            ) from None
         if (
             type(identity) is not CtpOrderIdentityReservation
             or identity.account_key != self._scope.account_key
@@ -542,10 +527,6 @@ class CtpManagedCorrelationBinding:
 
     def _require_write_dependencies(self) -> None:
         if self._issuer is None:
-            raise CtpManagedCorrelationBindingError(
-                "ctp_order_correlation_issuer_unavailable"
-            )
+            raise CtpManagedCorrelationBindingError("ctp_order_correlation_issuer_unavailable")
         if self._execution_store is None or self._scope is None:
-            raise CtpManagedCorrelationBindingError(
-                "ctp_execution_identity_store_unavailable"
-            )
+            raise CtpManagedCorrelationBindingError("ctp_execution_identity_store_unavailable")

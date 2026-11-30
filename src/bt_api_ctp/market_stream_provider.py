@@ -69,7 +69,9 @@ _MAX_PROVIDER_BATCH = 256
 _MAX_POLL_TIMEOUT_MS = 60_000
 
 
-def _invalid(code: str = "MARKET_STREAM_PROVIDER_SESSION_INVALID") -> MarketStreamProviderContractError:
+def _invalid(
+    code: str = "MARKET_STREAM_PROVIDER_SESSION_INVALID",
+) -> MarketStreamProviderContractError:
     return MarketStreamProviderContractError(code)
 
 
@@ -353,9 +355,7 @@ class CtpDirectMarketStreamSession:
         channel.sequence = 0
         return rebound
 
-    def channel_recovery_code(
-        self, binding: MarketStreamProviderChannelBinding, /
-    ) -> str | None:
+    def channel_recovery_code(self, binding: MarketStreamProviderChannelBinding, /) -> str | None:
         """Why this channel needs recovery, when this session knows it."""
         channel = self._channels.get(getattr(binding, "token", None))
         if channel is None or channel.binding is not binding:

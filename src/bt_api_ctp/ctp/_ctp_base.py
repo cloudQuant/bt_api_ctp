@@ -254,11 +254,7 @@ def get_ctp_native_diagnostics() -> dict[str, object]:
     import_error = get_ctp_import_error()
     loaded_origin = str(getattr(_ctp, "__file__", "") or "")
     loaded_path = Path(loaded_origin).resolve() if loaded_origin else None
-    loaded_sha256 = (
-        _sha256_file(loaded_path)
-        if native_loaded and loaded_path is not None
-        else ""
-    )
+    loaded_sha256 = _sha256_file(loaded_path) if native_loaded and loaded_path is not None else ""
 
     if native_loaded:
         reason = "native_loaded"

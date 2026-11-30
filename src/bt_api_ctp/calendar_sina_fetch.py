@@ -24,15 +24,14 @@ import io
 import json
 import math
 import re
-import socket
 import ssl
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Callable
 
 _HOST = "finance.sina.com.cn"
 _SYMBOL = re.compile(r"[A-Za-z]{1,8}[0-9]{3,4}\Z", re.ASCII)
@@ -169,7 +168,7 @@ def _fetch(
         return _parse_html(bytes(data))
     except ssl.SSLError:
         return "TLS_ERROR", ()
-    except (TimeoutError, socket.timeout):
+    except TimeoutError:
         return "NETWORK_TIMEOUT", ()
     except Exception:
         return "NETWORK_ERROR", ()
@@ -275,7 +274,7 @@ def collect_sina_candidate(
     if status not in _STATUSES:
         raise ValueError("invalid runner status")
     return SinaCandidate(
-        status=status, symbol=symbol, fields=fields, collected_at=datetime.now(timezone.utc)
+        status=status, symbol=symbol, fields=fields, collected_at=datetime.now(UTC)
     )
 
 

@@ -1,5 +1,3 @@
-# Keep annotations resolvable by typing.get_type_hints on Python 3.9.
-# ruff: noqa: UP045
 """Conservative third-party session-text syntax candidates, never calendar facts.
 
 Input is a caller-provided source identity plus item/value rows; the source ID
@@ -18,7 +16,6 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import Optional
 
 MAX_FIELDS = 512
 MAX_TEXT = 4096
@@ -47,9 +44,9 @@ class TimeRangeCandidate:
 class TimeTextCandidate:
     status: str
     source_id: str
-    field_index: Optional[int] = None
-    raw_text: Optional[str] = None
-    normalized_text: Optional[str] = None
+    field_index: int | None = None
+    raw_text: str | None = None
+    normalized_text: str | None = None
     duplicate_fields: tuple[tuple[int, str], ...] = ()
     duplicate_indexes: tuple[int, ...] = ()
     ranges: tuple[TimeRangeCandidate, ...] = ()
@@ -59,7 +56,7 @@ class TimeTextCandidate:
     verification: str = "UNVERIFIED"
 
 
-def _minutes(clock: str) -> Optional[int]:
+def _minutes(clock: str) -> int | None:
     hour_text, minute_text = clock.split(":")
     hour, minute = int(hour_text), int(minute_text)
     if hour > 23 or minute > 59:

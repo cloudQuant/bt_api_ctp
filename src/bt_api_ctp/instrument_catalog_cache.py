@@ -56,10 +56,11 @@ import re
 import tempfile
 import threading
 import time
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, fields
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Optional, Protocol
+from typing import Any, Protocol
 
 try:  # POSIX
     import fcntl as _fcntl
@@ -184,31 +185,31 @@ class InstrumentCatalogEntry:
 
     instrument_id: str
     exchange_id: str
-    exchange_instrument_id: Optional[str] = None
-    product_id: Optional[str] = None
-    product_class: Optional[str] = None
-    price_tick: Optional[float] = None
-    volume_multiple: Optional[int] = None
-    expire_date: Optional[str] = None
-    is_trading: Optional[bool] = None
-    life_phase: Optional[str] = None
-    delivery_year: Optional[int] = None
-    delivery_month: Optional[int] = None
-    create_date: Optional[str] = None
-    open_date: Optional[str] = None
-    start_delivery_date: Optional[str] = None
-    end_delivery_date: Optional[str] = None
-    max_market_order_volume: Optional[int] = None
-    min_market_order_volume: Optional[int] = None
-    max_limit_order_volume: Optional[int] = None
-    min_limit_order_volume: Optional[int] = None
-    position_type: Optional[str] = None
-    position_date_type: Optional[str] = None
-    underlying_instrument_id: Optional[str] = None
-    strike_price: Optional[float] = None
-    options_type: Optional[str] = None
-    underlying_multiple: Optional[float] = None
-    combination_type: Optional[str] = None
+    exchange_instrument_id: str | None = None
+    product_id: str | None = None
+    product_class: str | None = None
+    price_tick: float | None = None
+    volume_multiple: int | None = None
+    expire_date: str | None = None
+    is_trading: bool | None = None
+    life_phase: str | None = None
+    delivery_year: int | None = None
+    delivery_month: int | None = None
+    create_date: str | None = None
+    open_date: str | None = None
+    start_delivery_date: str | None = None
+    end_delivery_date: str | None = None
+    max_market_order_volume: int | None = None
+    min_market_order_volume: int | None = None
+    max_limit_order_volume: int | None = None
+    min_limit_order_volume: int | None = None
+    position_type: str | None = None
+    position_date_type: str | None = None
+    underlying_instrument_id: str | None = None
+    strike_price: float | None = None
+    options_type: str | None = None
+    underlying_multiple: float | None = None
+    combination_type: str | None = None
 
     def __post_init__(self) -> None:
         for spec in fields(self):
@@ -277,7 +278,7 @@ def _row_value(row: Any, name: str) -> Any:
     return getattr(row, name, None)
 
 
-def _native_text(value: Any) -> Optional[str]:
+def _native_text(value: Any) -> str | None:
     if value is None:
         return None
     if isinstance(value, bytes):
@@ -310,7 +311,7 @@ def _native_value(kind: str, value: Any) -> Any:
     return number
 
 
-def project_catalog_entry(row: Any) -> Optional[InstrumentCatalogEntry]:
+def project_catalog_entry(row: Any) -> InstrumentCatalogEntry | None:
     """Project one native instrument row; ``None`` without an instrument/venue id."""
 
     values = {
@@ -356,7 +357,7 @@ class _Catalog:
             for entry in sorted(self.by_instrument[instrument], key=lambda e: e.exchange_id)
         ]
 
-    def merged(self, new_entries: Iterable[InstrumentCatalogEntry]) -> "_Catalog":
+    def merged(self, new_entries: Iterable[InstrumentCatalogEntry]) -> _Catalog:
         by_instrument = dict(self.by_instrument)
         conflicts = set(self.conflicts)
         _merge_into(by_instrument, conflicts, new_entries)
@@ -397,7 +398,7 @@ def _catalog_from_entries(
     *,
     skipped_rows: int = 0,
     conflicts: Iterable[str] = (),
-    built_at_utc: Optional[str] = None,
+    built_at_utc: str | None = None,
 ) -> _Catalog:
     by_instrument: dict[str, tuple[InstrumentCatalogEntry, ...]] = {}
     conflict_set = set(conflicts)
@@ -413,7 +414,7 @@ def _catalog_from_entries(
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _canonical(value: Any) -> bytes:
@@ -511,7 +512,7 @@ class _FileLock:
     """Exclusive, non-blocking lock on one lock file; released on close/exit."""
 
     def __init__(self, path: Path) -> None:
-        self._fd: Optional[int] = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
+        self._fd: int | None = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
         self._held = False
 
     def try_acquire(self) -> bool:
@@ -557,17 +558,17 @@ class _FileLock:
 class CatalogSource(Protocol):
     """What the cache needs from one live session (provider-supplied)."""
 
-    def catalog_scope(self) -> Optional[str]:
+    def catalog_scope(self) -> str | None:
         """Secret-free scope key (see :func:`instrument_catalog_scope_key`)."""
 
-    def trading_day(self) -> Optional[str]:
+    def trading_day(self) -> str | None:
         """The session's CTP trading day (``YYYYMMDD``), ``None`` if unknown."""
 
-    def session_generation(self) -> Optional[int]:
+    def session_generation(self) -> int | None:
         """Connection generation of the session, ``None`` if not logged in."""
 
     def query_instruments(
-        self, *, instrument_id: str, timeout: float, max_duration: Optional[float]
+        self, *, instrument_id: str, timeout: float, max_duration: float | None
     ) -> Any:
         """Run ``ReqQryInstrument`` (empty id = full catalog); a ``QueryResult``."""
 
@@ -582,7 +583,7 @@ class CtpFeedCatalogSource:
     def __init__(self, feed: Any) -> None:
         self._feed = feed
 
-    def _state(self) -> Optional[dict[str, Any]]:
+    def _state(self) -> dict[str, Any] | None:
         trader = getattr(self._feed, "trader_client", None)
         if trader is None:
             return None
@@ -592,7 +593,7 @@ class CtpFeedCatalogSource:
             return None
         return state if isinstance(state, dict) else None
 
-    def catalog_scope(self) -> Optional[str]:
+    def catalog_scope(self) -> str | None:
         feed = self._feed
         trader = getattr(feed, "trader_client", None)
         broker = _clean_text(getattr(trader, "_bound_broker_id", None)) or _clean_text(
@@ -606,18 +607,18 @@ class CtpFeedCatalogSource:
             return None
         return instrument_catalog_scope_key(broker_id=broker, td_front=front, env_profile=profile)
 
-    def trading_day(self) -> Optional[str]:
+    def trading_day(self) -> str | None:
         state = self._state()
         value = _clean_text(state.get("trading_day")) if state else ""
         return value or None
 
-    def session_generation(self) -> Optional[int]:
+    def session_generation(self) -> int | None:
         state = self._state()
         value = state.get("connection_generation") if state else None
         return value if type(value) is int else None
 
     def query_instruments(
-        self, *, instrument_id: str, timeout: float, max_duration: Optional[float]
+        self, *, instrument_id: str, timeout: float, max_duration: float | None
     ) -> Any:
         kwargs: dict[str, Any] = {"instrument_id": instrument_id, "timeout": timeout}
         if max_duration is not None:
@@ -646,7 +647,7 @@ class CatalogLookup:
     conflicted: bool = False
 
     @property
-    def venue(self) -> Optional[str]:
+    def venue(self) -> str | None:
         """The unique ``ExchangeID`` of the instrument, else ``None``."""
         if self.conflicted:
             return None
@@ -826,7 +827,7 @@ class InstrumentCatalogCache:
             if source_day not in (None, "") and source_day != day:
                 raise InstrumentCatalogNotReady("ctp_catalog_session_changed")
 
-    def _memory_get(self, scope: str, day: str) -> Optional[_Catalog]:
+    def _memory_get(self, scope: str, day: str) -> _Catalog | None:
         with self._lock:
             return self._memory.get((scope, day))
 
@@ -847,7 +848,7 @@ class InstrumentCatalogCache:
                 lock = self._build_locks[(scope, day)] = threading.Lock()
             return lock
 
-    def _read_file(self, scope: str, day: str, *, count_reject: bool = True) -> Optional[_Catalog]:
+    def _read_file(self, scope: str, day: str, *, count_reject: bool = True) -> _Catalog | None:
         path = self.catalog_path(scope, day)
         try:
             with open(path, "rb") as handle:
@@ -872,7 +873,9 @@ class InstrumentCatalogCache:
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         return _FileLock(directory / f"{day}.lock")
 
-    def _acquire(self, lock: _FileLock, scope: str, day: str, *, accept_published: bool) -> Optional[_Catalog]:
+    def _acquire(
+        self, lock: _FileLock, scope: str, day: str, *, accept_published: bool
+    ) -> _Catalog | None:
         """Hold ``lock`` (returns ``None``) or return a catalog published meanwhile."""
 
         deadline = time.monotonic() + self._lock_timeout
@@ -895,7 +898,7 @@ class InstrumentCatalogCache:
 
     def _publish(self, catalog: _Catalog) -> bool:
         path = self.catalog_path(catalog.scope, catalog.trading_day)
-        temp: Optional[str] = None
+        temp: str | None = None
         try:
             payload = _encode_catalog(catalog)
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

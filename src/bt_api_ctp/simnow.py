@@ -24,7 +24,7 @@ import re
 import sys
 import threading
 from collections.abc import Mapping
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from bt_api_ctp.native_session_id import is_ctp_session_id
 from bt_api_ctp.query_facts import (
@@ -71,7 +71,7 @@ class RegisteredSimSessionIdentityError(ValueError):
     """An expected-session binding is not the exact account/generation/day."""
 
 
-def expected_session(value: Any) -> Dict[str, Any]:
+def expected_session(value: Any) -> dict[str, Any]:
     """Validate a decision's exact account/generation/day dispatch binding."""
 
     if not isinstance(value, Mapping):
@@ -96,11 +96,15 @@ def expected_session(value: Any) -> Dict[str, Any]:
     front_id = value.get("front_id")
     session_id = value.get("session_id")
     if (front_id is None) != (session_id is None):
-        raise RegisteredSimSessionIdentityError("registered-sim expected session identity is invalid")
+        raise RegisteredSimSessionIdentityError(
+            "registered-sim expected session identity is invalid"
+        )
     if front_id is not None and (
         not is_positive_int(front_id) or not is_ctp_session_id(session_id)
     ):
-        raise RegisteredSimSessionIdentityError("registered-sim expected session identity is invalid")
+        raise RegisteredSimSessionIdentityError(
+            "registered-sim expected session identity is invalid"
+        )
     result = {
         "account_fingerprint": account,
         "connection_generation": generation,
@@ -111,7 +115,7 @@ def expected_session(value: Any) -> Dict[str, Any]:
     return result
 
 
-def canonical_sdk_session_getters(client: Any) -> Optional[Tuple[Any, Any, Any]]:
+def canonical_sdk_session_getters(client: Any) -> tuple[Any, Any, Any] | None:
     """Return canonical session getters and their shared SDK lock, if exact."""
 
     module_name = type(client).__module__
@@ -147,7 +151,7 @@ def canonical_sdk_session_getters(client: Any) -> Optional[Tuple[Any, Any, Any]]
 
 def session_scope_state_snapshot(
     client: Any, *, require_canonical: bool = False
-) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
     """Read detached scope/state projections as one session observation.
 
     The canonical SDK scope omits CTP FrontID/SessionID, so these must be
@@ -243,7 +247,7 @@ def session_scope_state_snapshot(
     return scope, state
 
 
-def empty_session_identity() -> Dict[str, Any]:
+def empty_session_identity() -> dict[str, Any]:
     """Return the all-unobserved session identity a failed read must yield."""
 
     return {
@@ -257,7 +261,7 @@ def empty_session_identity() -> Dict[str, Any]:
     }
 
 
-def session_identity(client: Any) -> Dict[str, Any]:
+def session_identity(client: Any) -> dict[str, Any]:
     """Read the SDK's public live session identity without performing I/O."""
 
     snapshot = session_scope_state_snapshot(client)
@@ -297,9 +301,7 @@ def session_identity(client: Any) -> Dict[str, Any]:
         "connection_generation": generation if identity_valid else None,
         "trading_day": trading_day if identity_valid else None,
         "trading_ready": (
-            ready
-            if type(ready) is bool and read_fact(state, "client_is_ready") is ready
-            else None
+            ready if type(ready) is bool and read_fact(state, "client_is_ready") is ready else None
         ),
         "read_only_ready": (
             read_fact(scope, "read_only_ready")
@@ -312,7 +314,7 @@ def session_identity(client: Any) -> Dict[str, Any]:
 
 
 def session_matches(
-    current: Mapping, expected: Optional[Mapping], *, require_trading_ready: bool
+    current: Mapping, expected: Mapping | None, *, require_trading_ready: bool
 ) -> bool:
     """Whether one observed identity is a usable session for a binding."""
 
@@ -338,7 +340,7 @@ def session_matches(
     return all(current.get(name) == value for name, value in normalized.items())
 
 
-def canonical_sdk_direct_grant_client(client: Any) -> Optional[Tuple[Any, Any]]:
+def canonical_sdk_direct_grant_client(client: Any) -> tuple[Any, Any] | None:
     """Return the canonical SDK module/type for its one-contract direct grant."""
 
     module_name = type(client).__module__
@@ -364,10 +366,10 @@ def canonical_sdk_direct_grant_client(client: Any) -> Optional[Tuple[Any, Any]]:
 
 def canonical_sdk_route_instrument(
     client: Any,
-    key: Tuple[str, str],
+    key: tuple[str, str],
     *,
     bundle: bool,
-) -> Optional[str]:
+) -> str | None:
     """Resolve one route key through the canonical SDK's own instrument identity."""
 
     canonical_client = canonical_sdk_direct_grant_client(client)
@@ -390,7 +392,7 @@ def canonical_sdk_route_instrument(
     return result
 
 
-def write_route_invest_unit_id(instrument_id: Any, exchange_id: Any) -> Optional[str]:
+def write_route_invest_unit_id(instrument_id: Any, exchange_id: Any) -> str | None:
     """Return the ``InvestUnitID`` this CTP order route writes.
 
     The current direct-order adapter writes the CTP default unit (empty string)
@@ -413,9 +415,9 @@ def write_route_invest_unit_id(instrument_id: Any, exchange_id: Any) -> Optional
 
 def gate_state_snapshot(
     state: Any,
-    key: Tuple[str, str],
+    key: tuple[str, str],
     client: Any = None,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """Return an immutable route-bound snapshot of an armed SDK grant.
 
     The bundle contract keeps its full authorized-instrument set. The public
@@ -436,7 +438,7 @@ def gate_state_snapshot(
     scope_version = state.get("scope_version")
     sdk_instrument = state.get("instrument")
     canonical_client = canonical_sdk_direct_grant_client(client)
-    authorized_tuple: Optional[Tuple[str, ...]] = None
+    authorized_tuple: tuple[str, ...] | None = None
     grant_kind = "bundle"
 
     if scope_version is None and authorized is None:
@@ -511,7 +513,7 @@ def gate_state_snapshot(
     }
 
 
-def detached_gate_state(snapshot: Mapping[str, Any]) -> Dict[str, Any]:
+def detached_gate_state(snapshot: Mapping[str, Any]) -> dict[str, Any]:
     """Copy cached proof evidence without exposing its tuple-backed authority."""
 
     result = dict(snapshot)
@@ -520,7 +522,7 @@ def detached_gate_state(snapshot: Mapping[str, Any]) -> Dict[str, Any]:
     return result
 
 
-def public_gate_projection(state: Any) -> Optional[Dict[str, Any]]:
+def public_gate_projection(state: Any) -> dict[str, Any] | None:
     """Copy non-secret gate observations for a coherent Store facts snapshot."""
 
     if not isinstance(state, Mapping):
@@ -555,7 +557,7 @@ def native_order_ref(field: Any) -> str:
     return raw_order_ref if isinstance(raw_order_ref, str) else ""
 
 
-def native_field_identity_rejection(operation: str, field: Any, req_id: Any) -> Optional[str]:
+def native_field_identity_rejection(operation: str, field: Any, req_id: Any) -> str | None:
     """Return one finite code when the outbound struct is not its own request.
 
     ``None`` means the assertions hold. The caller maps each code onto its own

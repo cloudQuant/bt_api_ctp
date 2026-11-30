@@ -13,10 +13,6 @@ import threading
 from contextlib import suppress
 
 from bt_api_execution.contracts import canonical_json
-from .ctp_callback_source_bridge import (
-    CtpLifecycleBoundNativeCallbackEnvelope,
-    CtpNativeCallbackSourceBridge,
-)
 from bt_api_execution.errors import ContractValidationError
 from bt_api_execution.store import (
     CtpDispatchCallbackApplyResult,
@@ -24,6 +20,11 @@ from bt_api_execution.store import (
     ExecutionScope,
     SqliteExecutionStore,
     WriterLease,
+)
+
+from .ctp_callback_source_bridge import (
+    CtpLifecycleBoundNativeCallbackEnvelope,
+    CtpNativeCallbackSourceBridge,
 )
 
 

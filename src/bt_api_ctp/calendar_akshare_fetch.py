@@ -8,8 +8,6 @@ decompression inside AKShare and its dependencies. It controls only the direct
 child: descendants may survive even after a timeout and must not be presumed
 cleaned up or safe to retry. Production integration needs separate controls.
 """
-# Keep annotations resolvable on Python 3.9.
-# ruff: noqa: UP045
 
 from __future__ import annotations
 
@@ -23,7 +21,6 @@ import sys
 import uuid
 from dataclasses import dataclass, replace
 from datetime import date
-from typing import Optional
 
 if __name__ != "__main__":
     from bt_api_ctp._calendar_child_supervisor import supervise
@@ -53,13 +50,13 @@ class AkshareCapture:
     status: str
     transport_status: str
     candidate: CandidateResult
-    source_id: Optional[str]
+    source_id: str | None
     capture_id: str
-    response_digest: Optional[str]
+    response_digest: str | None
     required_version: str
-    observed_version: Optional[str]
-    time_candidate: Optional[TimeTextCandidate] = None
-    time_diagnostic: Optional[TimeDiagnostic] = None
+    observed_version: str | None
+    time_candidate: TimeTextCandidate | None = None
+    time_diagnostic: TimeDiagnostic | None = None
     direct_child_cleanup: str = "UNKNOWN"
     descendant_cleanup: str = "NOT_PROVEN"
     timeout_retry: str = "NOT_APPLICABLE"
@@ -68,7 +65,7 @@ class AkshareCapture:
     coverage: str = "UNKNOWN"
     # Exact bounded child-IPC scalar types, not original upstream bytes.
     # None keeps older callers compatible and means types were not retained.
-    raw_rows: Optional[tuple[tuple[object, object], ...]] = None
+    raw_rows: tuple[tuple[object, object], ...] | None = None
 
     @property
     def captured_at(self):

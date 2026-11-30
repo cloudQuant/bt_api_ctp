@@ -37,13 +37,9 @@ class _CtpMarketTickProviderAdapter:
         channel: str,
     ) -> MarketSubscriptionKey:
         if type(instrument) is not MarketInstrumentKey or instrument != self.instrument:
-            raise MarketTickSourceBindingError(
-                "MARKET_TICK_SOURCE_INSTRUMENT_MISMATCH"
-            )
+            raise MarketTickSourceBindingError("MARKET_TICK_SOURCE_INSTRUMENT_MISMATCH")
         if type(channel) is not str or channel != "tick":
-            raise MarketTickSourceBindingError(
-                "MARKET_TICK_SOURCE_CHANNEL_UNSUPPORTED"
-            )
+            raise MarketTickSourceBindingError("MARKET_TICK_SOURCE_CHANNEL_UNSUPPORTED")
         try:
             return MarketSubscriptionKey(
                 source_ref=source_ref,
@@ -52,9 +48,7 @@ class _CtpMarketTickProviderAdapter:
                 channel=channel,
             )
         except (TypeError, ValueError):
-            raise MarketTickSourceBindingError(
-                "MARKET_TICK_SOURCE_BINDING_INVALID"
-            ) from None
+            raise MarketTickSourceBindingError("MARKET_TICK_SOURCE_BINDING_INVALID") from None
 
 
 def _create_ctp_market_tick_source_binding(
@@ -64,10 +58,7 @@ def _create_ctp_market_tick_source_binding(
         raise MarketTickProviderRouteError("MARKET_TICK_PROVIDER_ROUTE_INVALID")
     if type(route.instrument) is not MarketInstrumentKey or route.instrument.provider != "ctp":
         raise MarketTickProviderRouteError("MARKET_TICK_PROVIDER_ROUTE_INVALID")
-    if (
-        route.environment is not None
-        and route.instrument.environment != route.environment
-    ):
+    if route.environment is not None and route.instrument.environment != route.environment:
         raise MarketTickProviderRouteError("MARKET_TICK_PROVIDER_ROUTE_INVALID")
 
     adapter: MarketTickProviderAdapter = _CtpMarketTickProviderAdapter(route.instrument)

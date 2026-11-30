@@ -33,9 +33,9 @@ import math
 import re
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any
 
 from bt_api_ctp.status import COMMISSION_REQUEST_FILTER_FIELDS
 
@@ -163,7 +163,7 @@ def freeze_query_filter(value: Any) -> Any:
     raise TypeError("query filters must contain only immutable public values")
 
 
-def query_snapshot_key(family: str, filters: Mapping) -> Tuple[Any, ...]:
+def query_snapshot_key(family: str, filters: Mapping) -> tuple[Any, ...]:
     """Return the cache key binding one query family to its exact filters."""
 
     return (
@@ -176,7 +176,7 @@ def query_snapshot_key(family: str, filters: Mapping) -> Tuple[Any, ...]:
     )
 
 
-def public_query_snapshot(facts: Mapping) -> Dict[str, Any]:
+def public_query_snapshot(facts: Mapping) -> dict[str, Any]:
     """Return detached query facts without the opaque source-issuer token."""
 
     return {
@@ -186,7 +186,7 @@ def public_query_snapshot(facts: Mapping) -> Dict[str, Any]:
     }
 
 
-def request_filter_map(value: Any) -> Optional[Dict[str, str]]:
+def request_filter_map(value: Any) -> dict[str, str] | None:
     """Normalize immutable SDK request-filter pairs for an internal comparison."""
 
     if not isinstance(value, tuple):
@@ -228,11 +228,7 @@ def commission_request_filters_match(source: Any, scope: Any, filters: Mapping) 
     intent = request_filter_map(read_fact(source, "request_intent_filters"))
     actual = request_filter_map(read_fact(source, "request_filters"))
     explicit = read_fact(source, "explicit_request_filters")
-    return bool(
-        intent == expected
-        and actual == expected
-        and explicit == ()
-    )
+    return bool(intent == expected and actual == expected and explicit == ())
 
 
 def commission_rows_match_session(rows: Any, scope: Any, filters: Mapping) -> bool:
@@ -267,7 +263,7 @@ def commission_rows_match_session(rows: Any, scope: Any, filters: Mapping) -> bo
     return True
 
 
-def instrument_is_trading(row: Mapping) -> Optional[bool]:
+def instrument_is_trading(row: Mapping) -> bool | None:
     """Return CTP ``IsTrading`` as a tri-state, never a guessed default."""
 
     raw = row.get("IsTrading", row.get("is_trading"))
@@ -284,7 +280,7 @@ def instrument_is_trading(row: Mapping) -> Optional[bool]:
 
 def instrument_eligibility_from_rows(
     rows: Any, instrument_id: str, exchange_id: str
-) -> Optional[bool]:
+) -> bool | None:
     """Project one exact route from a complete, well-shaped instrument set."""
 
     if not isinstance(rows, list):
@@ -318,10 +314,10 @@ def query_result_facts(
     family: str,
     attempt: int,
     expected_scope: Any,
-    requested_filters: Optional[Mapping] = None,
+    requested_filters: Mapping | None = None,
     *,
-    row_projector: Callable[..., Dict[str, Any]],
-) -> Dict[str, Any]:
+    row_projector: Callable[..., dict[str, Any]],
+) -> dict[str, Any]:
     """Copy completion facts only from the current SDK's sealed query source.
 
     ``row_projector`` is supplied by the framework caller: turning a native or
@@ -433,8 +429,7 @@ def query_result_facts(
     account_investor_mapping_valid = bool(
         account_rows_identity_valid
         and all(
-            row.get("InvestorID") in (None, "", "\x00", scope_investor_id)
-            for row in public_rows
+            row.get("InvestorID") in (None, "", "\x00", scope_investor_id) for row in public_rows
         )
     )
     monotonic_now = time.monotonic()
@@ -573,15 +568,12 @@ def sdk_cancel_deadline_contract(client: Any, submit_method: Any = None) -> bool
         or not issubclass(deadline_error, gate_error)
         or not isinstance(dispatch_outcome_type, type)
         or dispatch_outcome_type.__module__ != module_name
-        or "native_call_started"
-        not in getattr(dispatch_outcome_type, "__dataclass_fields__", {})
+        or "native_call_started" not in getattr(dispatch_outcome_type, "__dataclass_fields__", {})
     ):
         return False
 
     submit_method = (
-        getattr(client, "submit_order_action", None)
-        if submit_method is None
-        else submit_method
+        getattr(client, "submit_order_action", None) if submit_method is None else submit_method
     )
     sdk_submit = getattr(trader_client_type, "submit_order_action", None)
     getter = getattr(client, "get_order_action_evidence", None)
@@ -634,7 +626,5 @@ def is_sdk_pre_dispatch_gate_error(
         or type(order_action_ref) not in (int, str)
     ):
         return False
-    evidence = client.get_order_action_evidence(
-        request_id, order_action_ref=order_action_ref
-    )
+    evidence = client.get_order_action_evidence(request_id, order_action_ref=order_action_ref)
     return evidence is None

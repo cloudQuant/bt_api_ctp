@@ -13,9 +13,8 @@ from __future__ import annotations
 
 import shlex
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Callable
 
 from bt_api_ctp.cleaner.config import HostConfig
 from bt_api_ctp.cleaner.pull.backend import (

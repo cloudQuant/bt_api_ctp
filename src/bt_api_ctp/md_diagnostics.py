@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Any
 
 
-class MdLoginCallbackDisposition(str, Enum):
+class MdLoginCallbackDisposition(StrEnum):
     NONE = "none"
     STALE_SPI = "stale_spi"
     GENERATION_MISMATCH = "generation_mismatch"
@@ -26,7 +26,7 @@ class MdLoginCallbackDisposition(str, Enum):
     TERMINAL = "terminal"
 
 
-class MdLoginRequestIdRelation(str, Enum):
+class MdLoginRequestIdRelation(StrEnum):
     NOT_OBSERVED = "not_observed"
     INVALID = "invalid"
     ZERO = "zero"
@@ -35,7 +35,7 @@ class MdLoginRequestIdRelation(str, Enum):
     HIGHER = "higher"
 
 
-class MdLoginResponseErrorStatus(str, Enum):
+class MdLoginResponseErrorStatus(StrEnum):
     NOT_OBSERVED = "not_observed"
     MISSING = "missing"
     INVALID = "invalid"
@@ -43,7 +43,7 @@ class MdLoginResponseErrorStatus(str, Enum):
     NONZERO = "nonzero"
 
 
-class MdLoginBrokerIdShape(str, Enum):
+class MdLoginBrokerIdShape(StrEnum):
     NOT_OBSERVED = "not_observed"
     UNREADABLE = "unreadable"
     EMPTY = "empty"
@@ -53,7 +53,7 @@ class MdLoginBrokerIdShape(str, Enum):
     EXACT_MATCH = "exact_match"
 
 
-class MdLoginUserIdShape(str, Enum):
+class MdLoginUserIdShape(StrEnum):
     NOT_OBSERVED = "not_observed"
     UNREADABLE = "unreadable"
     EMPTY = "empty"
@@ -63,7 +63,7 @@ class MdLoginUserIdShape(str, Enum):
     EXACT_MATCH = "exact_match"
 
 
-class MdLoginTradingDayShape(str, Enum):
+class MdLoginTradingDayShape(StrEnum):
     NOT_OBSERVED = "not_observed"
     UNREADABLE = "unreadable"
     EMPTY = "empty"
@@ -72,7 +72,7 @@ class MdLoginTradingDayShape(str, Enum):
     VALID = "valid"
 
 
-class MdLoginNativeFieldShape(str, Enum):
+class MdLoginNativeFieldShape(StrEnum):
     """Reserved for an ABI-verified raw-field reader; Python cannot infer it."""
 
     NOT_OBSERVED = "not_observed"

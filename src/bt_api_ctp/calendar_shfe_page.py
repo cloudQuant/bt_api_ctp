@@ -1,5 +1,3 @@
-# Keep annotations resolvable by typing.get_type_hints on Python 3.9.
-# ruff: noqa: UP045
 """Offline experimental parser for a caller-supplied trading-hours HTML page.
 
 The format is modelled on the public SHFE trading-hours page, which also lists
@@ -23,7 +21,6 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from typing import Optional
 
 MAX_BYTES = 1024 * 1024
 MAX_EVENTS = 30000
@@ -63,8 +60,8 @@ class ProductCandidate:
 @dataclass(frozen=True)
 class PageCandidate:
     status: str
-    source_id: Optional[str] = None
-    sha256: Optional[str] = None
+    source_id: str | None = None
+    sha256: str | None = None
     products: tuple[ProductCandidate, ...] = ()
     raw_notes: tuple[str, ...] = ()
     review_reasons: tuple[str, ...] = ()

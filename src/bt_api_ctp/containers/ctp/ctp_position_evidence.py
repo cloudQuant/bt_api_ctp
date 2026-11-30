@@ -15,7 +15,7 @@ import json
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from math import isfinite
@@ -284,7 +284,7 @@ def _is_aware(value: Any) -> bool:
 
 
 def _utc(value: datetime) -> datetime:
-    return value.astimezone(timezone.utc)
+    return value.astimezone(UTC)
 
 
 def _valid_day(value: Any) -> bool:
@@ -650,7 +650,9 @@ def _ctp_position_evidence_store_facts(evidence: Any) -> dict[str, Any]:
         "started_at_utc": evidence.started_at_utc,
         "completed_at_utc": evidence.completed_at_utc,
         "expires_at_utc": evidence.expires_at_utc,
-        "started_monotonic": evidence.query_envelope.get("query_source", {}).get("started_monotonic"),
+        "started_monotonic": evidence.query_envelope.get("query_source", {}).get(
+            "started_monotonic"
+        ),
         "completed_monotonic": evidence.completed_monotonic,
         "expires_monotonic": evidence.expires_monotonic,
         "clock_domain_id": evidence.clock_domain_id,
@@ -757,7 +759,7 @@ def build_ctp_position_evidence(
     if result.submit_code not in (None, 0):
         raise CtpPositionEvidenceError("position_query_submit_failed")
 
-    current = now_utc if now_utc is not None else datetime.now(timezone.utc)
+    current = now_utc if now_utc is not None else datetime.now(UTC)
     if not _is_aware(result.started_at_utc) or not _is_aware(result.completed_at_utc):
         _invalid_time("position_query_time_invalid", "query timestamps must be aware")
     if not _is_aware(current) or not _is_aware(expires_at_utc):
@@ -790,9 +792,7 @@ def build_ctp_position_evidence(
     # The caller may shorten the issuer's deadline, but cannot replace it
     # with a new one.  Clamp both clock domains to the immutable policy-bound
     # deadline captured by the trusted query source.
-    position_expires = completed + timedelta(
-        seconds=_QUERY_POSITION_EVIDENCE_MAX_TTL_SECONDS
-    )
+    position_expires = completed + timedelta(seconds=_QUERY_POSITION_EVIDENCE_MAX_TTL_SECONDS)
     position_monotonic_expires = (
         source.completed_monotonic + _QUERY_POSITION_EVIDENCE_MAX_TTL_SECONDS
     )

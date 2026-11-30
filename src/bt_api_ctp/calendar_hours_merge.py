@@ -1,4 +1,3 @@
-# ruff: noqa: UP045
 """Unverified, in-memory partial merge of calendar and day-hours candidates.
 
 The two caller-supplied inputs may be fabricated. Structural checks do not
@@ -16,7 +15,6 @@ import re
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, time
-from typing import Optional
 
 from bt_api_ctp.calendar_candidate_merge import PartialMergeResult, _copy_validated
 from bt_api_ctp.calendar_shfe_candidates import UnresolvedNight
@@ -43,7 +41,7 @@ _EXTRA = frozenset({"OTHER_SESSIONS_NOT_CHECKED", "HOURS_NIGHT_MAPPING_UNRESOLVE
 @dataclass(frozen=True)
 class HoursMergeResult:
     status: str
-    supplement: Optional[SupplementCandidate] = None
+    supplement: SupplementCandidate | None = None
     holiday_unresolved_nights: tuple[UnresolvedNight, ...] = ()
     hours_unresolved_nights: tuple[NightReview, ...] = ()
     page_notes: tuple[str, ...] = ()

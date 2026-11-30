@@ -19,12 +19,12 @@ import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation, localcontext
 from hashlib import sha256
 from math import isfinite
 from time import monotonic
-from typing import Any, Optional, Protocol, Tuple, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from bt_api_base.account_protocol import AccountBalance
 from bt_api_base.execution_correlation_protocol import SelectedExecutionRoute
@@ -37,13 +37,13 @@ from bt_api_base.execution_economics_protocol import (
 )
 from bt_api_base.execution_rules_protocol import (
     ExecutionRuleDecision,
-    ExecutionRulesSnapshotPort,
     InstrumentExecutionFacts,
     InstrumentExecutionRulesSnapshot,
 )
-from bt_api_base.market_protocol import MarketInstrumentKey
 from bt_api_base.managed_execution_runtime_protocol import OwnerThreadCallError
+from bt_api_base.market_protocol import MarketInstrumentKey
 from bt_api_base.query_protocol import QueryBatchReceipt, QuerySnapshot, QuerySnapshotLease
+
 from bt_api_ctp.containers.ctp.ctp_native_query_certificate import (
     CtpNativeQueryCertificate,
 )
@@ -75,18 +75,10 @@ _MAX_RETAINED_DECISIONS = 4096
 _MAX_RETAINED_RULE_SNAPSHOTS = 4096
 _DECIMAL_PATTERN = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?\Z", re.ASCII)
 _SHA256_PATTERN = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
-_ECONOMICS_SOURCE_REF_PATTERN = re.compile(
-    r"ctp-economics:sha256:[0-9a-f]{64}\Z", re.ASCII
-)
-_ACCOUNT_SCOPE_REF_PATTERN = re.compile(
-    r"ctp-account-scope:[0-9a-f]{32}\Z", re.ASCII
-)
-_ECONOMICS_LEASE_REF_PATTERN = re.compile(
-    r"ctp-economics-lease:[0-9a-f]{32}\Z", re.ASCII
-)
-_QUERY_SNAPSHOT_REF_PATTERN = re.compile(
-    r"ctp-query-snapshot:[0-9a-f]{32}\Z", re.ASCII
-)
+_ECONOMICS_SOURCE_REF_PATTERN = re.compile(r"ctp-economics:sha256:[0-9a-f]{64}\Z", re.ASCII)
+_ACCOUNT_SCOPE_REF_PATTERN = re.compile(r"ctp-account-scope:[0-9a-f]{32}\Z", re.ASCII)
+_ECONOMICS_LEASE_REF_PATTERN = re.compile(r"ctp-economics-lease:[0-9a-f]{32}\Z", re.ASCII)
+_QUERY_SNAPSHOT_REF_PATTERN = re.compile(r"ctp-query-snapshot:[0-9a-f]{32}\Z", re.ASCII)
 _QUERY_LEASE_REF_PATTERN = re.compile(r"ctp-query-lease:[0-9a-f]{32}\Z", re.ASCII)
 
 
@@ -144,9 +136,7 @@ class CtpExecutionRulesSnapshotError(ValueError):
 
     def __init__(self, code: str) -> None:
         self.code = (
-            code
-            if type(code) is str and code in self._CODES
-            else "rules_snapshot_unavailable"
+            code if type(code) is str and code in self._CODES else "rules_snapshot_unavailable"
         )
         super().__init__(self.code)
 
@@ -182,7 +172,7 @@ class CtpExecutionEconomicsEvidence:
     evaluated_quantity: str
     quantity_unit: str
     side: str
-    position_side: Optional[str]
+    position_side: str | None
     offset: str
     limit_price: str
     asset_kind: str
@@ -192,10 +182,10 @@ class CtpExecutionEconomicsEvidence:
     commission_rate_source_ref: str
     price_currency_source_ref: str
     fee_currency_source_ref: str
-    position_evidence_ref: Optional[str] = None
-    position_evidence_generation: Optional[str] = None
-    position_observed_at_utc: Optional[datetime] = None
-    position_expires_at_utc: Optional[datetime] = None
+    position_evidence_ref: str | None = None
+    position_evidence_generation: str | None = None
+    position_observed_at_utc: datetime | None = None
+    position_expires_at_utc: datetime | None = None
 
     def __post_init__(self) -> None:
         if type(self.request) is not ExecutionEconomicsRequest:
@@ -315,7 +305,7 @@ class CtpExecutionEconomicsEvidenceIssuer(Protocol):
         *,
         route: SelectedExecutionRoute,
         runtime_context: object,
-    ) -> Optional[CtpExecutionEconomicsEvidence]: ...
+    ) -> CtpExecutionEconomicsEvidence | None: ...
 
     def validate_evidence(
         self,
@@ -373,7 +363,7 @@ class CtpExecutionRulesSnapshotEvidenceIssuer(Protocol):
         hedge_class: str,
         route: SelectedExecutionRoute,
         runtime_context: object,
-    ) -> Optional[CtpExecutionRulesSnapshotEvidence]: ...
+    ) -> CtpExecutionRulesSnapshotEvidence | None: ...
 
     def validate_instrument_rules_snapshot(
         self,
@@ -430,8 +420,8 @@ class CtpExecutionEconomicsOwner:
         self._supports_economics = _economics_issuer_shape_is_valid(issuer)
         self._supports_rules_snapshots = _rules_snapshot_issuer_shape_is_valid(issuer)
         self._lock = threading.RLock()
-        self._route: Optional[SelectedExecutionRoute] = None
-        self._runtime_context: Optional[object] = None
+        self._route: SelectedExecutionRoute | None = None
+        self._runtime_context: object | None = None
         self._issued: OrderedDict[str, _IssuedDecision] = OrderedDict()
         self._issued_rules: OrderedDict[int, _IssuedRulesSnapshot] = OrderedDict()
 
@@ -573,7 +563,7 @@ class CtpExecutionEconomicsOwner:
             type(snapshot) is not InstrumentExecutionRulesSnapshot
             or type(now_utc) is not datetime
             or now_utc.tzinfo is None
-            or now_utc.utcoffset() != timezone.utc.utcoffset(now_utc)
+            or now_utc.utcoffset() != UTC.utcoffset(now_utc)
             or not self._supports_rules_snapshots
         ):
             return False
@@ -614,7 +604,7 @@ class CtpExecutionEconomicsOwner:
             )
             if type(evidence) is not CtpExecutionRulesSnapshotEvidence:
                 return CtpExecutionRulesSnapshotError("rules_snapshot_unavailable")
-            observed_now = datetime.now(timezone.utc)
+            observed_now = datetime.now(UTC)
             _validate_rules_snapshot_evidence(
                 instrument,
                 hedge_class,
@@ -634,7 +624,7 @@ class CtpExecutionEconomicsOwner:
                 return CtpExecutionRulesSnapshotError("rules_snapshot_unavailable")
             if self._validate_runtime_context_on_owner_thread(route, runtime_context) is not True:
                 return CtpExecutionRulesSnapshotError("rules_snapshot_unavailable")
-            final_now = datetime.now(timezone.utc)
+            final_now = datetime.now(UTC)
             _validate_rules_snapshot_evidence(
                 instrument,
                 hedge_class,
@@ -652,7 +642,7 @@ class CtpExecutionEconomicsOwner:
             return CtpExecutionRulesSnapshotError("rules_snapshot_evidence_invalid")
 
         with self._lock:
-            insertion_now = datetime.now(timezone.utc)
+            insertion_now = datetime.now(UTC)
             try:
                 _validate_rules_snapshot_evidence(
                     instrument,
@@ -697,7 +687,7 @@ class CtpExecutionEconomicsOwner:
         ):
             return False
         try:
-            trusted_now = datetime.now(timezone.utc)
+            trusted_now = datetime.now(UTC)
             _validate_rules_snapshot_evidence(
                 issued.instrument,
                 issued.hedge_class,
@@ -717,7 +707,7 @@ class CtpExecutionEconomicsOwner:
                 return False
             if self._validate_runtime_context_on_owner_thread(route, runtime_context) is not True:
                 return False
-            final_now = datetime.now(timezone.utc)
+            final_now = datetime.now(UTC)
             _validate_rules_snapshot_evidence(
                 issued.instrument,
                 issued.hedge_class,
@@ -729,7 +719,7 @@ class CtpExecutionEconomicsOwner:
             return False
         return True
 
-    def _bound_pair(self) -> Tuple[Optional[SelectedExecutionRoute], Optional[object]]:
+    def _bound_pair(self) -> tuple[SelectedExecutionRoute | None, object | None]:
         with self._lock:
             return self._route, self._runtime_context
 
@@ -767,12 +757,12 @@ class CtpExecutionEconomicsOwner:
         runtime_context: object,
     ) -> bool:
         try:
+            from bt_api_ctp.ctp.client import TraderClient
             from bt_api_ctp.feeds.live_ctp_feed import (
                 CtpRequestDataFuture,
                 _CtpRuntimeOwnedRequestFeedBinding,
             )
             from bt_api_ctp.order_provider import CtpOrderProviderRuntimeContext
-            from bt_api_ctp.ctp.client import TraderClient
 
             feed = route.client
             if (
@@ -792,17 +782,23 @@ class CtpExecutionEconomicsOwner:
             trader = feed.trader_client
             if type(trader) is not TraderClient:
                 return False
-            if runtime_context.runtime_binding.validate_provider_context(
-                runtime_context,
-                exchange_name=_CTP_FUTURE_ROUTE,
-                selected_feed=feed,
-                trader_client=trader,
-            ) is not True:
+            if (
+                runtime_context.runtime_binding.validate_provider_context(
+                    runtime_context,
+                    exchange_name=_CTP_FUTURE_ROUTE,
+                    selected_feed=feed,
+                    trader_client=trader,
+                )
+                is not True
+            ):
                 return False
-            return self._issuer.is_bound_to(
-                route=route,
-                runtime_context=runtime_context,
-            ) is True
+            return (
+                self._issuer.is_bound_to(
+                    route=route,
+                    runtime_context=runtime_context,
+                )
+                is True
+            )
         except Exception:
             return False
 
@@ -830,7 +826,7 @@ class CtpExecutionEconomicsOwner:
             # Capture the comparison time after all source reads have returned.
             # Native query completion and snapshot observation timestamps must
             # not be compared against a clock sampled before those reads.
-            validation_now = datetime.now(timezone.utc)
+            validation_now = datetime.now(UTC)
             _validate_evidence(request, evidence, route, validation_now)
             valid = self._issuer.validate_evidence(
                 request,
@@ -846,7 +842,7 @@ class CtpExecutionEconomicsOwner:
             return _unavailable_decision(request, "CTP_ECONOMICS_RUNTIME_UNAVAILABLE")
 
         try:
-            decision_now = datetime.now(timezone.utc)
+            decision_now = datetime.now(UTC)
             # The issuer's validation may itself take time. Recheck freshness
             # immediately before creating and retaining the returned decision.
             _validate_evidence(request, evidence, route, decision_now)
@@ -876,7 +872,7 @@ class CtpExecutionEconomicsOwner:
         route: SelectedExecutionRoute,
         runtime_context: object,
     ) -> bool:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if self._validate_runtime_context_on_owner_thread(route, runtime_context) is not True:
             return False
         if _request_route_matches(request, route) is not True:
@@ -915,7 +911,7 @@ class CtpExecutionEconomicsOwner:
         try:
             # A provider check can involve several current-source reads. Do
             # not let a lease that expired during that check return as valid.
-            final_now = datetime.now(timezone.utc)
+            final_now = datetime.now(UTC)
             _validate_evidence(request, issued.evidence, route, final_now)
             final_expected = _decision_from_evidence(request, issued.evidence, final_now)
         except Exception:
@@ -925,7 +921,7 @@ class CtpExecutionEconomicsOwner:
 
 def _create_ctp_execution_economics_owner(
     route: SelectedExecutionRoute,
-) -> Optional[ExecutionEconomicsPort]:
+) -> ExecutionEconomicsPort | None:
     """Return only the runtime-sealed owner already held by this CTP route."""
 
     if type(route) is not SelectedExecutionRoute or route.exchange_name != _CTP_FUTURE_ROUTE:
@@ -961,8 +957,7 @@ def register_ctp_execution_economics_provider(
 
 def _issuer_shape_is_valid(issuer: object) -> bool:
     return callable(getattr(issuer, "is_bound_to", None)) and (
-        _economics_issuer_shape_is_valid(issuer)
-        or _rules_snapshot_issuer_shape_is_valid(issuer)
+        _economics_issuer_shape_is_valid(issuer) or _rules_snapshot_issuer_shape_is_valid(issuer)
     )
 
 
@@ -1016,7 +1011,7 @@ def _rules_instrument_matches_route(
     )
 
 
-def _ctp_native_hedge_flag(hedge_class: str) -> Optional[str]:
+def _ctp_native_hedge_flag(hedge_class: str) -> str | None:
     names = {
         "speculation": "THOST_FTDC_HF_Speculation",
         "arbitrage": "THOST_FTDC_HF_Arbitrage",
@@ -1158,7 +1153,7 @@ def _validate_rules_native_certificate(
     certificate: CtpNativeQueryCertificate,
     instrument: MarketInstrumentKey,
     hedge_class: str,
-) -> Tuple[dict[str, str], datetime, datetime]:
+) -> tuple[dict[str, str], datetime, datetime]:
     if type(certificate) is not CtpNativeQueryCertificate:
         raise CtpExecutionRulesSnapshotError("rules_snapshot_evidence_invalid")
     expected_hedge = _ctp_native_hedge_flag(hedge_class)
@@ -1231,8 +1226,7 @@ def _validate_rules_native_certificate(
             or _SHA256_PATTERN.fullmatch(digest_pair[1]) is None
             or getattr(native_query, "request_type", None) != expected_type
             or getattr(native_query, "records_sha256", None) != digest_pair[1]
-            or type(getattr(native_query, "expires_at_monotonic", None))
-            not in (int, float)
+            or type(getattr(native_query, "expires_at_monotonic", None)) not in (int, float)
             or isinstance(getattr(native_query, "expires_at_monotonic", None), bool)
             or not isfinite(getattr(native_query, "expires_at_monotonic", float("nan")))
             or monotonic() >= getattr(native_query, "expires_at_monotonic", 0.0)
@@ -1270,8 +1264,8 @@ def _validate_rules_native_certificate(
 
 
 def _same_route_and_context(
-    left_route: Optional[SelectedExecutionRoute],
-    left_context: Optional[object],
+    left_route: SelectedExecutionRoute | None,
+    left_context: object | None,
     right_route: SelectedExecutionRoute,
     right_context: object,
 ) -> bool:
@@ -1398,12 +1392,7 @@ def _validate_evidence(
     multiplier = _parse_amount(facts.contract_multiplier, "contract_multiplier")
     by_money = _parse_amount(fee_rule.by_money_rate, "by_money_rate")
     by_volume = _parse_amount(fee_rule.by_volume_amount, "by_volume_amount")
-    if (
-        quantity <= 0
-        or quantity != quantity.to_integral_value()
-        or price <= 0
-        or multiplier <= 0
-    ):
+    if quantity <= 0 or quantity != quantity.to_integral_value() or price <= 0 or multiplier <= 0:
         raise CtpExecutionEconomicsError("fee_facts_unavailable")
     with localcontext() as context:
         context.prec = 700
@@ -1414,8 +1403,8 @@ def _validate_evidence(
     ):
         raise CtpExecutionEconomicsError("fee_source_mismatch")
 
-    certificate_digests, certificate_expiry, certificate_observed = (
-        _validate_native_certificate(evidence.native_query_certificate, request, evidence)
+    certificate_digests, certificate_expiry, certificate_observed = _validate_native_certificate(
+        evidence.native_query_certificate, request, evidence
     )
     if (
         facts.source_ref != certificate_digests.get("instruments")
@@ -1496,7 +1485,7 @@ def _validate_native_certificate(
     certificate: CtpNativeQueryCertificate,
     request: ExecutionEconomicsRequest,
     evidence: CtpExecutionEconomicsEvidence,
-) -> Tuple[dict[str, str], datetime, datetime]:
+) -> tuple[dict[str, str], datetime, datetime]:
     if type(certificate) is not CtpNativeQueryCertificate:
         raise CtpExecutionEconomicsError("native_certificate_untrusted")
     try:
@@ -1732,7 +1721,7 @@ def _unavailable_decision(
     )
 
 
-def _fee_rule_for(rules: tuple[Any, ...], offset: Optional[str]) -> Optional[Any]:
+def _fee_rule_for(rules: tuple[Any, ...], offset: str | None) -> Any | None:
     if offset not in {"open", "close", "close_today", "close_yesterday"}:
         return None
     by_role = {item.role: item for item in rules}
@@ -1777,12 +1766,7 @@ def _parse_amount(value: object, field_name: str) -> Decimal:
 
 
 def _require_text(value: object, name: str) -> str:
-    if (
-        type(value) is not str
-        or not value
-        or value != value.strip()
-        or not value.isprintable()
-    ):
+    if type(value) is not str or not value or value != value.strip() or not value.isprintable():
         raise ValueError(f"{name} must be non-empty trimmed printable text")
     value.encode("utf-8", errors="strict")
     return value
@@ -1792,7 +1776,7 @@ def _require_utc(value: object, name: str) -> datetime:
     if (
         type(value) is not datetime
         or value.tzinfo is None
-        or value.utcoffset() != timezone.utc.utcoffset(value)
+        or value.utcoffset() != UTC.utcoffset(value)
     ):
         raise ValueError(f"{name} must be an aware UTC datetime")
     return value
@@ -1805,12 +1789,10 @@ def _parse_iso_utc(value: object, name: str) -> datetime:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         raise CtpExecutionEconomicsError("native_certificate_incomplete") from None
-    if parsed.tzinfo is None or parsed.utcoffset() != timezone.utc.utcoffset(parsed):
+    if parsed.tzinfo is None or parsed.utcoffset() != UTC.utcoffset(parsed):
         raise CtpExecutionEconomicsError("native_certificate_incomplete")
     return parsed
 
 
 def _sha256_text(value: str) -> str:
     return sha256(value.encode("utf-8", errors="strict")).hexdigest()
-
-

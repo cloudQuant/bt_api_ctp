@@ -20,10 +20,10 @@ import re
 import urllib.error
 import urllib.request
 from collections import Counter
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
-from typing import Any, Callable, Optional, Sequence, Tuple
-
+from datetime import UTC, date, datetime, timedelta, timezone
+from typing import Any
 
 SHFE_EOD_SOURCE_ID = "shfe-ine-public-daily-kx-v1"
 SHFE_EOD_URL_TEMPLATE = (
@@ -71,7 +71,7 @@ def _text(value: Any, field: str, *, allow_empty: bool = False) -> str:
     return value
 
 
-def _json_object_no_duplicate_keys(pairs: Sequence[Tuple[str, Any]]) -> dict:
+def _json_object_no_duplicate_keys(pairs: Sequence[tuple[str, Any]]) -> dict:
     result = {}
     for key, value in pairs:
         if key in result:
@@ -139,7 +139,7 @@ class ShfeDailyContractRow:
     delivery_month: str
     volume: int
     open_interest: int
-    open_interest_change: Optional[int]
+    open_interest_change: int | None
     source_row_index: int
 
 
@@ -154,12 +154,12 @@ class ShfeDailyReport:
     reported_update_at: datetime
     available_at: datetime
     retrieved_at: datetime
-    rows: Tuple[ShfeDailyContractRow, ...]
+    rows: tuple[ShfeDailyContractRow, ...]
     source_row_count: int
     product_summary_row_count: int
     overall_summary_row_count: int
     nonordinary_row_count: int
-    nonordinary_class_counts: Tuple[Tuple[str, int], ...]
+    nonordinary_class_counts: tuple[tuple[str, int], ...]
     product_summary_table_count: int
     volume_unit: str = "contracts_single_sided"
     open_interest_unit: str = "contracts_single_sided"
@@ -177,7 +177,7 @@ def parse_shfe_eod_json(
     raw_bytes: bytes,
     *,
     retrieved_at: datetime,
-    expected_trading_day: Optional[date] = None,
+    expected_trading_day: date | None = None,
 ) -> ShfeDailyReport:
     """Parse a captured official report without network or catalog access.
 
@@ -214,8 +214,8 @@ def parse_shfe_eod_json(
     if expected_trading_day is not None and report_date != expected_trading_day:
         raise ShfeEodError("REPORT_DATE_MISMATCH")
     reported_update_at = _parse_update_time(document.get("update_date"))
-    retrieved_utc = retrieved_at.astimezone(timezone.utc)
-    update_utc = reported_update_at.astimezone(timezone.utc)
+    retrieved_utc = retrieved_at.astimezone(UTC)
+    update_utc = reported_update_at.astimezone(UTC)
     if update_utc > retrieved_utc:
         raise ShfeEodError("SOURCE_UPDATE_AFTER_RETRIEVAL")
 
@@ -348,8 +348,8 @@ def fetch_shfe_eod(
     *,
     timeout_seconds: float = SHFE_EOD_TIMEOUT_SECONDS,
     max_bytes: int = SHFE_EOD_MAX_BYTES,
-    opener: Optional[Callable[..., Any]] = None,
-    clock: Optional[Callable[[], datetime]] = None,
+    opener: Callable[..., Any] | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> ShfeDailyReport:
     """Fetch one dated official report with bounded time and response size.
 
@@ -364,7 +364,7 @@ def fetch_shfe_eod(
     if timeout_seconds <= 0 or timeout_seconds > _MAX_TIMEOUT_SECONDS:
         raise ValueError("timeout_seconds must be in (0, 60]")
     if type(max_bytes) is not int or max_bytes <= 0 or max_bytes > SHFE_EOD_MAX_BYTES:
-        raise ValueError("max_bytes must be in [1, {}]".format(SHFE_EOD_MAX_BYTES))
+        raise ValueError(f"max_bytes must be in [1, {SHFE_EOD_MAX_BYTES}]")
     if not math.isfinite(float(timeout_seconds)):
         raise ValueError("timeout_seconds must be a positive finite number")
     request = urllib.request.Request(
@@ -394,11 +394,9 @@ def fetch_shfe_eod(
     except (urllib.error.URLError, TimeoutError, OSError):
         raise ShfeEodError("FETCH_FAILED") from None
 
-    retrieved_at = datetime.now(timezone.utc) if clock is None else clock()
+    retrieved_at = datetime.now(UTC) if clock is None else clock()
     return parse_shfe_eod_json(
         raw_bytes,
         retrieved_at=retrieved_at,
         expected_trading_day=trading_day,
     )
-
-

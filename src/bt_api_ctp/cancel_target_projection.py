@@ -37,13 +37,8 @@ def validate_ctp_cancel_target_fields(target, request_payload, *, error_type):
             raise error_type("CTP cancel request target mismatch: " + key)
     # CTP encodes delete as '0' and modify as '3'. A command whose
     # operation is CANCEL must never carry the valid modify action.
-    if (
-        type(request_payload.get("ActionFlag")) is not str
-        or request_payload["ActionFlag"] != "0"
-    ):
-        raise error_type(
-            "CTP cancel request requires native delete ActionFlag '0'"
-        )
+    if type(request_payload.get("ActionFlag")) is not str or request_payload["ActionFlag"] != "0":
+        raise error_type("CTP cancel request requires native delete ActionFlag '0'")
     # These fields on CThostFtdcInputOrderActionField are meaningful for
     # modify actions. Leave them at their native zero defaults for deletes.
     limit_price = request_payload.get("LimitPrice", 0.0)

@@ -28,4 +28,9 @@ def split_close_required(exchange_id: object) -> bool:
     return exchange_id in SPLIT_CLOSE_EXCHANGES
 
 
-__all__ = ("GENERIC_CLOSE_EXCHANGES", "KNOWN_EXCHANGES", "SPLIT_CLOSE_EXCHANGES", "split_close_required")
+__all__ = (
+    "GENERIC_CLOSE_EXCHANGES",
+    "KNOWN_EXCHANGES",
+    "SPLIT_CLOSE_EXCHANGES",
+    "split_close_required",
+)

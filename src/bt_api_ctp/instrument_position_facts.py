@@ -25,7 +25,6 @@ the Base direct-write protocol additively.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 from bt_api_base.direct_write_protocol import DirectPositionFact
 
@@ -49,17 +48,17 @@ class InstrumentPositionFacts:
 
     exchange_name: str
     symbol: str
-    venue: Optional[str]
-    trading_day: Optional[str]
-    session_generation: Optional[int]
+    venue: str | None
+    trading_day: str | None
+    session_generation: int | None
     observed_at_utc: str
-    positions: Optional[tuple[DirectPositionFact, ...]]
+    positions: tuple[DirectPositionFact, ...] | None
     complete: bool
     blockers: tuple[str, ...] = ()
     filter_ignored: bool = False
     dropped_rows: int = 0
     dropped_instruments: tuple[str, ...] = ()
-    native_filter_verified: Optional[bool] = None
+    native_filter_verified: bool | None = None
     scope: str = INSTRUMENT_POSITION_SCOPE
     proves_account_flat: bool = False
 
@@ -83,7 +82,7 @@ class InstrumentPositionFacts:
                 raise ValueError("position outside the requested venue")
 
     @property
-    def instrument_flat(self) -> Optional[bool]:
+    def instrument_flat(self) -> bool | None:
         """True/False for the requested instrument only; ``None`` when unknown."""
 
         if not self.complete or self.positions is None:

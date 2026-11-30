@@ -19,13 +19,13 @@ import inspect
 import json
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from functools import wraps
 from types import MappingProxyType
-from typing import Any, Callable, Union
+from typing import Any
 
 from bt_api_ctp.native_session_id import is_ctp_session_id
 
@@ -39,10 +39,10 @@ _ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z", re.ASCII)
 _DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}\Z", re.ASCII)
 _MISSING_ATTRIBUTE = object()
 
-CallbackScalar = Union[str, int, float, bool, None]
+CallbackScalar = str | int | float | bool | None
 
 
-class CtpTraderCallbackClass(str, Enum):
+class CtpTraderCallbackClass(StrEnum):
     PRE_LOGIN = "PRE_LOGIN"
     ROUTEABLE = "ROUTEABLE"
     AUDIT_QUERY = "AUDIT_QUERY"
@@ -51,13 +51,13 @@ class CtpTraderCallbackClass(str, Enum):
     UNSUPPORTED_FINANCIAL = "UNSUPPORTED_FINANCIAL"
 
 
-class CtpTraderCallbackPhase(str, Enum):
+class CtpTraderCallbackPhase(StrEnum):
     PRE_LOGIN = "PRE_LOGIN"
     ACTIVE = "ACTIVE"
     POISONED = "POISONED"
 
 
-class CtpTraderCallbackDisposition(str, Enum):
+class CtpTraderCallbackDisposition(StrEnum):
     PRE_LOGIN_CANDIDATE = "PRE_LOGIN_CANDIDATE"
     ROUTEABLE = "ROUTEABLE"
     AUDIT_QUERY = "AUDIT_QUERY"
@@ -400,8 +400,7 @@ class CtpTraderCallbackIngressRecordV2:
                     "value": item.value,
                     **(
                         {"pointer_is_null": item.pointer_is_null}
-                        if item.slot
-                        not in CALLBACK_SPECS[self.callback_name].scalar_argument_slots
+                        if item.slot not in CALLBACK_SPECS[self.callback_name].scalar_argument_slots
                         else {}
                     ),
                 }

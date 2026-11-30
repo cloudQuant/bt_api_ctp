@@ -6,6 +6,4 @@ proof that an observation is complete or current.
 
 from bt_api_base.account_protocol import AccountResourceKey
 
-CTP_ACCOUNT_RESOURCE_COVERAGE = (
-    AccountResourceKey(product_type="future", margin_pool="futures"),
-)
+CTP_ACCOUNT_RESOURCE_COVERAGE = (AccountResourceKey(product_type="future", margin_pool="futures"),)

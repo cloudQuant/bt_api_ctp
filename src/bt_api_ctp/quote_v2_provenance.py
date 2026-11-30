@@ -9,7 +9,6 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
-
 _CTP_QUOTE_V2_UNTRUSTED_IDENTITIES = frozenset(
     {
         "",
@@ -65,6 +64,7 @@ def _is_native_ctp_quote_v2_ticker(item: Any) -> bool:
 
     try:
         from bt_api_base.containers.auto_init_mixin import container_class
+
         from bt_api_ctp.containers.ctp.ctp_ticker import CtpTickerData
     except Exception:
         # CTP is an optional plugin.  If its canonical native container cannot

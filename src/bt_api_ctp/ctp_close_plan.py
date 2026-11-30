@@ -18,16 +18,12 @@ import json
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from math import isfinite
 from types import MappingProxyType
 from typing import Any, NoReturn
-from sys import version_info as _python_version
-
-UTC = timezone.utc
-_DATACLASS_SLOTS = {"slots": True} if _python_version >= (3, 10) else {}
 
 SCHEMA_VERSION = "ctp_close_plan.v1"
 PLANNER_CAPABILITY = "STRUCTURAL_ONLY"
@@ -302,7 +298,7 @@ def canonical_ctp_close_plan_json(value: Mapping[str, Any]) -> bytes:
         raise CtpClosePlanError("O3B_CANONICAL_VALUE_INVALID") from exc
 
 
-@dataclass(frozen=True, **_DATACLASS_SLOTS)
+@dataclass(frozen=True, slots=True)
 class _PositionRow:
     raw: Mapping[str, Any]
     identity: tuple[str, str, str, str, str, str]
@@ -1331,7 +1327,7 @@ def _action_without_id(
     }
 
 
-@dataclass(frozen=True, **_DATACLASS_SLOTS)
+@dataclass(frozen=True, slots=True)
 class CtpCloseAction(Mapping[str, Any]):
     """One immutable close action in a structural plan."""
 
@@ -1373,7 +1369,7 @@ class CtpCloseAction(Mapping[str, Any]):
         return {key: _plain(getattr(self, key)) for key in _ACTION_KEYS}
 
 
-@dataclass(frozen=True, **_DATACLASS_SLOTS)
+@dataclass(frozen=True, slots=True)
 class CtpClosePlan(Mapping[str, Any]):
     """Immutable structural close plan; never an execution authorization."""
 

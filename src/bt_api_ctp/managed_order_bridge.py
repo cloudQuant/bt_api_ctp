@@ -19,10 +19,10 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from threading import RLock, current_thread
-from typing import Callable, Optional, Protocol
+from typing import Protocol
 
 from bt_api_base.execution_correlation_protocol import (
     CancelOrderRequestProtocol,
@@ -201,9 +201,9 @@ class CtpManagedOrderExecutionBridge:
         cancel_port: object,
         registered_sim_authority: CtpRegisteredSimNativeAuthority,
         selected_trader_client: object,
-        request_account_validator: Optional[CtpOrderAccountValidator],
-        cancel_authorization_validator: Optional[CtpCancelAuthorizationValidator],
-        submit_context_resolver: Optional[CtpSubmitContextResolver],
+        request_account_validator: CtpOrderAccountValidator | None,
+        cancel_authorization_validator: CtpCancelAuthorizationValidator | None,
+        submit_context_resolver: CtpSubmitContextResolver | None,
     ) -> None:
         if provider_owner is None or type(binding) is not CtpManagedCorrelationBinding:
             raise CtpManagedOrderBridgeError("ctp_managed_order_binding_unavailable")
@@ -238,9 +238,7 @@ class CtpManagedOrderExecutionBridge:
         ):
             raise CtpManagedOrderBridgeError("ctp_registered_sim_authority_unavailable")
         try:
-            authority_bound = registered_sim_authority.is_bound_to_client(
-                selected_trader_client
-            )
+            authority_bound = registered_sim_authority.is_bound_to_client(selected_trader_client)
         except Exception:
             authority_bound = False
         if type(authority_bound) is not bool or authority_bound is not True:
@@ -265,15 +263,12 @@ class CtpManagedOrderExecutionBridge:
             or execution_facade._borrowed_writer_lease
             is not getattr(submit_port, "_writer_lease", None)
             or getattr(binding, "_provider_owner", None) is not provider_owner
-            or getattr(binding, "_registered_sim_authority", None)
-            is not registered_sim_authority
+            or getattr(binding, "_registered_sim_authority", None) is not registered_sim_authority
         ):
             raise CtpManagedOrderBridgeError("ctp_managed_owner_binding_invalid")
         if (
-            getattr(submit_port, "_gate", None)
-            is not execution_facade._basic_admission_gate
-            or getattr(submit_port, "_risk_bridge", None)
-            is not execution_facade._admission_gate
+            getattr(submit_port, "_gate", None) is not execution_facade._basic_admission_gate
+            or getattr(submit_port, "_risk_bridge", None) is not execution_facade._admission_gate
             or getattr(cancel_port, "_admission_gate", None)
             is not cancellation_facade._admission_gate
         ):
@@ -296,9 +291,7 @@ class CtpManagedOrderExecutionBridge:
             or session_generation_id != session_generation_id.strip()
         ):
             raise CtpManagedOrderBridgeError("ctp_managed_session_generation_unavailable")
-        if request_account_validator is not None and not callable(
-            request_account_validator
-        ):
+        if request_account_validator is not None and not callable(request_account_validator):
             raise CtpManagedOrderBridgeError("ctp_order_account_validator_invalid")
         if cancel_authorization_validator is not None and not callable(
             cancel_authorization_validator
@@ -378,9 +371,7 @@ class CtpManagedOrderExecutionBridge:
         else:
             if not isinstance(request, CancelOrderRequestProtocol):
                 raise CtpManagedOrderBridgeError("ctp_cancel_request_untyped")
-            self._validate_cancel_authorization(
-                authorization, correlation, request
-            )
+            self._validate_cancel_authorization(authorization, correlation, request)
             intent, cancel_intent = self._build_cancel_intent(
                 intent_id,
                 correlation,
@@ -475,22 +466,16 @@ class CtpManagedOrderExecutionBridge:
             or getattr(self._owner, "_thread", None) is not self._thread
             or getattr(self._owner, "_trader", None) is not self._trader_client
         ):
-            raise CtpManagedOrderBridgeError(
-                "ctp_registered_sim_arm_unavailable"
-            )
+            raise CtpManagedOrderBridgeError("ctp_registered_sim_arm_unavailable")
         authority = self._registered_sim_authority
         if (
             type(authority) is not CtpRegisteredSimNativeAuthority
             or authority.is_bound_to_client(self._trader_client) is not True
         ):
-            raise CtpManagedOrderBridgeError(
-                "ctp_registered_sim_arm_unavailable"
-            )
+            raise CtpManagedOrderBridgeError("ctp_registered_sim_arm_unavailable")
         instrument = getattr(request, "instrument", None)
         if type(instrument) is not MarketInstrumentKey:
-            raise CtpManagedOrderBridgeError(
-                "ctp_registered_sim_arm_unavailable"
-            )
+            raise CtpManagedOrderBridgeError("ctp_registered_sim_arm_unavailable")
         instrument_id = instrument.instrument_id
         exchange_id = instrument.venue
         if (
@@ -505,30 +490,21 @@ class CtpManagedOrderExecutionBridge:
             or not instrument.environment
             or instrument.native_symbol != request.symbol
         ):
-            raise CtpManagedOrderBridgeError(
-                "ctp_registered_sim_arm_unavailable"
-            )
+            raise CtpManagedOrderBridgeError("ctp_registered_sim_arm_unavailable")
         try:
             result = authority.ensure_registered_sim_arm_for(
                 instrument_id,
                 exchange_id,
             )
         except Exception:
-            raise CtpManagedOrderBridgeError(
-                "ctp_registered_sim_arm_unavailable"
-            ) from None
+            raise CtpManagedOrderBridgeError("ctp_registered_sim_arm_unavailable") from None
         if (
             not isinstance(result, Mapping)
             or result.get("armed") is not True
             or result.get("instrument") != instrument_id
-            or (
-                "exchange_id" in result
-                and result.get("exchange_id") != exchange_id
-            )
+            or ("exchange_id" in result and result.get("exchange_id") != exchange_id)
         ):
-            raise CtpManagedOrderBridgeError(
-                "ctp_registered_sim_arm_unavailable"
-            )
+            raise CtpManagedOrderBridgeError("ctp_registered_sim_arm_unavailable")
 
     def cancel_correlated_order(
         self,
@@ -1033,8 +1009,7 @@ class CtpManagedOrderExecutionBridge:
             getattr(self._submit_port, "_thread", None) is not self._thread
             or getattr(self._cancel_port, "_thread", None) is not self._thread
             or getattr(self._owner, "_trader", None) is not self._trader_client
-            or getattr(self._owner, "_session_generation_id", None)
-            != self._session_generation_id
+            or getattr(self._owner, "_session_generation_id", None) != self._session_generation_id
         ):
             raise CtpManagedOrderBridgeError("ctp_managed_owner_binding_changed")
 
@@ -1078,5 +1053,5 @@ def _stable_cancel_id(
 def _utc_from_ns(value: int) -> datetime:
     if type(value) is not int or value <= 0:
         raise ValueError("invalid execution evidence timestamp")
-    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    epoch = datetime(1970, 1, 1, tzinfo=UTC)
     return epoch + timedelta(microseconds=value // 1_000)

@@ -1,5 +1,3 @@
-# Keep annotations resolvable by typing.get_type_hints on Python 3.9.
-# ruff: noqa: UP007, UP045
 """Experimental bounded local reader for unverified calendar supplements.
 
 The caller must provide an absolute path resolved relative to its config file.
@@ -22,7 +20,6 @@ import stat
 from dataclasses import dataclass
 
 from bt_api_py import _calendar_fdops as fdops
-from typing import Optional, Union
 
 from bt_api_ctp.calendar_supplement import (
     MAX_INPUT_BYTES,
@@ -37,7 +34,7 @@ class SupplementReadResult:
     """Finite outcome without paths or exception messages in failure results."""
 
     status: str
-    candidate: Optional[SupplementCandidate] = None
+    candidate: SupplementCandidate | None = None
     verification: str = "UNVERIFIED"
 
 
@@ -64,6 +61,7 @@ def _identity(value: os.stat_result) -> tuple:
 def _supported() -> bool:
     if os.name == "nt":
         from bt_api_py import _win32_security as security
+
         return bool(security.has_privileges_available() and fdops._WIN_OK)
     return (
         os.name == "posix"
@@ -74,7 +72,7 @@ def _supported() -> bool:
     )
 
 
-def read_supplement(path: Union[os.PathLike, str]) -> SupplementReadResult:
+def read_supplement(path: os.PathLike | str) -> SupplementReadResult:
     """Read a candidate, never claiming a stable or verified publication input."""
     if not _supported():
         return SupplementReadResult("UNSUPPORTED")

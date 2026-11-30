@@ -20,7 +20,8 @@ def _whole_lots(quantity: Any) -> int:
     value = Decimal(str(quantity))
     if not value.is_finite() or value <= 0 or value != value.to_integral_value():
         raise CapabilityNotSupportedError(
-            "make_order", detail="CTP orders require a positive whole number of lots",
+            "make_order",
+            detail="CTP orders require a positive whole number of lots",
             definite_reject=True,
         )
     return int(value)
@@ -31,12 +32,14 @@ def map_order_request(request: Any) -> dict[str, Any]:
     offset, _closing = position_intent(request)
     if request.order_type.value != "limit" or request.price is None or request.price <= 0:
         raise CapabilityNotSupportedError(
-            "make_order", detail="CTP supports positive-price limit orders only",
+            "make_order",
+            detail="CTP supports positive-price limit orders only",
             definite_reject=True,
         )
     if request.position_id is not None:
         raise CapabilityNotSupportedError(
-            "make_order", detail="CTP does not support ticket-specific closes",
+            "make_order",
+            detail="CTP does not support ticket-specific closes",
             definite_reject=True,
         )
     # I62-02 / D62-33: an unspecified validity uses the venue default (GFD);

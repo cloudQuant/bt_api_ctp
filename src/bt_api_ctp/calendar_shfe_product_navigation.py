@@ -9,7 +9,6 @@ import hashlib
 import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from typing import Optional
 
 MAX_BYTES = 1024 * 1024
 MAX_EVENTS = 80_000
@@ -37,8 +36,8 @@ class NavigationLink:
 @dataclass(frozen=True)
 class NavigationResult:
     status: str
-    source_url: Optional[str] = None
-    sha256: Optional[str] = None
+    source_url: str | None = None
+    sha256: str | None = None
     links: tuple[NavigationLink, ...] = ()
     review_reasons: tuple[str, ...] = ()
     verification: str = "UNVERIFIED"

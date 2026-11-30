@@ -1,4 +1,3 @@
-# ruff: noqa: UP045
 """Bounded per-contract checks of a private single-venue candidate snapshot.
 
 The full input is recaptured and structurally checked before filtering. Every

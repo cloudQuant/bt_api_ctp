@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Optional
-
 from bt_api_base.execution_correlation_protocol import SelectedExecutionRoute
 from bt_api_base.execution_rules_protocol import (
     ExecutionRulesSnapshotPort,
@@ -22,7 +20,7 @@ _CTP_FUTURE_ROUTE = "CTP___FUTURE"
 
 def _create_ctp_execution_rules_snapshot_owner(
     route: SelectedExecutionRoute,
-) -> Optional[ExecutionRulesSnapshotPort]:
+) -> ExecutionRulesSnapshotPort | None:
     """Return the exact runtime-sealed CTP owner only when its issuer is capable."""
 
     if type(route) is not SelectedExecutionRoute or route.exchange_name != _CTP_FUTURE_ROUTE:

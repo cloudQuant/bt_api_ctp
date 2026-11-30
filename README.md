@@ -292,7 +292,7 @@ Live order execution is managed through `ServiceExecutionSession` / service-v2 a
 
 ### Requirements
 
-- Python 3.9+
+- Python 3.11+
 - bt_api_base >= 0.15
 
 ### Architecture
@@ -476,7 +476,7 @@ df = pq.read_table("20260916/SHFE/rb2701.parquet").to_pandas()
 
 ### 系统要求
 
-- Python 3.9+
+- Python 3.11+
 - bt_api_base >= 0.15
 
 ### 架构

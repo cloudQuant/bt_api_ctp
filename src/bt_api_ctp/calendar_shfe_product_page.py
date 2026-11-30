@@ -9,7 +9,6 @@ import json
 import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from typing import Optional
 from urllib.parse import urlsplit
 
 MAX_BYTES = 1024 * 1024
@@ -31,9 +30,9 @@ _VENUES = {"上海期货交易所": "SHFE", "上海国际能源交易中心": "I
 @dataclass(frozen=True)
 class ProductRecord:
     kind: str
-    symbol: Optional[str]
-    venue: Optional[str]
-    raw_date: Optional[str]
+    symbol: str | None
+    venue: str | None
+    raw_date: str | None
     fields: tuple[tuple[str, str], ...]
     unknown_reasons: tuple[str, ...]
     effective_date: str = "UNKNOWN"
@@ -42,8 +41,8 @@ class ProductRecord:
 @dataclass(frozen=True)
 class ProductPage:
     status: str
-    source_url: Optional[str] = None
-    sha256: Optional[str] = None
+    source_url: str | None = None
+    sha256: str | None = None
     records: tuple[ProductRecord, ...] = ()
     review_reasons: tuple[str, ...] = ()
     verification: str = "UNVERIFIED"

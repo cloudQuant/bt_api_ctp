@@ -7,6 +7,7 @@ from datetime import datetime
 
 def project_quote_v2_timestamps(row, *, pick, seconds):
     """Project native fields without asserting source-clock or freshness proof."""
+
     def timestamp(value):
         if isinstance(value, str):
             text = value.strip()
@@ -31,9 +32,7 @@ def project_quote_v2_timestamps(row, *, pick, seconds):
     except (TypeError, ValueError):
         exchange_time = None
     try:
-        received_wall = timestamp(
-            pick(row, "recv_time_utc", "received_wall_time", "receive_time")
-        )
+        received_wall = timestamp(pick(row, "recv_time_utc", "received_wall_time", "receive_time"))
     except (TypeError, ValueError):
         received_wall = None
     received_monotonic = pick(

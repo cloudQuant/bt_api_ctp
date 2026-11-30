@@ -12,7 +12,7 @@ import logging
 import threading
 import time
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from bt_api_ctp.collector.lifecycle import check_stop
@@ -28,7 +28,7 @@ _logger = logging.getLogger(__name__)
 
 
 def _iso_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 class CtpMdSubscriber:
@@ -233,7 +233,7 @@ class CtpMdSubscriber:
         if generation != self._last_generation:
             self._generation_changes.append(
                 {
-                    "at": datetime.now(timezone.utc).isoformat(),
+                    "at": datetime.now(UTC).isoformat(),
                     "generation": generation,
                 }
             )

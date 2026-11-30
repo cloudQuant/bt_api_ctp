@@ -128,9 +128,7 @@ def _freeze_record_data(
         raise ValueError
     if error_code is not None and not _integer(error_code):
         raise ValueError
-    if login_request_id is not None and (
-        not _integer(login_request_id) or login_request_id <= 0
-    ):
+    if login_request_id is not None and (not _integer(login_request_id) or login_request_id <= 0):
         raise ValueError
     if is_last is not None and type(is_last) is not bool:
         raise ValueError
@@ -209,9 +207,12 @@ class CtpGatewayReturnBuffer:
         """Pin records after the present sequence, without consuming prior rows."""
         self._check_owner()
         with self._lock:
-            if (self._order_cut_window is not None or self._gap_reason is not None
-                    or type(self._last_sequence) is not int
-                    or not 0 <= self._last_sequence <= _MAX_INT):
+            if (
+                self._order_cut_window is not None
+                or self._gap_reason is not None
+                or type(self._last_sequence) is not int
+                or not 0 <= self._last_sequence <= _MAX_INT
+            ):
                 raise CtpGatewayReturnBufferError("ORDER_CUT_UNAVAILABLE")
             window = _OrderCutWindow(self._last_sequence)
             self._order_cut_window = window
@@ -222,8 +223,12 @@ class CtpGatewayReturnBuffer:
         if os.getpid() != self._pid:
             return False
         with self._lock:
-            if (self._order_cut_window is not window or window.invalid
-                    or window.end_sequence is not None or self._gap_reason is not None):
+            if (
+                self._order_cut_window is not window
+                or window.invalid
+                or window.end_sequence is not None
+                or self._gap_reason is not None
+            ):
                 return False
             window.end_sequence = self._last_sequence
             return True
@@ -231,13 +236,18 @@ class CtpGatewayReturnBuffer:
     def _read_order_cut_window(self, window: _OrderCutWindow):
         self._check_owner()
         with self._lock:
-            if (self._order_cut_window is not window or window.invalid
-                    or window.end_sequence is None or self._gap_reason is not None):
+            if (
+                self._order_cut_window is not window
+                or window.invalid
+                or window.end_sequence is None
+                or self._gap_reason is not None
+            ):
                 return None
             records = tuple(record for record, _ in window.records)
-            if (len(records) != window.end_sequence - window.begin_sequence
-                    or any(record.sequence != window.begin_sequence + index + 1
-                           for index, record in enumerate(records))):
+            if len(records) != window.end_sequence - window.begin_sequence or any(
+                record.sequence != window.begin_sequence + index + 1
+                for index, record in enumerate(records)
+            ):
                 window.invalid = True
                 return None
             return window.begin_sequence, window.end_sequence, records
@@ -323,8 +333,11 @@ class CtpGatewayReturnBuffer:
             self._last_sequence = sequence
             window = self._order_cut_window
             if window is not None and window.end_sequence is None and not window.invalid:
-                if (sequence > _MAX_INT or len(window.records) >= self._capacity
-                        or size > self._max_bytes - window.byte_count):
+                if (
+                    sequence > _MAX_INT
+                    or len(window.records) >= self._capacity
+                    or size > self._max_bytes - window.byte_count
+                ):
                     window.invalid = True
                 else:
                     window.records.append((record, size))

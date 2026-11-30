@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from math import isfinite
 from typing import Any
 
@@ -116,12 +116,12 @@ class CtpTickerData(TickerData):
         self.underlying_instrument = _optional_text(underlying_instrument)
         self.strike_price = _positive_finite_number(strike_price)
         if isinstance(recv_time_utc, (int, float)):
-            recv_time_utc = datetime.fromtimestamp(float(recv_time_utc), timezone.utc)
+            recv_time_utc = datetime.fromtimestamp(float(recv_time_utc), UTC)
         elif isinstance(recv_time_utc, str):
             recv_time_utc = datetime.fromisoformat(recv_time_utc.replace("Z", "+00:00"))
-        self.recv_time_utc = recv_time_utc or datetime.now(timezone.utc)
+        self.recv_time_utc = recv_time_utc or datetime.now(UTC)
         if self.recv_time_utc.tzinfo is None:
-            self.recv_time_utc = self.recv_time_utc.replace(tzinfo=timezone.utc)
+            self.recv_time_utc = self.recv_time_utc.replace(tzinfo=UTC)
         self.recv_monotonic_ns = int(recv_monotonic_ns or time.monotonic_ns())
         self.event_time_utc = None
         self.event_time_source = "unresolved"
@@ -248,9 +248,7 @@ class CtpTickerData(TickerData):
                 else "gap"
             )
         else:
-            self.continuity_status = (
-                "continuous" if continuity_status == "continuous" else "gap"
-            )
+            self.continuity_status = "continuous" if continuity_status == "continuous" else "gap"
         self.execution_eligible = False
         return self
 
@@ -270,7 +268,7 @@ class CtpTickerData(TickerData):
                 self.quality_flags.append("INVALID_EVENT_TIME")
                 self.event_time_source = "receive_fallback"
             else:
-                event_time = local_time.astimezone(timezone.utc)
+                event_time = local_time.astimezone(UTC)
                 self.event_time_source = "action_day"
         else:
             self.quality_flags.append("AMBIGUOUS_EVENT_DATE")

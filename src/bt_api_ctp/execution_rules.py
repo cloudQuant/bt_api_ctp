@@ -15,11 +15,10 @@ formula: quantity * (price * multiplier * ByMoney + ByVolume).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_EVEN, localcontext
-from typing import Callable
+from datetime import UTC, date, datetime
+from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation, localcontext
 
 from bt_api_base.execution_rules_protocol import (
     CommissionRuleFacts,
@@ -29,6 +28,7 @@ from bt_api_base.execution_rules_protocol import (
 )
 from bt_api_base.market_protocol import MarketInstrumentKey
 from bt_api_base.service_protocol import MAX_REFERENCE_BYTES
+
 from bt_api_ctp.instrument_metadata import CtpInstrumentMetadata
 
 _NATIVE_PRODUCT_CLASSES = frozenset({"2", "6"})
@@ -344,10 +344,7 @@ def instrument_facts_from_ctp_metadata(
     observed = _parse_utc_timestamp(metadata.observed_at_utc)
     if type(expires_at_utc) is not datetime or expires_at_utc.tzinfo is None:
         raise CtpExecutionRulesError("RULE_EXPIRY_INVALID")
-    if (
-        expires_at_utc.utcoffset() != timezone.utc.utcoffset(expires_at_utc)
-        or expires_at_utc <= observed
-    ):
+    if expires_at_utc.utcoffset() != UTC.utcoffset(expires_at_utc) or expires_at_utc <= observed:
         raise CtpExecutionRulesError("RULE_EXPIRY_INVALID")
 
     asset_kind = (
@@ -513,7 +510,7 @@ def _parse_utc_timestamp(value: object) -> datetime:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as exc:
         raise CtpExecutionRulesError("OBSERVATION_TIME_INVALID") from exc
-    if parsed.tzinfo is None or parsed.utcoffset() != timezone.utc.utcoffset(parsed):
+    if parsed.tzinfo is None or parsed.utcoffset() != UTC.utcoffset(parsed):
         raise CtpExecutionRulesError("OBSERVATION_TIME_INVALID")
     return parsed
 
@@ -554,12 +551,8 @@ def evaluate_ctp_order_rules(
         return _decision(request, "unavailable", "INSTRUMENT_SCOPE_MISMATCH", facts)
     if facts.session_generation != request.session_generation:
         return _decision(request, "unavailable", "SESSION_GENERATION_MISMATCH", facts)
-    now = now_utc if now_utc is not None else datetime.now(timezone.utc)
-    if (
-        type(now) is not datetime
-        or now.tzinfo is None
-        or now.utcoffset() != timezone.utc.utcoffset(now)
-    ):
+    now = now_utc if now_utc is not None else datetime.now(UTC)
+    if type(now) is not datetime or now.tzinfo is None or now.utcoffset() != UTC.utcoffset(now):
         raise ValueError("now_utc must be timezone-aware UTC")
     if facts.expires_at_utc is None or now >= facts.expires_at_utc:
         return _decision(request, "unavailable", "RULE_FACTS_EXPIRED", facts)
@@ -611,10 +604,7 @@ def evaluate_ctp_order_rules(
             or request.position_expires_at_utc is None
         ):
             return _decision(request, "unavailable", "POSITION_EVIDENCE_UNAVAILABLE", facts)
-        if (
-            now < request.position_observed_at_utc
-            or now >= request.position_expires_at_utc
-        ):
+        if now < request.position_observed_at_utc or now >= request.position_expires_at_utc:
             return _decision(request, "unavailable", "POSITION_EVIDENCE_STALE", facts)
         if not position_evidence_validated:
             return _decision(request, "unavailable", "POSITION_EVIDENCE_UNVERIFIED", facts)
@@ -696,9 +686,7 @@ def _position_action(
             if quantity > _decimal(available_text):
                 return "rejected", "CLOSE_SIZE_EXCEEDS_POSITION", None, None
             if offset in {"close_today", "close_yesterday"}:
-                bucket_field = (
-                    f"{position_side}_{offset}_size"
-                )
+                bucket_field = f"{position_side}_{offset}_size"
                 bucket_text = getattr(request, bucket_field)
                 if bucket_text is None:
                     return "unavailable", "POSITION_BUCKET_UNAVAILABLE", None, None
@@ -724,8 +712,10 @@ def _position_action(
             offset = "close"
         else:
             offset = "open"
-    position_side = ("long" if side == "buy" else "short") if offset == "open" else (
-        "short" if side == "buy" else "long"
+    position_side = (
+        ("long" if side == "buy" else "short")
+        if offset == "open"
+        else ("short" if side == "buy" else "long")
     )
     if request.position_side is not None and request.position_side != position_side:
         return "rejected", "NET_POSITION_SIDE_CONFLICT", None, None

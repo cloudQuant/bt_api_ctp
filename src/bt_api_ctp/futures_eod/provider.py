@@ -10,9 +10,9 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Any
 
 from bt_api_base.futures_eod_ranking_protocol import (
     FuturesEodCatalogScope,
@@ -39,7 +39,6 @@ from bt_api_base.market_protocol import MarketInstrumentKey
 from .cffex import (
     CFFEX_EOD_MAX_BYTES,
     CFFEX_EOD_SOURCE_ID,
-    CffexDailyReport,
     CffexEodError,
     fetch_cffex_eod,
 )
@@ -47,12 +46,11 @@ from .shfe import (
     SHFE_EOD_MAX_BYTES,
     SHFE_EOD_SOURCE_ID,
     SHFE_INE_EXCHANGE_IDS,
-    ShfeDailyReport,
     ShfeEodError,
     fetch_shfe_eod,
 )
 
-_UTC = timezone.utc
+_UTC = UTC
 _SUPPORTED_VENUES = frozenset(("CFFEX", "SHFE", "INE"))
 _DEFAULT_TIMEOUT_SECONDS = 10.0
 _MAX_TIMEOUT_SECONDS = 60.0
@@ -78,9 +76,9 @@ class CtpEodRankingError(RuntimeError):
 
 def _aware_utc(value: Any, field: str) -> datetime:
     if type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError("{} must be timezone-aware".format(field))
+        raise ValueError(f"{field} must be timezone-aware")
     if value.utcoffset() != timedelta(0):
-        raise ValueError("{} must use UTC".format(field))
+        raise ValueError(f"{field} must use UTC")
     return value
 
 
@@ -108,8 +106,7 @@ def _instrument_key(item: MarketInstrumentKey) -> tuple[str, ...]:
 def _known_candidate(record: FuturesCatalogRecord) -> bool:
     return (
         record.disposition is not FuturesCatalogDisposition.EXCLUDED
-        and record.contract_kind
-        in (FuturesContractKind.FUTURE, FuturesContractKind.UNKNOWN)
+        and record.contract_kind in (FuturesContractKind.FUTURE, FuturesContractKind.UNKNOWN)
     )
 
 
@@ -154,8 +151,8 @@ class CtpEodRankingProvider(FuturesEodRankingPort):
     def __init__(
         self,
         *,
-        openers: Optional[Mapping[str, Callable[..., Any]]] = None,
-        clock: Optional[Callable[[], datetime]] = None,
+        openers: Mapping[str, Callable[..., Any]] | None = None,
+        clock: Callable[[], datetime] | None = None,
         timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
         max_bytes: int = _MAX_RESPONSE_BYTES,
     ) -> None:
@@ -206,8 +203,7 @@ class CtpEodRankingProvider(FuturesEodRankingPort):
         ):
             raise CtpEodRankingError("catalog_invalid")
         if any(
-            item.instrument.environment != catalog.environment
-            for item in catalog.catalog_records
+            item.instrument.environment != catalog.environment for item in catalog.catalog_records
         ):
             raise CtpEodRankingError("catalog_invalid")
         try:
@@ -290,9 +286,8 @@ class CtpEodRankingProvider(FuturesEodRankingPort):
             if product_catalog_rows:
                 candidate_set_complete = catalog_family_complete
             else:
-                candidate_set_complete = (
-                    catalog.product_universe_complete is True
-                    and product in (catalog.product_universe or ())
+                candidate_set_complete = catalog.product_universe_complete is True and product in (
+                    catalog.product_universe or ()
                 )
             product_blockers = list(classification)
             if not candidate_set_complete:
@@ -418,13 +413,19 @@ class CtpEodRankingProvider(FuturesEodRankingPort):
     ]:
         now = _aware_utc(self._clock(), "observed_at")
         if deadline_blocked or now >= deadline:
-            return self._unavailable_source(
-                CFFEX_EOD_SOURCE_ID,
-                ("CFFEX",),
-                request.trading_day,
-                now,
-                "source_deadline_exceeded",
-            ), (), Counter(), Counter(), Counter()
+            return (
+                self._unavailable_source(
+                    CFFEX_EOD_SOURCE_ID,
+                    ("CFFEX",),
+                    request.trading_day,
+                    now,
+                    "source_deadline_exceeded",
+                ),
+                (),
+                Counter(),
+                Counter(),
+                Counter(),
+            )
         report = None
         try:
             report = fetch_cffex_eod(
@@ -436,13 +437,19 @@ class CtpEodRankingProvider(FuturesEodRankingPort):
             )
         except (CffexEodError, OSError, TimeoutError, ValueError):
             now = _aware_utc(self._clock(), "observed_at")
-            return self._unavailable_source(
-                CFFEX_EOD_SOURCE_ID,
-                ("CFFEX",),
-                request.trading_day,
-                now,
-                "source_fetch_or_parse_failed",
-            ), (), Counter(), Counter(), Counter()
+            return (
+                self._unavailable_source(
+                    CFFEX_EOD_SOURCE_ID,
+                    ("CFFEX",),
+                    request.trading_day,
+                    now,
+                    "source_fetch_or_parse_failed",
+                ),
+                (),
+                Counter(),
+                Counter(),
+                Counter(),
+            )
 
         target_ids = {item.product_id.upper() for item in products}
         scoped_rows = tuple(row for row in report.rows if row.product_id.upper() in target_ids)
@@ -497,7 +504,9 @@ class CtpEodRankingProvider(FuturesEodRankingPort):
                 mapping_blockers.append("ranking_value_invalid")
         for product in products:
             if not any(item.product == product for item in catalog.catalog_records):
-                if not catalog.product_universe_complete or product not in (catalog.product_universe or ()):
+                if not catalog.product_universe_complete or product not in (
+                    catalog.product_universe or ()
+                ):
                     unmatched[(product.venue, product.product_id)] += 0
         if unmatched:
             mapping_blockers.append("source_rows_unmatched")
@@ -551,13 +560,19 @@ class CtpEodRankingProvider(FuturesEodRankingPort):
         requested_venues = tuple(sorted({item.venue for item in products}))
         now = _aware_utc(self._clock(), "observed_at")
         if deadline_blocked or now >= deadline:
-            return self._unavailable_source(
-                SHFE_EOD_SOURCE_ID,
-                requested_venues,
-                request.trading_day,
-                now,
-                "source_deadline_exceeded",
-            ), (), Counter(), Counter(), Counter()
+            return (
+                self._unavailable_source(
+                    SHFE_EOD_SOURCE_ID,
+                    requested_venues,
+                    request.trading_day,
+                    now,
+                    "source_deadline_exceeded",
+                ),
+                (),
+                Counter(),
+                Counter(),
+                Counter(),
+            )
         report = None
         try:
             report = fetch_shfe_eod(
@@ -569,13 +584,19 @@ class CtpEodRankingProvider(FuturesEodRankingPort):
             )
         except (ShfeEodError, OSError, TimeoutError, ValueError):
             now = _aware_utc(self._clock(), "observed_at")
-            return self._unavailable_source(
-                SHFE_EOD_SOURCE_ID,
-                requested_venues,
-                request.trading_day,
-                now,
-                "source_fetch_or_parse_failed",
-            ), (), Counter(), Counter(), Counter()
+            return (
+                self._unavailable_source(
+                    SHFE_EOD_SOURCE_ID,
+                    requested_venues,
+                    request.trading_day,
+                    now,
+                    "source_fetch_or_parse_failed",
+                ),
+                (),
+                Counter(),
+                Counter(),
+                Counter(),
+            )
 
         target_groups = {item.product_id.casefold() for item in products}
         scoped_rows = tuple(
@@ -601,7 +622,9 @@ class CtpEodRankingProvider(FuturesEodRankingPort):
         for row in scoped_rows:
             source_key = (row.product_group_id.casefold(), row.delivery_month)
             target_products = tuple(
-                item for item in products if item.product_id.casefold() == row.product_group_id.casefold()
+                item
+                for item in products
+                if item.product_id.casefold() == row.product_group_id.casefold()
             )
             target_keys = tuple((item.venue, item.product_id) for item in target_products)
             if source_key in duplicate_keys:

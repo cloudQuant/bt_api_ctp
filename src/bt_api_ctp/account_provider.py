@@ -26,7 +26,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from math import isfinite
 from types import MappingProxyType
@@ -62,13 +62,13 @@ from bt_api_ctp.query import (
     _QUERY_MONOTONIC_CLOCK_DOMAIN,
     _QUERY_SOURCE_SEAL,
     QueryResult,
-    native_account_query_filters,
     _query_records_digest,
     _QuerySessionScope,
     _QuerySource,
+    native_account_query_filters,
 )
 
-_RESOURCE, = CTP_ACCOUNT_RESOURCE_COVERAGE
+(_RESOURCE,) = CTP_ACCOUNT_RESOURCE_COVERAGE
 _QUERY_METHODS = {
     "account": "query_account_result",
     "positions": "query_positions_result",
@@ -76,7 +76,7 @@ _QUERY_METHODS = {
 }
 _ACTIVE_ORDER_STATUS = frozenset({"1", "3", "b", "c"})
 _TERMINAL_ORDER_STATUS = frozenset({"0", "2", "4", "5"})
-_UTC = timezone.utc
+_UTC = UTC
 _CHINA = timezone(timedelta(hours=8))
 # Gateway execution observations (iteration 60). Trades are queried before
 # orders: an order row exists before any of its trades, so every trade of the
@@ -146,7 +146,10 @@ def _native_feed_connect_detail(feed: object) -> str:
             return "UNKNOWN"
         detail = object.__getattribute__(feed, "_gateway_connect_failure_detail")
         if type(detail) is str and detail in {
-            "FEED_PREFLIGHT_FAILED", "NATIVE_START_FAILED", "NATIVE_WAIT_FAILED", "READINESS_FALSE"
+            "FEED_PREFLIGHT_FAILED",
+            "NATIVE_START_FAILED",
+            "NATIVE_WAIT_FAILED",
+            "READINESS_FALSE",
         }:
             return detail
     except BaseException:
@@ -416,7 +419,8 @@ class CtpReadOnlyAccountSessionProvider:
         if any(
             key.environment != account_key.environment
             or not account_venue_contains_instrument_venue(account_key, key.venue)
-            for item in configured for key in item.instruments
+            for item in configured
+            for key in item.instruments
         ):
             # An authorized instrument outside this account realm can never
             # produce a valid observation; refuse before any native work.
@@ -625,10 +629,14 @@ class CtpReadOnlyAccountSessionProvider:
             self._execution_projector(
                 baseline_scope, account_key, managed_correlation=False, settings=settings
             )
-            if settings is not None else None
+            if settings is not None
+            else None
         )
         return _build_observation(
-            account_key, results, self._utc_clock(), projector=projector,
+            account_key,
+            results,
+            self._utc_clock(),
+            projector=projector,
             catalog=settings.catalog if settings is not None else None,
             trading_day=baseline_scope.trading_day,
         )
@@ -641,9 +649,7 @@ class CtpReadOnlyAccountSessionProvider:
         self._check_owner(allow_unbound=True)
         return self._account_read is not None
 
-    def begin_read_account(
-        self, *, generation: str, timeout: float
-    ) -> CtpAccountReadRequest:
+    def begin_read_account(self, *, generation: str, timeout: float) -> CtpAccountReadRequest:
         """Start the account read of ``read_account`` without native I/O or any wait.
 
         ``poll_read_account`` sends its three queries (account, positions,
@@ -678,8 +684,13 @@ class CtpReadOnlyAccountSessionProvider:
             raise CtpAccountSessionProviderError("QUERY_BUDGET_EXCEEDED")
         request = CtpAccountReadRequest(generation)
         self._account_read = _PendingAccountRead(
-            request, self._request_feed, self._trader, self._account_key,
-            self._service_generation, self._session_scope, deadline,
+            request,
+            self._request_feed,
+            self._trader,
+            self._account_key,
+            self._service_generation,
+            self._session_scope,
+            deadline,
         )
         return request
 
@@ -759,8 +770,12 @@ class CtpReadOnlyAccountSessionProvider:
             pending.results[query_name] = result
             pending.index += 1
         return self._complete_account_read(
-            pending.feed, pending.account_key, pending.service_generation,
-            pending.baseline_scope, pending.results, pending.deadline,
+            pending.feed,
+            pending.account_key,
+            pending.service_generation,
+            pending.baseline_scope,
+            pending.results,
+            pending.deadline,
         )
 
     def borrow_request_feed(self) -> object:
@@ -893,6 +908,7 @@ class CtpReadOnlyAccountSessionProvider:
         # issuing it; the old query scope is never relabeled.
         expected_stop_generation = self._native_connection_generation
         from bt_api_ctp.ctp.client import TraderClient
+
         if type(trader) is TraderClient and attempt is None and self._native_owner_created is True:
             try:
                 current_generation = trader.connection_generation
@@ -901,7 +917,10 @@ class CtpReadOnlyAccountSessionProvider:
             if (
                 type(current_generation) is not int
                 or current_generation <= 0
-                or (expected_stop_generation is not None and current_generation < expected_stop_generation)
+                or (
+                    expected_stop_generation is not None
+                    and current_generation < expected_stop_generation
+                )
             ):
                 return False
             expected_stop_generation = current_generation
@@ -1046,9 +1065,8 @@ class CtpReadOnlyAccountSessionProvider:
             or now_monotonic - source.completed_monotonic > _QUERY_EVIDENCE_MAX_TTL_SECONDS
             or type(source.trusted_expires_monotonic) not in (int, float)
             or not isfinite(source.trusted_expires_monotonic)
-            or source.trusted_expires_monotonic != (
-                source.completed_monotonic + _QUERY_EVIDENCE_MAX_TTL_SECONDS
-            )
+            or source.trusted_expires_monotonic
+            != (source.completed_monotonic + _QUERY_EVIDENCE_MAX_TTL_SECONDS)
             or now_monotonic > source.trusted_expires_monotonic
         ):
             raise CtpAccountSessionProviderError("QUERY_SOURCE_UNTRUSTED")
@@ -1218,7 +1236,10 @@ class CtpReadOnlyAccountSessionProvider:
             raise CtpAccountSessionProviderError("QUERY_SCOPE_CHANGED")
         trade_rows = tuple(results["trades"].records)
         order_rows = tuple(results["orders"].records)
-        if len(trade_rows) > _MAX_EXECUTION_QUERY_ROWS or len(order_rows) > _MAX_EXECUTION_QUERY_ROWS:
+        if (
+            len(trade_rows) > _MAX_EXECUTION_QUERY_ROWS
+            or len(order_rows) > _MAX_EXECUTION_QUERY_ROWS
+        ):
             raise CtpAccountSessionProviderError("EXECUTION_QUERY_TOO_LARGE")
         observed_at = _execution_observed_at(results, self._utc_clock())
         if state.projector is None:
@@ -1234,7 +1255,11 @@ class CtpReadOnlyAccountSessionProvider:
         )
 
     def _execution_projector(
-        self, scope: object, account_key: AccountKey, *, managed_correlation: bool = True,
+        self,
+        scope: object,
+        account_key: AccountKey,
+        *,
+        managed_correlation: bool = True,
         settings: _ExecutionSettings | None = None,
     ) -> Any:
         from bt_api_ctp.execution_query_projection import CtpExecutionQueryProjector
@@ -1375,9 +1400,13 @@ def _execution_observed_at(results: Mapping[str, QueryResult[Any]], utc_now: obj
     if type(utc_now) is not datetime or utc_now.utcoffset() != timedelta(0):
         raise CtpAccountSessionProviderError("QUERY_ROW_INVALID")
     completed = [result.completed_at_utc for result in results.values()]
-    if any(
-        not isinstance(value, datetime) or value.utcoffset() != timedelta(0) for value in completed
-    ) or max(completed) > utc_now:
+    if (
+        any(
+            not isinstance(value, datetime) or value.utcoffset() != timedelta(0)
+            for value in completed
+        )
+        or max(completed) > utc_now
+    ):
         raise CtpAccountSessionProviderError("QUERY_ROW_INVALID")
     return _utc_text(max(completed))
 
@@ -1473,7 +1502,9 @@ def _stage_execution_poll(
         if key not in state.conflicted:
             new_conflicts.setdefault(key, code)
 
-    def collect(kind: str, rows: tuple[Any, ...]) -> list[tuple[tuple[str, str], _ProjectedExecutionRow]]:
+    def collect(
+        kind: str, rows: tuple[Any, ...]
+    ) -> list[tuple[tuple[str, str], _ProjectedExecutionRow]]:
         groups: dict[str, list[tuple[tuple[str, str], _ProjectedExecutionRow]]] = {}
         for row in rows:
             try:
@@ -1593,17 +1624,12 @@ def _issued_by(trader: object, issuer: object) -> bool:
         return False
 
 
-def _native_stop_confirmed(
-    receipt: object, *, expected_generation: int | None
-) -> bool:
+def _native_stop_confirmed(receipt: object, *, expected_generation: int | None) -> bool:
     return bool(
         type(receipt) is CtpNativeStopReceipt
         and type(receipt.connection_generation) is int
         and receipt.connection_generation > 0
-        and (
-            expected_generation is None
-            or receipt.connection_generation == expected_generation
-        )
+        and (expected_generation is None or receipt.connection_generation == expected_generation)
         and receipt.complete is True
         and receipt.native_released is True
         and receipt.thread_alive is False
@@ -1642,7 +1668,12 @@ def _build_observation(
         account_rows = tuple(results["account"].records)
         position_rows = tuple(results["positions"].records)
         order_rows = tuple(results["orders"].records)
-        if not account_rows or len(account_rows) > 64 or len(position_rows) > 2048 or len(order_rows) > 2048:
+        if (
+            not account_rows
+            or len(account_rows) > 64
+            or len(position_rows) > 2048
+            or len(order_rows) > 2048
+        ):
             raise ValueError
         started = min(result.started_at_utc for result in results.values())
         completed = max(result.completed_at_utc for result in results.values())
@@ -1857,13 +1888,17 @@ def _ctp_margin_locked_text(row: Any) -> str | None:
     Returns ``None`` when ``CurrMargin`` is absent so rows without margin fields
     stay explicitly unknown instead of fabricating zero.
     """
-    raw_curr = row.get("CurrMargin") if isinstance(row, Mapping) else getattr(row, "CurrMargin", None)
+    raw_curr = (
+        row.get("CurrMargin") if isinstance(row, Mapping) else getattr(row, "CurrMargin", None)
+    )
     if raw_curr is None:
         return None
     total_margin = Decimal(_decimal_text(raw_curr))
     if total_margin < 0:
         raise ValueError
-    raw_frozen = row.get("FrozenMargin") if isinstance(row, Mapping) else getattr(row, "FrozenMargin", None)
+    raw_frozen = (
+        row.get("FrozenMargin") if isinstance(row, Mapping) else getattr(row, "FrozenMargin", None)
+    )
     if raw_frozen is not None:
         frozen_margin = Decimal(_decimal_text(raw_frozen))
         if frozen_margin < 0:
@@ -1896,9 +1931,7 @@ def _integer(value: Any) -> int:
 def _ctp_datetime_utc(date_value: Any, time_value: Any) -> str:
     date_text = _text(date_value)
     time_text = _text(time_value)
-    created = datetime.strptime(date_text + time_text, "%Y%m%d%H:%M:%S").replace(
-        tzinfo=_CHINA
-    )
+    created = datetime.strptime(date_text + time_text, "%Y%m%d%H:%M:%S").replace(tzinfo=_CHINA)
     return _utc_text(created.astimezone(_UTC))
 
 

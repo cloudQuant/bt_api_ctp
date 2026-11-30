@@ -1,5 +1,3 @@
-# Keep type hints resolvable on Python 3.9.
-# ruff: noqa: UP045
 """Collect the fixed INE public trading-hours page as unverified evidence.
 
 One HTTPS request in a supervised child supplies the exact raw bytes and their
@@ -21,13 +19,13 @@ import hashlib
 import http.client
 import json
 import math
-import socket
 import ssl
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
 if __name__ != "__main__":
     from bt_api_ctp._calendar_child_supervisor import supervise
@@ -68,9 +66,9 @@ class IneHoursResult:
     transport_status: str
     collected_at: datetime
     source: str = SOURCE
-    sha256: Optional[str] = None
-    page: Optional[Any] = None
-    raw_bytes: Optional[bytes] = field(default=None, repr=False)
+    sha256: str | None = None
+    page: Any | None = None
+    raw_bytes: bytes | None = field(default=None, repr=False)
     verification: str = "UNVERIFIED"
     coverage: str = "NOT_PROVEN"
     effective_dates: str = "NOT_PROVEN"
@@ -86,7 +84,7 @@ def _fetch_bytes(
     *,
     connection_factory: Callable = http.client.HTTPSConnection,
     _holiday: bool = False,
-) -> tuple[str, Optional[bytes]]:
+) -> tuple[str, bytes | None]:
     connection = None
     try:
         context = ssl.create_default_context()
@@ -131,7 +129,7 @@ def _fetch_bytes(
         return "HTTP_OK", bytes(data)
     except ssl.SSLError:
         return "TLS_ERROR", None
-    except (TimeoutError, socket.timeout):
+    except TimeoutError:
         return "NETWORK_TIMEOUT", None
     except Exception:
         return "NETWORK_ERROR", None
@@ -143,7 +141,7 @@ def _fetch_bytes(
                 pass
 
 
-def _encode(status: str, raw: Optional[bytes], *, _holiday: bool = False) -> bytes:
+def _encode(status: str, raw: bytes | None, *, _holiday: bool = False) -> bytes:
     if status not in _CHILD_STATUSES or (status == "HTTP_OK") != (type(raw) is bytes):
         raise ValueError("invalid child response")
     if raw is not None and (not raw or len(raw) > MAX_BYTES):
@@ -169,7 +167,7 @@ def _unique_pairs(pairs):
     return result
 
 
-def _decode(data: bytes, max_bytes: int, *, _holiday: bool = False) -> tuple[str, Optional[bytes]]:
+def _decode(data: bytes, max_bytes: int, *, _holiday: bool = False) -> tuple[str, bytes | None]:
     """Reject child attempts to claim supervisor-only statuses or forge bytes."""
     try:
         if type(data) is not bytes or len(data) > _CHILD_LIMIT:
@@ -249,7 +247,7 @@ def collect_ine_hours(
         or (raw is not None and (not raw or len(raw) > max_bytes))
     ):
         raise ValueError("invalid runner result")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     assurance = "SUPERVISED_DEFAULT_TLS_POLICY" if runner is _run_child else "INJECTED_UNVERIFIED"
     if raw is None:
         return IneHoursResult(transport, transport, now, transport_assurance=assurance)

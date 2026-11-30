@@ -97,7 +97,9 @@ def build_quote_v2_projector(*, pick, number, trusted_text, parent_attestation_m
         quality_flags = _ctp_quote_v2_quality_flags(row)
         trading_day = _ctp_quote_v2_text(row, "trading_day", "TradingDay")
         action_day = _ctp_quote_v2_text(row, "action_day", "ActionDay")
-        event_time_source = _ctp_quote_v2_text(row, "event_time_source", default="unresolved").lower()
+        event_time_source = _ctp_quote_v2_text(
+            row, "event_time_source", default="unresolved"
+        ).lower()
         source_clock_quality = _ctp_quote_v2_text(
             row, "source_clock_quality", default="unknown"
         ).lower()
@@ -236,7 +238,9 @@ def build_quote_v2_projector(*, pick, number, trusted_text, parent_attestation_m
                 cohort_now_receive_clock_error_ms=(
                     parent_attestation.cohort_now_receive_clock_error_ms
                 ),
-                cohort_now_receive_clock_quality=(parent_attestation.cohort_now_receive_clock_quality),
+                cohort_now_receive_clock_quality=(
+                    parent_attestation.cohort_now_receive_clock_quality
+                ),
                 cohort_now_freshness_verified=(parent_attestation.cohort_now_freshness_verified),
             )
         return result

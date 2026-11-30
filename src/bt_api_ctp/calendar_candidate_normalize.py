@@ -1,4 +1,3 @@
-# ruff: noqa: UP045
 """Deterministic bytes for an unverified, partial calendar supplement.
 
 Only lists with explicit set semantics in the experimental schema are sorted.
@@ -21,7 +20,6 @@ import hashlib
 import json
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Optional
 
 from bt_api_ctp.calendar_supplement import SupplementCandidate, SupplementError, _validate
 
@@ -31,8 +29,8 @@ _MAX_TOTAL_ITEMS = 20000
 @dataclass(frozen=True)
 class NormalizedCandidate:
     status: str
-    json_bytes: Optional[bytes] = None
-    sha256: Optional[str] = None
+    json_bytes: bytes | None = None
+    sha256: str | None = None
     reason: str = ""
     verification: str = "UNVERIFIED"
     coverage: str = "NOT_PROVEN"

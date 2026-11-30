@@ -281,15 +281,11 @@ class InstrumentStatusIngressBridge:
     def export_prior_pauses(self) -> tuple[InstrumentStatusPriorPause, ...]:
         return self._ledger.export_prior_pauses()
 
-    def seed_prior_pauses(
-        self, prior_pauses: object, *, reason: str | None = None
-    ) -> None:
+    def seed_prior_pauses(self, prior_pauses: object, *, reason: str | None = None) -> None:
         with self._lock:
             self._ledger.seed_prior_pauses(prior_pauses, reason=reason)
 
-    def carry_forward_from(
-        self, previous_bridge: object, *, reason: str | None = None
-    ) -> None:
+    def carry_forward_from(self, previous_bridge: object, *, reason: str | None = None) -> None:
         if type(previous_bridge) is not InstrumentStatusIngressBridge or previous_bridge is self:
             return
         previous_ledger = previous_bridge._ledger

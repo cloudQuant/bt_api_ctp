@@ -35,8 +35,8 @@ from bt_api_base.managed_execution_runtime_protocol import (
     OwnerThreadCallPort,
 )
 from bt_api_base.market_protocol import MarketInstrumentKey
-from bt_api_ctp.ctp.client import CtpExecutionGateError
 
+from bt_api_ctp.ctp.client import CtpExecutionGateError
 
 _CTP_FUTURE_ROUTE = "CTP___FUTURE"
 _CTP_BINDING_ERROR_CODES = frozenset(
@@ -168,9 +168,7 @@ class CtpOrderProviderRuntimeContext:
             value = getattr(self, name)
             if value is not None and not callable(value):
                 raise TypeError(f"{name} must be callable")
-        if (self.execution_economics_owner is None) != (
-            self.execution_economics_issuer is None
-        ):
+        if (self.execution_economics_owner is None) != (self.execution_economics_issuer is None):
             raise TypeError("execution economics owner and issuer must be supplied together")
         if self.order_provider_authority_source is not None and type(
             self.order_provider_authority_source
@@ -283,7 +281,10 @@ class CtpOrderRequestProvider:
         self._issuer = issuer
         self._execution_store = execution_store
         self._scope = scope
-        if runtime_context is not None and type(runtime_context) is not CtpOrderProviderRuntimeContext:
+        if (
+            runtime_context is not None
+            and type(runtime_context) is not CtpOrderProviderRuntimeContext
+        ):
             raise CtpExecutionGateError("ctp_order_provider_runtime_context_invalid")
         self._runtime_context = runtime_context
         if runtime_context is not None:
@@ -401,9 +402,7 @@ class CtpOrderRequestProvider:
                 execution_store=execution_store,
                 scope=scope,
                 selected_trader_client=(
-                    self._trader_client
-                    if context.registered_sim_authority is not None
-                    else None
+                    self._trader_client if context.registered_sim_authority is not None else None
                 ),
                 registered_sim_authority=context.registered_sim_authority,
             )
@@ -726,6 +725,7 @@ class CtpOrderRequestProvider:
             raise CtpExecutionGateError("ctp_order_correlation_route_mismatch")
         if issuer_reservation is None or type(issuer_reservation) is bool:
             raise CtpExecutionGateError("ctp_order_issuer_reservation_required")
+
         def bind() -> object:
             binding = self._ensure_binding_on_owner_thread()
             try:
@@ -792,6 +792,7 @@ class CtpOrderRequestProvider:
             raise CtpExecutionGateError("ctp_order_provider_reservation_required")
         if authorization is None or type(authorization) is bool:
             raise CtpExecutionGateError("ctp_order_authorization_required")
+
         def claim(bridge: Any) -> object:
             if operation == "submit":
                 self._read_verified_instrument_metadata(request, bridge)
@@ -827,6 +828,7 @@ class CtpOrderRequestProvider:
             raise CtpExecutionGateError("ctp_order_claim_required")
         if authorization is None or type(authorization) is bool:
             raise CtpExecutionGateError("ctp_order_authorization_required")
+
         def submit(bridge: Any) -> object:
             self._read_verified_instrument_metadata(request, bridge)
             return bridge.submit_correlated_order(
@@ -904,7 +906,7 @@ class CtpOrderRequestProvider:
 
     def verify_cancel_response(
         self,
-        correlation: "OrderCorrelation",
+        correlation: OrderCorrelation,
         response: object,
         *,
         issuer_reservation: object,

@@ -3,6 +3,7 @@
 The Execution store supplies its error type and digest-shape validator and
 retains the transaction, source owner, writer fence and persistent state.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -125,6 +126,7 @@ def callback_payload_from_record(
     except (AttributeError, TypeError, ValueError, KeyError, UnicodeError):
         raise ContractValidationError("CTP callback ingress record is invalid") from None
 
+
 def query_named_scalar(
     payload: Mapping[str, Any], slot: int, expected_name: str, *, error_type
 ) -> Any:
@@ -133,9 +135,7 @@ def query_named_scalar(
     if type(named) is not list:
         raise error_type("CTP query callback arguments are not captured")
     matches = [
-        item
-        for item in named
-        if isinstance(item, dict) and item.get("argument_slot") == slot
+        item for item in named if isinstance(item, dict) and item.get("argument_slot") == slot
     ]
     if len(matches) != 1:
         raise error_type("CTP query callback argument slot is ambiguous")
@@ -160,6 +160,7 @@ def callback_field(payload: Mapping[str, Any], argument_slot: int, field_name: s
                 return None
             return item.get("value")
     return None
+
 
 def callback_named_arg(payload: Mapping[str, Any], slot: int) -> Any:
     if slot < 0 or slot >= len(payload["named_args"]):

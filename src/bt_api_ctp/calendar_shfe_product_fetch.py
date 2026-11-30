@@ -16,15 +16,14 @@ import http.client
 import importlib.util
 import json
 import math
-import socket
 import ssl
 import subprocess  # noqa: F401 - existing offline test injection port
 import sys
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import Callable, Optional
 
 if __name__ == "__main__":
     spec = importlib.util.spec_from_file_location(
@@ -88,7 +87,7 @@ class ProductFetchResult:
     transport_status: str
     parse_status: str
     collected_at: datetime
-    page: Optional[ProductPage]
+    page: ProductPage | None
     source: str
     transport_assurance: str
     identity_status: str
@@ -155,7 +154,7 @@ def _fetch_and_parse(
         return "HTTP_OK", page
     except ssl.SSLError:
         return "TLS_ERROR", None
-    except (TimeoutError, socket.timeout):
+    except TimeoutError:
         return "NETWORK_TIMEOUT", None
     except Exception:
         return "NETWORK_ERROR", None
@@ -371,7 +370,7 @@ def collect_product_page(
         result,
         transport,
         parse,
-        datetime.now(timezone.utc),
+        datetime.now(UTC),
         page,
         SOURCES[source_key],
         "SUPERVISED_DEFAULT_TLS_POLICY" if runner is _run_child else "INJECTED_UNVERIFIED",

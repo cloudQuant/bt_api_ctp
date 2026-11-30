@@ -22,11 +22,11 @@ import re
 import urllib.error
 import urllib.request
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from email.utils import parsedate_to_datetime
-from typing import Any, Callable, Optional, Tuple
-
+from typing import Any
 
 CFFEX_EOD_SOURCE_ID = "cffex-public-daily-quote-csv-v1"
 CFFEX_EOD_URL_TEMPLATE = "http://www.cffex.com.cn/fzjy/mrhq/{year_month}/{day}/{trading_day}_1.csv"
@@ -98,7 +98,7 @@ def cffex_eod_url(trading_day: date) -> str:
 
 def _aware_datetime(value: Any, field: str) -> datetime:
     if type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError("{} must be timezone-aware".format(field))
+        raise ValueError(f"{field} must be timezone-aware")
     return value
 
 
@@ -126,9 +126,9 @@ class CffexDailySummaryRow:
     """One explicitly recognized total row, never a ranking candidate."""
 
     label: str
-    volume: Optional[int]
-    open_interest: Optional[int]
-    open_interest_change: Optional[int]
+    volume: int | None
+    open_interest: int | None
+    open_interest_change: int | None
     source_row_index: int
 
 
@@ -142,13 +142,13 @@ class CffexDailyReport:
     trading_day: date
     available_at: datetime
     retrieved_at: datetime
-    rows: Tuple[CffexDailyContractRow, ...]
+    rows: tuple[CffexDailyContractRow, ...]
     source_row_count: int
     futures_row_count: int
     option_row_count: int
-    summary_rows: Tuple[CffexDailySummaryRow, ...]
-    summary_label_counts: Tuple[Tuple[str, int], ...]
-    http_last_modified_at: Optional[datetime]
+    summary_rows: tuple[CffexDailySummaryRow, ...]
+    summary_label_counts: tuple[tuple[str, int], ...]
+    http_last_modified_at: datetime | None
     volume_unit: str = "contracts_single_sided"
     open_interest_unit: str = "contracts_single_sided"
 
@@ -158,7 +158,7 @@ def parse_cffex_eod_csv(
     *,
     trading_day: date,
     retrieved_at: datetime,
-    http_last_modified: Optional[str] = None,
+    http_last_modified: str | None = None,
     max_bytes: int = CFFEX_EOD_MAX_BYTES,
 ) -> CffexDailyReport:
     """Parse the observed CFFEX 14-column CP936 daily CSV structure."""
@@ -248,7 +248,7 @@ def parse_cffex_eod_csv(
             raise CffexEodError("INVALID_LAST_MODIFIED") from None
         if parsed.tzinfo is None or parsed.utcoffset() is None:
             raise CffexEodError("INVALID_LAST_MODIFIED")
-        if parsed.astimezone(timezone.utc) > retrieved.astimezone(timezone.utc):
+        if parsed.astimezone(UTC) > retrieved.astimezone(UTC):
             raise CffexEodError("LAST_MODIFIED_AFTER_RETRIEVAL")
         last_modified_at = parsed
 
@@ -257,7 +257,7 @@ def parse_cffex_eod_csv(
     summary_counts = Counter(row.label for row in summary_rows)
     return CffexDailyReport(
         source_id=CFFEX_EOD_SOURCE_ID,
-        snapshot_id="{}:{}".format(day_text, digest[:16]),
+        snapshot_id=f"{day_text}:{digest[:16]}",
         source_sha256=digest,
         trading_day=day,
         available_at=retrieved,
@@ -305,8 +305,8 @@ def fetch_cffex_eod(
     *,
     timeout_seconds: float = CFFEX_EOD_TIMEOUT_SECONDS,
     max_bytes: int = CFFEX_EOD_MAX_BYTES,
-    opener: Optional[Callable[..., Any]] = None,
-    clock: Optional[Callable[[], datetime]] = None,
+    opener: Callable[..., Any] | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> CffexDailyReport:
     """Fetch one explicit CFFEX daily file; importing this module is offline."""
 
@@ -347,7 +347,7 @@ def fetch_cffex_eod(
     except (urllib.error.URLError, TimeoutError, OSError):
         raise CffexEodError("FETCH_FAILED") from None
 
-    retrieved_at = datetime.now(timezone.utc) if clock is None else clock()
+    retrieved_at = datetime.now(UTC) if clock is None else clock()
     return parse_cffex_eod_csv(
         raw_bytes,
         trading_day=day,
@@ -355,5 +355,3 @@ def fetch_cffex_eod(
         http_last_modified=last_modified,
         max_bytes=max_bytes,
     )
-
-

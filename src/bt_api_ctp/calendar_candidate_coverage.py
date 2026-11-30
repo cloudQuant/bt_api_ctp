@@ -1,4 +1,3 @@
-# ruff: noqa: UP045
 """Bounded structural coverage checks for explicit, unverified CTP candidates.
 
 Each requested inclusive date is queried as supplied; no weekday or trading-day

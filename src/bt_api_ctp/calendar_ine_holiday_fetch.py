@@ -1,5 +1,3 @@
-# Keep type hints resolvable on Python 3.9.
-# ruff: noqa: UP045
 """Collect the fixed INE public holiday page as unverified evidence.
 
 One supervised HTTPS request returns the same raw bytes that the parent hashes
@@ -13,9 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Callable, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 from bt_api_ctp.calendar_ine_holiday import (
     MAX_BYTES,
@@ -32,9 +31,9 @@ class IneHolidayFetchResult:
     transport_status: str
     collected_at: datetime
     source: str = SOURCE_URL
-    sha256: Optional[str] = None
-    page: Optional[Any] = None
-    raw_bytes: Optional[bytes] = field(default=None, repr=False)
+    sha256: str | None = None
+    page: Any | None = None
+    raw_bytes: bytes | None = field(default=None, repr=False)
     verification: str = "UNVERIFIED"
     coverage: str = "NOT_PROVEN"
     publication: str = "NOT_AUTHORIZED"
@@ -66,7 +65,7 @@ def collect_ine_holiday(
         or (raw is not None and (not raw or len(raw) > max_bytes))
     ):
         raise ValueError("invalid runner result")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     assurance = (
         "SUPERVISED_DEFAULT_TLS_POLICY" if runner is _run_holiday_child else "INJECTED_UNVERIFIED"
     )

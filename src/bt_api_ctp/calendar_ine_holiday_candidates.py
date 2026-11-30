@@ -1,4 +1,3 @@
-# ruff: noqa: UP045
 """Convert explicit INE holiday statements to an unverified partial supplement.
 
 The raw page and parsed candidate must match exactly. The conversion records
@@ -10,7 +9,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Optional
 
 from bt_api_ctp.calendar_ine_holiday import SOURCE_URL, IneHolidayCandidate, parse_ine_holiday
 from bt_api_ctp.calendar_supplement import SupplementCandidate, SupplementError, _validate
@@ -31,7 +29,7 @@ class IneUnresolvedNight:
 @dataclass(frozen=True)
 class IneHolidayConversion:
     status: str
-    supplement: Optional[SupplementCandidate] = None
+    supplement: SupplementCandidate | None = None
     unresolved_nights: tuple[IneUnresolvedNight, ...] = ()
     verification: str = "UNVERIFIED"
     coverage: str = "NOT_PROVEN"

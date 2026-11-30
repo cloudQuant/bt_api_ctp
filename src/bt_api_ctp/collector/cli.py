@@ -322,9 +322,7 @@ def build_engine(
             raise RuntimeError("ctp_trader_login_timeout")
         _logger.info("CTP trader login OK (front=%s)", td_front)
 
-        md_client = MdClient(
-            md_front, broker_id, user_id, password, allow_zero_login_response=True
-        )
+        md_client = MdClient(md_front, broker_id, user_id, password, allow_zero_login_response=True)
         subscriber = CtpMdSubscriber(
             md_client,
             batch_size=int(subscription.get("batch_size", 100)),

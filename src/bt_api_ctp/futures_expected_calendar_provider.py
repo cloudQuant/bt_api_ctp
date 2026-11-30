@@ -9,16 +9,17 @@ independently validated neutral snapshot by SDK composition.
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta, timezone
 import hashlib
 import json
+from collections.abc import Mapping
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from threading import RLock
-from typing import Any, Mapping
+from typing import Any
 from weakref import WeakValueDictionary
 
 from bt_api_base.futures_expected_calendar_protocol import (
-    FuturesExpectedCalendarEvidence,
     FuturesExpectedCalendarError,
+    FuturesExpectedCalendarEvidence,
     FuturesExpectedCalendarNotice,
     FuturesExpectedCalendarPort,
     FuturesExpectedCalendarRequest,
@@ -34,10 +35,9 @@ from bt_api_base.futures_expected_calendar_protocol import (
 )
 from bt_api_base.futures_market_protocol import FuturesProductKey
 
-
 EXPECTED_RULE_EVIDENCE_MODE = "expected_rule_derived"
 RULE_REVIEW_VERSION = "public-rule-review-2026-10-26"
-RULE_REVIEW_RETRIEVED_AT_UTC = datetime(2026, 10, 26, 15, 23, 19, tzinfo=timezone.utc)
+RULE_REVIEW_RETRIEVED_AT_UTC = datetime(2026, 10, 26, 15, 23, 19, tzinfo=UTC)
 SUPPORTED_START = date(2026, 1, 1)
 SUPPORTED_END = date(2026, 12, 31)
 CHINA_TIME = timezone(timedelta(hours=8), "China Standard Time")
@@ -65,8 +65,7 @@ STATE_COUNCIL_2026_MAKEUP_WEEKENDS = (
 )
 
 STATE_COUNCIL_HOLIDAY_URL = (
-    "https://big5.www.gov.cn/gate/big5/www.gov.cn/zhengce/zhengceku/"
-    "202511/content_7047091.htm"
+    "https://big5.www.gov.cn/gate/big5/www.gov.cn/zhengce/zhengceku/202511/content_7047091.htm"
 )
 STATE_COUNCIL_HOLIDAY_REPRODUCTION_URL = (
     "https://www.beijing.gov.cn/cs/gncs/zcwj/202603/t20260327_4568275.html"
@@ -95,8 +94,7 @@ EXCHANGE_RULE_SOURCE_URLS = {
         "68c0dce01f984475be768ed93afd9b4f.pdf",
         "https://www.czce.com.cn/cn/content_file/flfg/zcjywgz/ywbf/2026/5/"
         "a5ad00e02e484498abdbac8ddbfd5c35.pdf",
-        "https://www.czce.com.cn/cn/flfg/zcjywgz/pzxz/webinfo/2024/02/"
-        "1708568084281851.htm",
+        "https://www.czce.com.cn/cn/flfg/zcjywgz/pzxz/webinfo/2024/02/1708568084281851.htm",
         "https://finance.eastmoney.com/a/202512173594248238.html",
         "https://www.founderfu.com/fzzqqh_2019/details_247_85034.html",
     ),
@@ -109,15 +107,13 @@ EXCHANGE_RULE_SOURCE_URLS = {
         "https://www.e-cffex.com.cn/u/cms/www/202007/08152522nwhg.pdf",
         "https://www.e-cffex.com.cn/u/cms/www/202007/08152340rnz2.pdf",
         "https://e-cffex.com.cn/u/cms/www/202007/08152235b2ys.pdf",
-        "https://oa.hicend.com.cn/ftpfile/static/file/upload/file/202304/17/"
-        "kmaiwuEFxlDM8cuu.pdf",
+        "https://oa.hicend.com.cn/ftpfile/static/file/upload/file/202304/17/kmaiwuEFxlDM8cuu.pdf",
         "https://www.cffex.com.cn/u/cms/www/202405/31111942nrka.pdf",
         "https://news.bjd.com.cn/2025/12/17/11469627.shtml",
     ),
     "GFEX": (
         "https://www.gfex.com.cn/gfex/sspzb/sspz.shtml",
-        "https://www.gfex.com.cn/gfex/sytslqhhy/202307/"
-        "9ad927b8ec4c458594e172fd1ada2a9b.shtml",
+        "https://www.gfex.com.cn/gfex/sytslqhhy/202307/9ad927b8ec4c458594e172fd1ada2a9b.shtml",
         "https://www.gfex.com.cn/en/Notices/202601/ecd5e39ce8a04d2eb0a88d47ba2abd26.shtml",
     ),
 }
@@ -260,9 +256,7 @@ def _manifest_payload(
             for session_id, start, end in CFFEX_TREASURY_SESSIONS
         ],
         "selected_contract_last_trading_days": {
-            "{}.{}".format(product.venue, product.product_id): [
-                day.isoformat() for day in sorted(days)
-            ]
+            f"{product.venue}.{product.product_id}": [day.isoformat() for day in sorted(days)]
             for product, days in sorted(
                 product_days.items(), key=lambda pair: (pair[0].venue, pair[0].product_id)
             )
@@ -273,8 +267,10 @@ def _manifest_payload(
 
 def _source_urls(venue: str) -> tuple[str, ...]:
     return tuple(
-        sorted((STATE_COUNCIL_HOLIDAY_URL, STATE_COUNCIL_HOLIDAY_REPRODUCTION_URL)
-               + EXCHANGE_RULE_SOURCE_URLS[venue])
+        sorted(
+            (STATE_COUNCIL_HOLIDAY_URL, STATE_COUNCIL_HOLIDAY_REPRODUCTION_URL)
+            + EXCHANGE_RULE_SOURCE_URLS[venue]
+        )
     )
 
 
@@ -289,8 +285,8 @@ def _window(
     return FuturesExpectedSessionWindow(
         trading_day=trading_day,
         session_date=trading_day,
-        start_at_utc=local_start.astimezone(timezone.utc),
-        end_at_utc=local_end.astimezone(timezone.utc),
+        start_at_utc=local_start.astimezone(UTC),
+        end_at_utc=local_end.astimezone(UTC),
         session_id=session_id,
     )
 
@@ -310,7 +306,9 @@ def _product_windows(
         intervals = CFFEX_INDEX_SESSIONS
     else:
         return None
-    return tuple(_window(session_id, trading_day, start, end) for session_id, start, end in intervals)
+    return tuple(
+        _window(session_id, trading_day, start, end) for session_id, start, end in intervals
+    )
 
 
 class CtpFuturesExpectedCalendarProvider(FuturesExpectedCalendarPort):
@@ -318,13 +316,9 @@ class CtpFuturesExpectedCalendarProvider(FuturesExpectedCalendarPort):
 
     def __init__(self, route: SelectedFuturesExpectedCalendarRoute) -> None:
         if type(route) is not SelectedFuturesExpectedCalendarRoute:
-            raise FuturesExpectedCalendarError(
-                "FUTURES_EXPECTED_CALENDAR_PROVIDER_ROUTE_INVALID"
-            )
+            raise FuturesExpectedCalendarError("FUTURES_EXPECTED_CALENDAR_PROVIDER_ROUTE_INVALID")
         if route.exchange_name != "CTP___FUTURE":
-            raise FuturesExpectedCalendarError(
-                "FUTURES_EXPECTED_CALENDAR_PROVIDER_ROUTE_INVALID"
-            )
+            raise FuturesExpectedCalendarError("FUTURES_EXPECTED_CALENDAR_PROVIDER_ROUTE_INVALID")
         self._route = route
         self._issued: WeakValueDictionary[int, FuturesExpectedCalendarSnapshot] = (
             WeakValueDictionary()
@@ -350,7 +344,9 @@ class CtpFuturesExpectedCalendarProvider(FuturesExpectedCalendarPort):
         if request.as_of_utc.year != 2026 or any(
             item.trading_day.year != 2026 for item in request.current_trading_days
         ):
-            return self._unavailable(request, manifest, "FUTURES_EXPECTED_CALENDAR_YEAR_UNSUPPORTED")
+            return self._unavailable(
+                request, manifest, "FUTURES_EXPECTED_CALENDAR_YEAR_UNSUPPORTED"
+            )
         if request.as_of_utc < RULE_REVIEW_RETRIEVED_AT_UTC:
             return self._unavailable(
                 request,
@@ -418,7 +414,7 @@ class CtpFuturesExpectedCalendarProvider(FuturesExpectedCalendarPort):
             if len(venue_products) * len(coverage_days) > MAX_PRODUCT_DAY_ROWS:
                 blockers.append("FUTURES_EXPECTED_SCOPE_LIMIT_EXCEEDED")
                 continue
-            source_id = "{}.expected-daytime-2026".format(venue)
+            source_id = f"{venue}.expected-daytime-2026"
             annual_notice = EXCHANGE_ANNUAL_NOTICE_METADATA.get(venue)
             notices = ()
             if annual_notice is not None:
@@ -472,7 +468,11 @@ class CtpFuturesExpectedCalendarProvider(FuturesExpectedCalendarPort):
                     )
 
         blockers = sorted(set(blockers))
-        status = FuturesExpectedCalendarStatus.COMPLETE if not blockers else FuturesExpectedCalendarStatus.PARTIAL
+        status = (
+            FuturesExpectedCalendarStatus.COMPLETE
+            if not blockers
+            else FuturesExpectedCalendarStatus.PARTIAL
+        )
         result = FuturesExpectedCalendarSnapshot(
             request=request,
             status=status,
@@ -519,9 +519,7 @@ def create_ctp_expected_calendar_provider(
 
 def register_ctp_futures_expected_calendar_provider(registry: object) -> None:
     if registry is None or not callable(getattr(registry, "register", None)):
-        raise FuturesExpectedCalendarError(
-            "FUTURES_EXPECTED_CALENDAR_PROVIDER_ROUTE_INVALID"
-        )
+        raise FuturesExpectedCalendarError("FUTURES_EXPECTED_CALENDAR_PROVIDER_ROUTE_INVALID")
     registry.register("CTP___FUTURE", create_ctp_expected_calendar_provider)
 
 

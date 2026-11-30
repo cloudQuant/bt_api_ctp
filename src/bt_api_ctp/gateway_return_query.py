@@ -16,16 +16,16 @@ import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Any
 
 from bt_api_ctp.ctp.client import TraderClient, _TraderSpi
 from bt_api_ctp.query import (
-    QueryResult,
     _QUERY_EVIDENCE_MAX_TTL_SECONDS,
-    _QuerySource,
+    QueryResult,
     _query_records_digest,
+    _QuerySource,
     native_account_query_filters,
 )
 from bt_api_ctp.query_result_validation import validate_ctp_reconciliation_query_result
@@ -41,7 +41,7 @@ _MAX_FIELD_NAME_BYTES = 128
 _MAX_TEXT_BYTES = 4096
 _MAX_BATCH_BYTES = 16 * 1024 * 1024
 _BATCH_SEAL = object()
-_UTC = timezone.utc
+_UTC = UTC
 # Why a native result was not accepted (I63-E134 asks which one happens live).
 # The code only names the reason; acceptance is decided by the checks alone.
 _FAILURE_CODES = MappingProxyType(
@@ -86,8 +86,11 @@ def _untrusted_code(result: object) -> str:
     if code is None:
         late = result.late_callback_count
         return "QUERY_LATE_CALLBACK" if type(late) is int and late > 0 else "QUERY_UNTRUSTED"
-    if (code in ("QUERY_SUBMIT_REJECTED", "QUERY_VENUE_ERROR") and type(number) is int
-            and 0 < abs(number) < 10_000):
+    if (
+        code in ("QUERY_SUBMIT_REJECTED", "QUERY_VENUE_ERROR")
+        and type(number) is int
+        and 0 < abs(number) < 10_000
+    ):
         return f"{code}_{abs(number)}"
     return code
 
@@ -248,15 +251,18 @@ class CtpGatewayReturnQueryReader:
                     api is None
                     or type(spi) is not _TraderSpi
                     or spi._native_api is not api
-                    or trader._api is not api or trader._spi is not spi
+                    or trader._api is not api
+                    or trader._spi is not spi
                     or trader._session_native_api is not api
                     or not spi._is_current_locked()
                     or binding.broker_id != broker_id
                     or binding.investor_id != investor_id
                     or any(len(value.encode("utf-8")) > 256 for value in binding._source_tags[:4])
                     or not validate_query_session(trader, binding, now_monotonic=time.monotonic())
-                    or trader._api is not api or trader._spi is not spi
-                    or spi._native_api is not api or trader._session_native_api is not api
+                    or trader._api is not api
+                    or trader._spi is not spi
+                    or spi._native_api is not api
+                    or trader._session_native_api is not api
                     or not spi._is_current_locked()
                     or not trader._trade_callback_scope_matches_locked(scope)
                 ):
@@ -313,8 +319,10 @@ class CtpGatewayReturnQueryReader:
                 or current.trading_day != self._binding.trading_day
                 or current.broker_id != self._binding.broker_id
                 or current.investor_id != self._binding.investor_id
-                or self._trader is not trader or self._native_owner_trader is not trader
-                or trader._api is not self._api or trader._spi is not self._spi
+                or self._trader is not trader
+                or self._native_owner_trader is not trader
+                or trader._api is not self._api
+                or trader._spi is not self._spi
                 or self._spi._native_api is not self._api
                 or trader._session_native_api is not self._api
                 or not self._spi._is_current_locked()
@@ -327,10 +335,14 @@ class CtpGatewayReturnQueryReader:
 
     def _assert_same_native_locked(self) -> None:
         trader = self._native_owner_trader
-        if (self._trader is not trader or trader._api is not self._api
-                or trader._spi is not self._spi or self._spi._native_api is not self._api
-                or trader._session_native_api is not self._api
-                or not self._spi._is_current_locked()):
+        if (
+            self._trader is not trader
+            or trader._api is not self._api
+            or trader._spi is not self._spi
+            or self._spi._native_api is not self._api
+            or trader._session_native_api is not self._api
+            or not self._spi._is_current_locked()
+        ):
             raise CtpGatewayReturnQueryError("SESSION_CHANGED")
 
     def assert_same_native(self) -> None:
@@ -346,7 +358,9 @@ class CtpGatewayReturnQueryReader:
         with trader._query_state_lock:
             self._assert_same_native_locked()
             rebound = CtpGatewayReturnQueryReader(
-                trader, environment=self._environment, broker_id=self._binding.broker_id,
+                trader,
+                environment=self._environment,
+                broker_id=self._binding.broker_id,
                 investor_id=self._binding.investor_id,
             )
             self._assert_same_native_locked()
@@ -512,8 +526,11 @@ class CtpGatewayReturnQueryReader:
         with self._trader._query_state_lock:
             binding = self._capture_locked()
             interval = self._trader._query_interval
-        if (type(interval) not in (int, float) or not math.isfinite(interval)
-                or not 0 <= interval <= 300):
+        if (
+            type(interval) not in (int, float)
+            or not math.isfinite(interval)
+            or not 0 <= interval <= 300
+        ):
             raise CtpGatewayReturnQueryError("INVALID_CONFIGURATION")
         try:
             query = self._trader.begin_query(kind, timeout=float(timeout), max_records=_MAX_ROWS)

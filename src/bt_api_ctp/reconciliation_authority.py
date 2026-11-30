@@ -16,11 +16,15 @@ import math
 import secrets
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from bt_api_base.account_protocol import AccountKey
+from bt_api_base.managed_execution_runtime_protocol import (
+    OwnerThreadCallError,
+    OwnerThreadCallPort,
+)
 from bt_api_base.reconciliation_protocol import (
     ProviderReconciliationAuthority,
     ReconciliationCoverage,
@@ -30,11 +34,9 @@ from bt_api_base.reconciliation_protocol import (
     UnresolvedFillObservation,
     UnresolvedPositionObservation,
 )
-from bt_api_base.managed_execution_runtime_protocol import (
-    OwnerThreadCallError,
-    OwnerThreadCallPort,
-)
+
 from bt_api_ctp.ctp.client import TraderClient
+from bt_api_ctp.native_session_id import is_ctp_session_id
 from bt_api_ctp.query import QueryResult
 from bt_api_ctp.query_result_validation import validate_ctp_reconciliation_query_result
 from bt_api_ctp.registered_sim_session import (
@@ -42,9 +44,8 @@ from bt_api_ctp.registered_sim_session import (
     capture_query_session,
     validate_query_session,
 )
-from bt_api_ctp.native_session_id import is_ctp_session_id
 
-_UTC = timezone.utc
+_UTC = UTC
 _CHINA = timezone(timedelta(hours=8))
 _MAX_ISSUED_EVIDENCE = 32
 _IDENTITY_NAMESPACE_ATTR = "_bt_api_ctp_reconciliation_identity_namespace_v1"
@@ -210,9 +211,7 @@ class CtpReconciliationAuthority(ProviderReconciliationAuthority):
             or not math.isfinite(float(timeout))
             or not 0.01 <= float(timeout) <= 30.0
         ):
-            raise CtpReconciliationAuthorityError(
-                "ctp_reconciliation_owner_timeout_invalid"
-            )
+            raise CtpReconciliationAuthorityError("ctp_reconciliation_owner_timeout_invalid")
         return float(timeout)
 
     def _runtime_route_current_on_owner_thread(self) -> bool:
@@ -220,6 +219,7 @@ class CtpReconciliationAuthority(ProviderReconciliationAuthority):
 
         try:
             from bt_api_execution.contracts import ExecutionScope
+
             from bt_api_ctp.feeds.live_ctp_feed import (
                 CtpRequestDataFuture,
             )
@@ -260,11 +260,14 @@ class CtpReconciliationAuthority(ProviderReconciliationAuthority):
                 is not True
             ):
                 return False
-            return validate_query_session(
-                self._client,
-                self._binding,
-                now_monotonic=time.monotonic(),
-            ) is True
+            return (
+                validate_query_session(
+                    self._client,
+                    self._binding,
+                    now_monotonic=time.monotonic(),
+                )
+                is True
+            )
         except Exception:
             return False
 
@@ -278,26 +281,18 @@ class CtpReconciliationAuthority(ProviderReconciliationAuthority):
 
         with self._state_lock:
             if self._uncertain:
-                raise CtpReconciliationAuthorityError(
-                    "ctp_reconciliation_owner_call_unknown"
-                )
+                raise CtpReconciliationAuthorityError("ctp_reconciliation_owner_call_unknown")
         context = self._runtime_context
         invoker = getattr(context, "owner_thread_invoker", None)
         if not isinstance(invoker, OwnerThreadCallPort):
-            raise CtpReconciliationAuthorityError(
-                "ctp_reconciliation_owner_invoker_unavailable"
-            )
+            raise CtpReconciliationAuthorityError("ctp_reconciliation_owner_invoker_unavailable")
 
         def run_on_owner() -> Any:
             with self._state_lock:
                 if self._uncertain:
-                    raise CtpReconciliationAuthorityError(
-                        "ctp_reconciliation_owner_call_unknown"
-                    )
+                    raise CtpReconciliationAuthorityError("ctp_reconciliation_owner_call_unknown")
             if not self._runtime_route_current_on_owner_thread():
-                raise CtpReconciliationAuthorityError(
-                    "ctp_reconciliation_runtime_route_stale"
-                )
+                raise CtpReconciliationAuthorityError("ctp_reconciliation_runtime_route_stale")
             return callback()
 
         try:
@@ -320,9 +315,7 @@ class CtpReconciliationAuthority(ProviderReconciliationAuthority):
             # A callback exception can occur after native query dispatch. Its
             # outcome is unknown, so this authority must never retry it.
             self._mark_uncertain()
-            raise CtpReconciliationAuthorityError(
-                "ctp_reconciliation_owner_call_unknown"
-            ) from None
+            raise CtpReconciliationAuthorityError("ctp_reconciliation_owner_call_unknown") from None
 
     def _mark_uncertain(self) -> None:
         with self._state_lock:
@@ -338,9 +331,7 @@ class CtpReconciliationAuthority(ProviderReconciliationAuthority):
             environment=self._environment,
         )
         if not _same_query_binding(captured, self._binding):
-            raise CtpReconciliationAuthorityError(
-                "ctp_reconciliation_session_binding_mismatch"
-            )
+            raise CtpReconciliationAuthorityError("ctp_reconciliation_session_binding_mismatch")
         self._binding = captured
         identities = _identity_namespace(self._client, self._binding)
         issuer_material = {
@@ -407,14 +398,9 @@ class CtpReconciliationAuthority(ProviderReconciliationAuthority):
             return self._blocked_evidence("ctp_reconciliation_deadline_invalid")
         if deadline.utcoffset() != timedelta(0):
             return self._blocked_evidence("ctp_reconciliation_deadline_invalid")
-        if (
-            not math.isfinite(deadline_monotonic)
-            or deadline_monotonic <= time.monotonic()
-        ):
+        if not math.isfinite(deadline_monotonic) or deadline_monotonic <= time.monotonic():
             return self._blocked_evidence("ctp_reconciliation_deadline_expired")
-        if not validate_query_session(
-            self._client, self._binding, now_monotonic=time.monotonic()
-        ):
+        if not validate_query_session(self._client, self._binding, now_monotonic=time.monotonic()):
             return self._blocked_evidence("ctp_reconciliation_session_stale")
 
         results: dict[str, QueryResult[Any] | None] = {
@@ -473,10 +459,7 @@ class CtpReconciliationAuthority(ProviderReconciliationAuthority):
                 break
             if type(result) is QueryResult and (
                 result.timed_out is True
-                or (
-                    type(result.late_callback_count) is int
-                    and result.late_callback_count > 0
-                )
+                or (type(result.late_callback_count) is int and result.late_callback_count > 0)
             ):
                 self._mark_uncertain()
                 blockers.add("ctp_reconciliation_query_outcome_unknown")
@@ -489,9 +472,7 @@ class CtpReconciliationAuthority(ProviderReconciliationAuthority):
                 blockers.add("ctp_reconciliation_owner_call_unknown")
                 break
 
-        if not validate_query_session(
-            self._client, self._binding, now_monotonic=time.monotonic()
-        ):
+        if not validate_query_session(self._client, self._binding, now_monotonic=time.monotonic()):
             blockers.add("ctp_reconciliation_session_changed")
         if not self._runtime_route_current_on_owner_thread():
             blockers.add("ctp_reconciliation_runtime_route_changed")
@@ -515,9 +496,7 @@ class CtpReconciliationAuthority(ProviderReconciliationAuthority):
                 blockers.add(f"ctp_{family}_row_projection_invalid")
 
         if snapshots["orders"] is not None and snapshots["fills"] is not None:
-            blockers.update(
-                _order_fill_blockers(snapshots["orders"], snapshots["fills"])
-            )
+            blockers.update(_order_fill_blockers(snapshots["orders"], snapshots["fills"]))
             if any(fill.commission is None for fill in snapshots["fills"]):
                 blockers.add("ctp_fill_commission_currency_unavailable")
 
@@ -543,7 +522,9 @@ class CtpReconciliationAuthority(ProviderReconciliationAuthority):
             consistency_ref = self._identities.issue("non_atomic_consistency", source_rows)
             observed_at = max(result.completed_at_utc for result in valid_results)
             coverage = tuple(
-                self._coverage(family, results[family], snapshots[family], snapshot_ref, consistency_ref)
+                self._coverage(
+                    family, results[family], snapshots[family], snapshot_ref, consistency_ref
+                )
                 for family in ("orders", "fills", "positions")
             )
 
@@ -601,13 +582,16 @@ class CtpReconciliationAuthority(ProviderReconciliationAuthority):
         ):
             return False
         try:
-            return self._call_on_owner_thread(
-                lambda: self._verify_reconciliation_evidence_on_owner_thread(
-                    evidence,
-                    request,
-                ),
-                timeout_seconds=self._owner_timeout_seconds(),
-            ) is True
+            return (
+                self._call_on_owner_thread(
+                    lambda: self._verify_reconciliation_evidence_on_owner_thread(
+                        evidence,
+                        request,
+                    ),
+                    timeout_seconds=self._owner_timeout_seconds(),
+                )
+                is True
+            )
         except CtpReconciliationAuthorityError:
             return False
 
@@ -632,9 +616,7 @@ class CtpReconciliationAuthority(ProviderReconciliationAuthority):
             issued = self._issued.get(id(evidence))
         if issued is None or issued[0] is not evidence:
             return False
-        if not validate_query_session(
-            self._client, self._binding, now_monotonic=time.monotonic()
-        ):
+        if not validate_query_session(self._client, self._binding, now_monotonic=time.monotonic()):
             return False
         valid_types = {"orders", "fills", "positions"}
         for result in issued[1]:
@@ -711,9 +693,7 @@ class CtpReconciliationAuthority(ProviderReconciliationAuthority):
             blockers=blockers,
         )
 
-    def _normalize_orders(
-        self, result: QueryResult[Any]
-    ) -> tuple[TerminalOrderSnapshot, ...]:
+    def _normalize_orders(self, result: QueryResult[Any]) -> tuple[TerminalOrderSnapshot, ...]:
         observed_at = result.completed_at_utc
         if observed_at is None:
             raise ValueError
@@ -761,9 +741,7 @@ class CtpReconciliationAuthority(ProviderReconciliationAuthority):
             raise ValueError
         return tuple(projected)
 
-    def _normalize_fills(
-        self, result: QueryResult[Any]
-    ) -> tuple[UnresolvedFillObservation, ...]:
+    def _normalize_fills(self, result: QueryResult[Any]) -> tuple[UnresolvedFillObservation, ...]:
         projected = []
         seen: set[str] = set()
         for row in result.records:
@@ -998,9 +976,11 @@ def _native_order_identity(row: Any, binding: CtpQuerySessionBinding) -> tuple[A
 def _trade_timestamp(row: Any) -> datetime:
     date_text = _text(_field(row, "TradeDate"))
     time_text = _text(_field(row, "TradeTime"))
-    return datetime.strptime(date_text + time_text, "%Y%m%d%H:%M:%S").replace(
-        tzinfo=_CHINA
-    ).astimezone(_UTC)
+    return (
+        datetime.strptime(date_text + time_text, "%Y%m%d%H:%M:%S")
+        .replace(tzinfo=_CHINA)
+        .astimezone(_UTC)
+    )
 
 
 def _commission(row: Any):

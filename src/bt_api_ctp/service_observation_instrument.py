@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from bt_api_base.market_protocol import MarketInstrumentKey, MarketSubscriptionKey
+
 from bt_api_ctp.service_instrument_metadata import ServiceAccountInstrumentMetadata
 
 

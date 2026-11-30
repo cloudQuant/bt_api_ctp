@@ -5,7 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 
-def project_order_identity(operation: str, request: Any, kwargs: dict[str, Any], default_order_id: Any) -> Any:
+def project_order_identity(
+    operation: str, request: Any, kwargs: dict[str, Any], default_order_id: Any
+) -> Any:
     """Preserve the existing CTP query correlation fields and cancel projection."""
     if operation != "query":
         return default_order_id

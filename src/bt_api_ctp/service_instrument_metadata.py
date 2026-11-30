@@ -6,9 +6,8 @@ import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-
 
 _INSTRUMENT_METADATA_SCHEMA_ID = "ctp.instrument_metadata"
 
@@ -176,8 +175,7 @@ def build_service_instrument_metadata_parser(*, error_type):
         ):
             try:
                 valid_trading_day = (
-                    datetime.strptime(trading_day, "%Y%m%d").strftime("%Y%m%d")
-                    == trading_day
+                    datetime.strptime(trading_day, "%Y%m%d").strftime("%Y%m%d") == trading_day
                 )
             except ValueError:
                 valid_trading_day = False
@@ -274,7 +272,6 @@ def build_service_instrument_metadata_parser(*, error_type):
             clock_source=value["clock_source"],
         )
 
-
     def _validate_positive_decimal_text(value: object, code: str) -> None:
         if type(value) is not str:
             raise ServiceAccountError(code)
@@ -285,7 +282,6 @@ def build_service_instrument_metadata_parser(*, error_type):
         if not decimal_value.is_finite() or decimal_value <= 0:
             raise ServiceAccountError(code)
 
-
     def _parse_utc_timestamp(value: object) -> datetime:
         if type(value) is not str:
             raise ServiceAccountError("INVALID_INSTRUMENT_METADATA")
@@ -293,7 +289,7 @@ def build_service_instrument_metadata_parser(*, error_type):
             parsed = datetime.fromisoformat(value)
         except ValueError:
             raise ServiceAccountError("INVALID_INSTRUMENT_METADATA") from None
-        if parsed.tzinfo is None or parsed.utcoffset() != timezone.utc.utcoffset(parsed):
+        if parsed.tzinfo is None or parsed.utcoffset() != UTC.utcoffset(parsed):
             raise ServiceAccountError("INVALID_INSTRUMENT_METADATA")
         return parsed
 

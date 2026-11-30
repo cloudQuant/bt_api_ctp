@@ -3,13 +3,16 @@
 This module creates protocol fields only; the caller retains dispatch authority,
 session ownership, request claiming and the exception boundary.
 """
+
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
 
 
-def make_native_order_field(payload: Mapping[str, Any], *, validation_error: type[Exception]) -> Any:
+def make_native_order_field(
+    payload: Mapping[str, Any], *, validation_error: type[Exception]
+) -> Any:
     """Build a CTP leaf from the Store-claimed, canonical native payload."""
 
     if not isinstance(payload, Mapping) or not payload:
@@ -25,7 +28,9 @@ def make_native_order_field(payload: Mapping[str, Any], *, validation_error: typ
     return field
 
 
-def make_native_order_action_field(payload: Mapping[str, Any], *, validation_error: type[Exception]) -> Any:
+def make_native_order_action_field(
+    payload: Mapping[str, Any], *, validation_error: type[Exception]
+) -> Any:
     """Build a CTP delete-action leaf from a Store-claimed native payload."""
 
     if not isinstance(payload, Mapping) or not payload:
@@ -41,5 +46,3 @@ def make_native_order_action_field(payload: Mapping[str, Any], *, validation_err
             raise validation_error("invalid Store-issued CTP ActionRef")
         setattr(field, name, value)
     return field
-
-

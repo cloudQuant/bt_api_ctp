@@ -20,7 +20,7 @@ import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from types import MappingProxyType
 
@@ -403,7 +403,7 @@ class CtpInstrumentMetadataReader:
             or len(result.records) != 1
         ):
             raise CtpNativeQueryCertificateError("query_not_complete_terminal_row")
-        now_utc = datetime.now(timezone.utc)
+        now_utc = datetime.now(UTC)
         now_monotonic = time.monotonic()
         source = _source_for_result(
             result,
@@ -500,7 +500,7 @@ class CtpInstrumentMetadataReader:
         _source_for_result(
             current,
             scope,
-            now_utc=datetime.now(timezone.utc),
+            now_utc=datetime.now(UTC),
             now_monotonic=time.monotonic(),
         )
         return source, result.records[0]
@@ -566,7 +566,9 @@ def _require_identifier(value: object, code: str) -> None:
         encoded = value.encode("utf-8", errors="strict")
     except UnicodeEncodeError as exc:
         raise CtpInstrumentMetadataError(code) from exc
-    if len(encoded) > _MAX_IDENTIFIER_BYTES or any(ord(char) < 32 or ord(char) == 127 for char in value):
+    if len(encoded) > _MAX_IDENTIFIER_BYTES or any(
+        ord(char) < 32 or ord(char) == 127 for char in value
+    ):
         raise CtpInstrumentMetadataError(code)
 
 

@@ -23,9 +23,8 @@ Rules encoded (exchange-published, China time UTC+08:00):
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from functools import lru_cache
-from typing import Optional
 
 from bt_api_base.trading_session_protocol import (
     TradingPhase,
@@ -71,7 +70,7 @@ _T0230 = time(2, 30)
 # (exchange, product) -> night session end (local); None = day-only product.
 # Only products whose hours were checked against the exchanges' published
 # trading-hour tables are listed; any other product answers UNKNOWN.
-_PRODUCT_NIGHT_END: dict[tuple[str, str], Optional[time]] = {
+_PRODUCT_NIGHT_END: dict[tuple[str, str], time | None] = {
     ("SHFE", "rb"): _T2300,
     ("SHFE", "hc"): _T2300,
     ("SHFE", "bu"): _T2300,
@@ -118,7 +117,7 @@ _PRODUCT_NIGHT_END: dict[tuple[str, str], Optional[time]] = {
 _PRODUCT_RE = re.compile(r"^([A-Za-z]+)\d{3,4}$")
 
 
-def product_session_profile(instrument_id: str) -> Optional[tuple[str, str, Optional[time]]]:
+def product_session_profile(instrument_id: str) -> tuple[str, str, time | None] | None:
     """Return ``(exchange, product, night_end)`` for a known product, else ``None``.
 
     CZCE products are upper-case, the other exchanges lower-case; the case of
@@ -145,7 +144,7 @@ def _trading_days(exchange: str) -> tuple[date, ...]:
 
 
 def _local(day: date, at: time) -> datetime:
-    return datetime.combine(day, at, tzinfo=CHINA_TIME).astimezone(timezone.utc)
+    return datetime.combine(day, at, tzinfo=CHINA_TIME).astimezone(UTC)
 
 
 class _Coverage(Exception):
@@ -156,7 +155,7 @@ class CtpTradingSessionSchedule(TradingSessionSchedulePort):
     """Neutral schedule for CTP futures products listed in this module."""
 
     def _windows_for_trading_day(
-        self, exchange: str, night_end: Optional[time], trading_day: date
+        self, exchange: str, night_end: time | None, trading_day: date
     ) -> list[TradingWindow]:
         days = _trading_days(exchange)
         if not COVERAGE_START <= trading_day <= COVERAGE_END:
@@ -167,7 +166,7 @@ class CtpTradingSessionSchedule(TradingSessionSchedulePort):
             index = days.index(trading_day)
             if index == 0:
                 gap_start = COVERAGE_START
-                previous: Optional[date] = None
+                previous: date | None = None
             else:
                 previous = days[index - 1]
                 gap_start = previous + timedelta(days=1)
@@ -245,7 +244,7 @@ class CtpTradingSessionSchedule(TradingSessionSchedulePort):
         )
 
     def session_state(self, instrument_id: str, at_utc: datetime) -> TradingSessionState:
-        at = at_utc.astimezone(timezone.utc)
+        at = at_utc.astimezone(UTC)
         profile = product_session_profile(instrument_id)
         if profile is None:
             return TradingSessionState(

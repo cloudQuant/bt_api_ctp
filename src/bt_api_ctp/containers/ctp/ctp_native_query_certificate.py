@@ -15,7 +15,7 @@ import json
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from hashlib import sha256
 from math import isfinite
 from typing import Any
@@ -578,7 +578,7 @@ class CtpNativeQueryCertificateBuilder:
             or result.connection_generation != scope.connection_generation
         ):
             raise CtpNativeQueryCertificateError("query_session_mismatch")
-        now_utc = datetime.now(timezone.utc)
+        now_utc = datetime.now(UTC)
         now_monotonic = time.monotonic()
         source = _source_for_result(
             result,
@@ -742,7 +742,7 @@ class CtpNativeQueryCertificateBuilder:
             _source_for_result(
                 current_result,
                 final_scope,
-                now_utc=datetime.now(timezone.utc),
+                now_utc=datetime.now(UTC),
                 now_monotonic=time.monotonic(),
                 expiry_error_code="query_expired_before_certificate",
             )
@@ -779,7 +779,7 @@ class CtpNativeQueryCertificateBuilder:
         latest_scope = _scope_for_client(self._client)
         if not _same_scope(final_scope, latest_scope):
             raise CtpNativeQueryCertificateError("query_session_changed")
-        finalized_at_utc = datetime.now(timezone.utc)
+        finalized_at_utc = datetime.now(UTC)
         finalized_at_monotonic = time.monotonic()
         if any(
             finalized_at_utc >= query.expires_at_utc

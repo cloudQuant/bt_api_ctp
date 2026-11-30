@@ -4,6 +4,7 @@ The account reader owns the sole TD client, direct borrows that exact client,
 while one quote provider owns the lazily started shared MD client. Configuration
 labels are not account authentication or live-trading evidence.
 """
+
 from __future__ import annotations
 
 import logging
@@ -59,8 +60,12 @@ class CtpGatewaySessionError(RuntimeError):
 
 
 def _timeout(value: object, maximum: float) -> float:
-    if (isinstance(value, bool) or not isinstance(value, (int, float))
-            or not math.isfinite(value) or not 0.05 <= value <= maximum):
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or not 0.05 <= value <= maximum
+    ):
         raise CtpGatewaySessionError("INVALID_CONFIGURATION")
     return float(value)
 
@@ -100,18 +105,38 @@ class _MarketDispatchBinding:
 
 
 _FEED_BINDING_FIELDS = (
-    "broker_id", "user_id", "td_front", "md_front", "ctp_env_profile", "ctp_environment",
-    "_execution_bound_broker_id", "_execution_bound_user_id", "_execution_bound_td_front",
-    "_execution_bound_md_front", "_execution_bound_profile", "_execution_bound_environment",
+    "broker_id",
+    "user_id",
+    "td_front",
+    "md_front",
+    "ctp_env_profile",
+    "ctp_environment",
+    "_execution_bound_broker_id",
+    "_execution_bound_user_id",
+    "_execution_bound_td_front",
+    "_execution_bound_md_front",
+    "_execution_bound_profile",
+    "_execution_bound_environment",
     "auto_settlement_confirm",
 )
 _TRADER_BINDING_FIELDS = (
-    "broker_id", "user_id", "front", "md_front", "ctp_env_profile", "_bound_broker_id",
-    "_bound_user_id", "_bound_front", "_bound_md_front", "_account_fingerprint",
+    "broker_id",
+    "user_id",
+    "front",
+    "md_front",
+    "ctp_env_profile",
+    "_bound_broker_id",
+    "_bound_user_id",
+    "_bound_front",
+    "_bound_md_front",
+    "_account_fingerprint",
     "_lifecycle_generation",
 )
 _SPI_BINDING_FIELDS = (
-    "_native_spi_source_id", "_native_api_generation", "_native_client_epoch", "_native_api_source_id",
+    "_native_spi_source_id",
+    "_native_api_generation",
+    "_native_client_epoch",
+    "_native_api_source_id",
 )
 
 
@@ -135,31 +160,53 @@ class CtpGatewaySession:
     session; its paired instrument catalog is limited to futures snapshots.
     """
 
-    def __init__(self, account_key: AccountKey, request_feed_factory: Callable[[], object],
-                 stream_factory: Callable[[Any, Any], object], *, trusted_flow_root: object,
-                 flow_account_scope: str, source_ref: str, entitlement_ref: str,
-                 connect_timeout_seconds: float = 30.0, stop_timeout_seconds: float = 3.0,
-                 queue_capacity: int = 1024, return_buffer_capacity: int = 1024,
-                 observation_issuer: object | None = None,
-                 observation_instruments: tuple[MarketInstrumentKey, ...] | None = None,
-                 recovery_observation_capacity: int = 0) -> None:
-        if (type(account_key) is not AccountKey or account_key.provider != "ctp"
-                or account_key.venue != "simnow" or account_key.environment != "simnow"
-                or not account_key.subaccount_id or not callable(request_feed_factory)
-                or not callable(stream_factory) or trusted_flow_root is None
-                or flow_account_scope != account_key.account_key_id
-                or (observation_issuer is None) != (observation_instruments is None)
-                or (observation_instruments is not None and (
+    def __init__(
+        self,
+        account_key: AccountKey,
+        request_feed_factory: Callable[[], object],
+        stream_factory: Callable[[Any, Any], object],
+        *,
+        trusted_flow_root: object,
+        flow_account_scope: str,
+        source_ref: str,
+        entitlement_ref: str,
+        connect_timeout_seconds: float = 30.0,
+        stop_timeout_seconds: float = 3.0,
+        queue_capacity: int = 1024,
+        return_buffer_capacity: int = 1024,
+        observation_issuer: object | None = None,
+        observation_instruments: tuple[MarketInstrumentKey, ...] | None = None,
+        recovery_observation_capacity: int = 0,
+    ) -> None:
+        if (
+            type(account_key) is not AccountKey
+            or account_key.provider != "ctp"
+            or account_key.venue != "simnow"
+            or account_key.environment != "simnow"
+            or not account_key.subaccount_id
+            or not callable(request_feed_factory)
+            or not callable(stream_factory)
+            or trusted_flow_root is None
+            or flow_account_scope != account_key.account_key_id
+            or (observation_issuer is None) != (observation_instruments is None)
+            or (
+                observation_instruments is not None
+                and (
                     type(observation_instruments) is not tuple
-                    or any(type(key) is not MarketInstrumentKey or key.product_type != "future"
-                           for key in observation_instruments)
-                ))):
+                    or any(
+                        type(key) is not MarketInstrumentKey or key.product_type != "future"
+                        for key in observation_instruments
+                    )
+                )
+            )
+        ):
             raise CtpGatewaySessionError("INVALID_CONFIGURATION")
         self._owner_pid = os.getpid()
         self._owner_thread = threading.current_thread()
         self._account_key = account_key
         self._return_buffer = CtpGatewayReturnBuffer(
-            broker_id=account_key.subaccount_id, investor_id=account_key.account_id,
+            broker_id=account_key.subaccount_id,
+            investor_id=account_key.account_id,
             capacity=return_buffer_capacity,
         )
         self._flow = trusted_flow(trusted_flow_root, flow_account_scope)
@@ -181,14 +228,18 @@ class CtpGatewaySession:
         self._connection_owner: _ConnectionOwner | None = None
         self._order_query_cut = None
         self._reader = CtpReadOnlyAccountSessionProvider(
-            self._checked_feed, stop_timeout_seconds=self._stop_timeout,
+            self._checked_feed,
+            stop_timeout_seconds=self._stop_timeout,
             account_observation_issuer=observation_issuer,
             account_observation_instruments=observation_instruments,
         )
         self._market = CtpQuoteV2MarketProvider(
-            stream_factory=self._checked_stream, source_ref=source_ref,
-            entitlement_ref=entitlement_ref, queue_capacity=queue_capacity,
-            connect_timeout_seconds=self._connect_timeout, stop_timeout_seconds=self._stop_timeout,
+            stream_factory=self._checked_stream,
+            source_ref=source_ref,
+            entitlement_ref=entitlement_ref,
+            queue_capacity=queue_capacity,
+            connect_timeout_seconds=self._connect_timeout,
+            stop_timeout_seconds=self._stop_timeout,
             recovery_observation_capacity=recovery_observation_capacity,
         )
 
@@ -207,16 +258,21 @@ class CtpGatewaySession:
         from bt_api_py.gateway_dispatch_claim import GatewayDispatchClaimCoordinator
 
         self._check_owner()
-        if (self._state != "new" or self._market_dispatch_binding is not None
-                or type(coordinator) is not GatewayDispatchClaimCoordinator
-                or type(account_scope) is not str
-                or account_scope != self._account_key.account_key_id
-                or type(service_generation) is not str or not service_generation
-                or not coordinator.matches_owner(account_scope, service_generation)):
+        if (
+            self._state != "new"
+            or self._market_dispatch_binding is not None
+            or type(coordinator) is not GatewayDispatchClaimCoordinator
+            or type(account_scope) is not str
+            or account_scope != self._account_key.account_key_id
+            or type(service_generation) is not str
+            or not service_generation
+            or not coordinator.matches_owner(account_scope, service_generation)
+        ):
             raise CtpGatewaySessionError("MARKET_DISPATCH_BINDING_INVALID")
         self._assert_dispatch_coordinator_current(coordinator)
         self._market_dispatch_binding = _MarketDispatchBinding(
-            coordinator, account_scope, service_generation)
+            coordinator, account_scope, service_generation
+        )
 
     @staticmethod
     def _assert_dispatch_coordinator_current(coordinator) -> None:
@@ -261,21 +317,27 @@ class CtpGatewaySession:
         except Exception:
             self._gateway_connect_failure_detail = "FEED_FACTORY_FAILED"
             raise
-        if (type(feed) is not CtpRequestDataFuture or feed._trader is not None
-                or feed._connected is not False or feed._managed_runtime_binding is not None
-                or feed._gateway_return_buffer is not None
-                or feed._execution_gate_capability is not None or feed.auto_settlement_confirm is not False
-                or flow_binding(feed._trusted_flow) != flow_binding(self._flow)
-                or feed._execution_bound_broker_id != self._account_key.subaccount_id
-                or feed._execution_bound_user_id != self._account_key.account_id
-                or feed.broker_id != feed._execution_bound_broker_id
-                or feed.user_id != feed._execution_bound_user_id
-                or feed.td_front != feed._execution_bound_td_front
-                or feed.md_front != feed._execution_bound_md_front
-                or feed.ctp_env_profile != feed._execution_bound_profile
-                or feed.ctp_environment != "simnow"
-                or feed._execution_bound_environment != "simnow"
-                or not feed._execution_bound_td_front or not feed._execution_bound_md_front):
+        if (
+            type(feed) is not CtpRequestDataFuture
+            or feed._trader is not None
+            or feed._connected is not False
+            or feed._managed_runtime_binding is not None
+            or feed._gateway_return_buffer is not None
+            or feed._execution_gate_capability is not None
+            or feed.auto_settlement_confirm is not False
+            or flow_binding(feed._trusted_flow) != flow_binding(self._flow)
+            or feed._execution_bound_broker_id != self._account_key.subaccount_id
+            or feed._execution_bound_user_id != self._account_key.account_id
+            or feed.broker_id != feed._execution_bound_broker_id
+            or feed.user_id != feed._execution_bound_user_id
+            or feed.td_front != feed._execution_bound_td_front
+            or feed.md_front != feed._execution_bound_md_front
+            or feed.ctp_env_profile != feed._execution_bound_profile
+            or feed.ctp_environment != "simnow"
+            or feed._execution_bound_environment != "simnow"
+            or not feed._execution_bound_td_front
+            or not feed._execution_bound_md_front
+        ):
             self._gateway_connect_failure_detail = "FEED_PREFLIGHT_FAILED"
             raise CtpGatewaySessionError("FEED_BINDING_INVALID")
         feed._trusted_flow.verify_root()
@@ -288,38 +350,52 @@ class CtpGatewaySession:
         self._require_connected()
         stream = self._stream_factory(key, queue)
         feed = self._feed
-        if (type(stream) is not CtpMarketStream or stream.state is not ConnectionState.DISCONNECTED
-                or bool(getattr(stream, "_running", False)) or stream._md_client is not None
-                or bool(getattr(stream, "_quote_v2_subscription_metadata", {}))
-                or bool(stream.topics) or getattr(stream, "_thread", None) is not None
-                or stream.data_queue is not queue
-                or flow_binding(stream._trusted_flow) != flow_binding(self._flow)
-                or stream.broker_id != self._account_key.subaccount_id
-                or stream.user_id != self._account_key.account_id
-                or stream.md_front != feed._execution_bound_md_front):
+        if (
+            type(stream) is not CtpMarketStream
+            or stream.state is not ConnectionState.DISCONNECTED
+            or bool(getattr(stream, "_running", False))
+            or stream._md_client is not None
+            or bool(getattr(stream, "_quote_v2_subscription_metadata", {}))
+            or bool(stream.topics)
+            or getattr(stream, "_thread", None) is not None
+            or stream.data_queue is not queue
+            or flow_binding(stream._trusted_flow) != flow_binding(self._flow)
+            or stream.broker_id != self._account_key.subaccount_id
+            or stream.user_id != self._account_key.account_id
+            or stream.md_front != feed._execution_bound_md_front
+        ):
             raise CtpGatewaySessionError("MARKET_BINDING_INVALID")
         stream._trusted_flow.verify_root()
         binding = self._market_dispatch_binding
         if binding is not None:
-            if (type(binding) is not _MarketDispatchBinding
-                    or binding.account_scope != self._account_key.account_key_id
-                    or binding.service_generation != self._service_generation
-                    or not binding.coordinator.matches_owner(
-                        binding.account_scope, binding.service_generation)
-                    or getattr(stream, "_gateway_md_stream_binding", None) is not None):
+            if (
+                type(binding) is not _MarketDispatchBinding
+                or binding.account_scope != self._account_key.account_key_id
+                or binding.service_generation != self._service_generation
+                or not binding.coordinator.matches_owner(
+                    binding.account_scope, binding.service_generation
+                )
+                or getattr(stream, "_gateway_md_stream_binding", None) is not None
+            ):
                 raise CtpGatewaySessionError("MARKET_DISPATCH_BINDING_INVALID")
             self._assert_dispatch_coordinator_current(binding.coordinator)
             try:
                 CtpMarketStream._bind_gateway_md_stream_dispatch_coordinator(
-                    stream, binding.coordinator, account_scope=binding.account_scope,
-                    service_generation=binding.service_generation)
+                    stream,
+                    binding.coordinator,
+                    account_scope=binding.account_scope,
+                    service_generation=binding.service_generation,
+                )
             except Exception:
                 raise CtpGatewaySessionError("MARKET_DISPATCH_BINDING_UNAVAILABLE") from None
             installed = getattr(stream, "_gateway_md_stream_binding", None)
-            if (type(installed) is not tuple or len(installed) != 3
-                    or installed[0] is not binding.coordinator
-                    or installed[1:] != (binding.account_scope, binding.service_generation)
-                    or self._market_dispatch_binding is not binding):
+            if (
+                type(installed) is not tuple
+                or len(installed) != 3
+                or installed[0] is not binding.coordinator
+                or installed[1:] != (binding.account_scope, binding.service_generation)
+                or self._market_dispatch_binding is not binding
+            ):
                 raise CtpGatewaySessionError("MARKET_DISPATCH_BINDING_INVALID")
             self._assert_dispatch_coordinator_current(binding.coordinator)
         return stream
@@ -328,14 +404,21 @@ class CtpGatewaySession:
         self._check_owner()
         if self._state != "new":
             raise CtpGatewaySessionError("SESSION_ALREADY_STARTED")
-        if type(generation) is not str or not generation or generation != generation.strip() or len(generation) > 256:
+        if (
+            type(generation) is not str
+            or not generation
+            or generation != generation.strip()
+            or len(generation) > 256
+        ):
             raise CtpGatewaySessionError("INVALID_CONFIGURATION")
         binding = self._market_dispatch_binding
         if binding is not None:
-            if (type(binding) is not _MarketDispatchBinding
-                    or generation != binding.service_generation
-                    or binding.account_scope != self._account_key.account_key_id
-                    or not binding.coordinator.matches_owner(binding.account_scope, generation)):
+            if (
+                type(binding) is not _MarketDispatchBinding
+                or generation != binding.service_generation
+                or binding.account_scope != self._account_key.account_key_id
+                or not binding.coordinator.matches_owner(binding.account_scope, generation)
+            ):
                 raise CtpGatewaySessionError("MARKET_DISPATCH_BINDING_INVALID")
             self._assert_dispatch_coordinator_current(binding.coordinator)
         budget = _timeout(timeout, 300.0)
@@ -344,18 +427,28 @@ class CtpGatewaySession:
         self._state = "starting"
         started = time.monotonic()
         try:
-            self._reader.connect(account_key=self._account_key, generation=generation, timeout=budget)
+            self._reader.connect(
+                account_key=self._account_key, generation=generation, timeout=budget
+            )
             feed = self._reader.borrow_request_feed()
             trader = feed.trader_client
-            if feed is not self._feed or type(trader) is not TraderClient or time.monotonic() - started > budget:
+            if (
+                feed is not self._feed
+                or type(trader) is not TraderClient
+                or time.monotonic() - started > budget
+            ):
                 if feed is not self._feed or type(trader) is not TraderClient:
                     self._gateway_connect_failure_detail = "SESSION_BINDING_CHANGED"
                 raise CtpGatewaySessionError("SESSION_NOT_CONNECTED")
             scope = feed.get_query_session_scope()
             self._trader = trader
             self._account_binding = scope.account_fingerprint
-            direct = CtpDirectWriteProvider(feed, owner_thread_only=True,
-                background_settlement_readback=False, allow_implicit_connect=False)
+            direct = CtpDirectWriteProvider(
+                feed,
+                owner_thread_only=True,
+                background_settlement_readback=False,
+                allow_implicit_connect=False,
+            )
             self._direct = direct
             direct.ensure_listening()
             if feed.trader_client is not trader:
@@ -364,45 +457,79 @@ class CtpGatewaySession:
             with trader._query_state_lock:
                 spi = trader._spi
                 source_tags = trader._query_source_tags_locked()
-                if (trader._api is None or type(spi) is not _TraderSpi
-                        or spi._native_api is not trader._api or spi._c is not trader or not spi._is_current_locked()
-                        or trader._session_native_api is not trader._api
-                        or trader._current_login_identity_locked() is None
-                        or type(source_tags) is not tuple or len(source_tags) != 6
-                        or (trader._callback_ingress is not None and (
+                if (
+                    trader._api is None
+                    or type(spi) is not _TraderSpi
+                    or spi._native_api is not trader._api
+                    or spi._c is not trader
+                    or not spi._is_current_locked()
+                    or trader._session_native_api is not trader._api
+                    or trader._current_login_identity_locked() is None
+                    or type(source_tags) is not tuple
+                    or len(source_tags) != 6
+                    or (
+                        trader._callback_ingress is not None
+                        and (
                             trader._callback_ingress.poisoned
-                            or trader._callback_ingress.current_source_tags_object is not spi._callback_source_tags
-                            or trader._callback_ingress.current_source_tags != source_tags))
-                        or scope.issuer is not trader._query_evidence_issuer
-                        or scope.source_tags != source_tags
-                        or scope.account_fingerprint != trader._account_fingerprint
-                        or scope.broker_id != self._account_key.subaccount_id
-                        or scope.investor_id != self._account_key.account_id):
+                            or trader._callback_ingress.current_source_tags_object
+                            is not spi._callback_source_tags
+                            or trader._callback_ingress.current_source_tags != source_tags
+                        )
+                    )
+                    or scope.issuer is not trader._query_evidence_issuer
+                    or scope.source_tags != source_tags
+                    or scope.account_fingerprint != trader._account_fingerprint
+                    or scope.broker_id != self._account_key.subaccount_id
+                    or scope.investor_id != self._account_key.account_id
+                ):
                     self._gateway_connect_failure_detail = "SESSION_BINDING_CHANGED"
                     raise CtpGatewaySessionError("SESSION_CHANGED")
                 self._connection_owner = _ConnectionOwner(
-                    feed, trader, trader._query_state_lock, trader._api, spi, self._account_key, self._reader,
-                    direct, self._flow, feed._trusted_flow, trader._trusted_flow,
-                    (flow_binding(self._flow), flow_binding(feed._trusted_flow), flow_binding(trader._trusted_flow)),
-                    self._return_buffer, scope.issuer, trader._callback_ingress,
-                    spi._callback_source_tags, generation, source_tags[:5],
+                    feed,
+                    trader,
+                    trader._query_state_lock,
+                    trader._api,
+                    spi,
+                    self._account_key,
+                    self._reader,
+                    direct,
+                    self._flow,
+                    feed._trusted_flow,
+                    trader._trusted_flow,
+                    (
+                        flow_binding(self._flow),
+                        flow_binding(feed._trusted_flow),
+                        flow_binding(trader._trusted_flow),
+                    ),
+                    self._return_buffer,
+                    scope.issuer,
+                    trader._callback_ingress,
+                    spi._callback_source_tags,
+                    generation,
+                    source_tags[:5],
                     _binding_fields(feed, _FEED_BINDING_FIELDS),
                     _binding_fields(trader, _TRADER_BINDING_FIELDS),
-                    _binding_fields(spi, _SPI_BINDING_FIELDS), scope.account_fingerprint,
+                    _binding_fields(spi, _SPI_BINDING_FIELDS),
+                    scope.account_fingerprint,
                     scope.connection_generation,
                 )
             self._service_generation = generation
             self._state = "connected"
         except BaseException:
             try:
-                if (self._gateway_connect_failure_detail == "UNKNOWN"
-                        and type(self._reader) is CtpReadOnlyAccountSessionProvider):
+                if (
+                    self._gateway_connect_failure_detail == "UNKNOWN"
+                    and type(self._reader) is CtpReadOnlyAccountSessionProvider
+                ):
                     detail = getattr(self._reader, "_gateway_connect_failure_detail", "UNKNOWN")
                     # _checked_feed alone distinguishes the actual factory
                     # call from its subsequent checks.
                     if type(detail) is str and detail in {
-                        "FEED_PREFLIGHT_FAILED", "NATIVE_START_FAILED", "NATIVE_WAIT_FAILED",
-                        "READINESS_FALSE", "SCOPE_UNTRUSTED",
+                        "FEED_PREFLIGHT_FAILED",
+                        "NATIVE_START_FAILED",
+                        "NATIVE_WAIT_FAILED",
+                        "READINESS_FALSE",
+                        "SCOPE_UNTRUSTED",
                     }:
                         self._gateway_connect_failure_detail = detail
             except BaseException:
@@ -412,18 +539,29 @@ class CtpGatewaySession:
 
     def _connection_owner_matches(self, owner: object) -> bool:
         try:
-            return bool(type(owner) is _ConnectionOwner and self._connection_owner is owner
-                and self._state == "connected" and self._feed is owner.feed and self._trader is owner.trader
-                and self._account_key is owner.account and self._reader is owner.reader
-                and self._direct is owner.direct and owner.direct._feed is owner.feed
-                and owner.direct._owner_closing is False and owner.direct._owner_closed is False
-                and self._flow is owner.flow and self._return_buffer is owner.return_buffer
+            return bool(
+                type(owner) is _ConnectionOwner
+                and self._connection_owner is owner
+                and self._state == "connected"
+                and self._feed is owner.feed
+                and self._trader is owner.trader
+                and self._account_key is owner.account
+                and self._reader is owner.reader
+                and self._direct is owner.direct
+                and owner.direct._feed is owner.feed
+                and owner.direct._owner_closing is False
+                and owner.direct._owner_closed is False
+                and self._flow is owner.flow
+                and self._return_buffer is owner.return_buffer
                 and self._service_generation == owner.generation
                 and self._account_binding == owner.account_binding
-                and owner.reader._request_feed is owner.feed and owner.reader._trader is owner.trader
+                and owner.reader._request_feed is owner.feed
+                and owner.reader._trader is owner.trader
                 and owner.reader._account_key is owner.account
                 and owner.reader._service_generation == owner.generation
-                and owner.feed._trader is owner.trader and owner.trader._query_state_lock is owner.query_lock)
+                and owner.feed._trader is owner.trader
+                and owner.trader._query_state_lock is owner.query_lock
+            )
         except Exception:
             return False
 
@@ -450,54 +588,88 @@ class CtpGatewaySession:
         trader, feed, spi = owner.trader, owner.feed, owner.spi
         try:
             source_tags = trader._query_source_tags_locked()
-            if (not self._connection_owner_matches(owner)
-                    or feed._trusted_flow is not owner.feed_flow or feed._gateway_return_buffer is not owner.return_buffer
-                    or trader._trusted_flow is not owner.trader_flow
-                    or (flow_binding(self._flow), flow_binding(feed._trusted_flow),
-                        flow_binding(trader._trusted_flow)) != owner.flow_config
-                    or not _binding_matches(_binding_fields(feed, _FEED_BINDING_FIELDS), owner.feed_config)
-                    or not _binding_matches(_binding_fields(trader, _TRADER_BINDING_FIELDS), owner.trader_config)
-                    or trader._api is not owner.api or trader._spi is not spi
-                    or spi._native_api is not owner.api or spi._c is not trader or not spi._is_current_locked()
-                    or trader._callback_ingress is not owner.callback_ingress
-                    or spi._callback_source_tags is not owner.callback_tags
-                    or not _binding_matches(_binding_fields(spi, _SPI_BINDING_FIELDS), owner.api_config)
-                    or trader._query_evidence_issuer is not owner.issuer
-                    or type(source_tags) is not tuple or source_tags[:5] != owner.source_tags
-                    or (trader._callback_ingress is not None and (
-                        trader._callback_ingress.current_source_tags_object is not owner.callback_tags
-                        or trader._callback_ingress.current_source_tags != source_tags))
-                    or type(trader._connection_generation) is not int
-                    or trader._connection_generation < owner.connection_generation
-                    or not trader._bound_identity_is_current(require_active_front=False)
-                    or (trader._callback_ingress is not None and trader._callback_ingress.poisoned)):
+            if (
+                not self._connection_owner_matches(owner)
+                or feed._trusted_flow is not owner.feed_flow
+                or feed._gateway_return_buffer is not owner.return_buffer
+                or trader._trusted_flow is not owner.trader_flow
+                or (
+                    flow_binding(self._flow),
+                    flow_binding(feed._trusted_flow),
+                    flow_binding(trader._trusted_flow),
+                )
+                != owner.flow_config
+                or not _binding_matches(
+                    _binding_fields(feed, _FEED_BINDING_FIELDS), owner.feed_config
+                )
+                or not _binding_matches(
+                    _binding_fields(trader, _TRADER_BINDING_FIELDS), owner.trader_config
+                )
+                or trader._api is not owner.api
+                or trader._spi is not spi
+                or spi._native_api is not owner.api
+                or spi._c is not trader
+                or not spi._is_current_locked()
+                or trader._callback_ingress is not owner.callback_ingress
+                or spi._callback_source_tags is not owner.callback_tags
+                or not _binding_matches(_binding_fields(spi, _SPI_BINDING_FIELDS), owner.api_config)
+                or trader._query_evidence_issuer is not owner.issuer
+                or type(source_tags) is not tuple
+                or source_tags[:5] != owner.source_tags
+                or (
+                    trader._callback_ingress is not None
+                    and (
+                        trader._callback_ingress.current_source_tags_object
+                        is not owner.callback_tags
+                        or trader._callback_ingress.current_source_tags != source_tags
+                    )
+                )
+                or type(trader._connection_generation) is not int
+                or trader._connection_generation < owner.connection_generation
+                or not trader._bound_identity_is_current(require_active_front=False)
+                or (trader._callback_ingress is not None and trader._callback_ingress.poisoned)
+            ):
                 raise CtpGatewaySessionError("SESSION_CHANGED")
             if trader._connected is False:
-                if (trader._session_native_api is not None or trader._session_native_front is not None
-                        or trader._authentication_state != "disconnected"
-                        or trader._login_state != "disconnected"
-                        or trader._login_identity_observation is not None):
+                if (
+                    trader._session_native_api is not None
+                    or trader._session_native_front is not None
+                    or trader._authentication_state != "disconnected"
+                    or trader._login_state != "disconnected"
+                    or trader._login_identity_observation is not None
+                ):
                     raise CtpGatewaySessionError("SESSION_CHANGED")
                 return "reconnecting"
-            if (trader._connected is not True or trader._session_native_api is not owner.api
-                    or trader._session_native_front != trader._bound_front):
+            if (
+                trader._connected is not True
+                or trader._session_native_api is not owner.api
+                or trader._session_native_front != trader._bound_front
+            ):
                 raise CtpGatewaySessionError("SESSION_CHANGED")
             login = trader._current_login_identity_locked()
             if login is not None:
-                if (login.broker_id != owner.account.subaccount_id
-                        or login.user_id != owner.account.account_id
-                        or login.connection_generation != trader._connection_generation
-                        or login.trading_day != trader._trading_day):
+                if (
+                    login.broker_id != owner.account.subaccount_id
+                    or login.user_id != owner.account.account_id
+                    or login.connection_generation != trader._connection_generation
+                    or login.trading_day != trader._trading_day
+                ):
                     raise CtpGatewaySessionError("SESSION_CHANGED")
                 return "ready"
-            if (trader._login_identity_observation is None
-                    and ((trader._authentication_state == "authenticating"
-                          and trader._login_state == "not_started")
-                         or (trader._authentication_state == "authenticated"
-                             and trader._login_state == "logging_in"))):
+            if trader._login_identity_observation is None and (
+                (
+                    trader._authentication_state == "authenticating"
+                    and trader._login_state == "not_started"
+                )
+                or (
+                    trader._authentication_state == "authenticated"
+                    and trader._login_state == "logging_in"
+                )
+            ):
                 return "reconnecting"
-            if (trader._login_identity_observation is None
-                    and trader._session_retry_current_locked(api=owner.api, spi=spi)):
+            if trader._login_identity_observation is None and trader._session_retry_current_locked(
+                api=owner.api, spi=spi
+            ):
                 return "reconnecting"
             raise CtpGatewaySessionError("SESSION_CHANGED")
         except CtpGatewaySessionError:
@@ -609,26 +781,36 @@ class CtpGatewaySession:
                 or before[1] is not after[1]
                 or before[2] is not after[2]
                 or before[3] is not after[3]
-                or (view is not None and (
-                    type(view) is not InstrumentStatusView
-                    or view.venue != venue or view.native_symbol != native_symbol
-                    or view.session_generation != str(binding.connection_generation)
-                    or view.trading_day != binding.trading_day
-                    or type(view.usable) is not bool
-                    or (view.usable and (
-                        type(view.observation) is not InstrumentStatusObservation
-                        or view.state != STATE_CURRENT
-                        or view.reason_code is not None
-                        or view.observation.accepted is not True
-                        or view.observation.venue != venue
-                        or view.observation.native_symbol != native_symbol
-                        or view.observation.session_generation != str(binding.connection_generation)
-                        or view.observation.trading_day != binding.trading_day
-                        or view.effective_status_category not in NATIVE_STATUS_CATEGORIES.values()
-                        or view.observed_status_category != view.effective_status_category
-                        or view.observation.status_category != view.effective_status_category
-                    ))
-                ))
+                or (
+                    view is not None
+                    and (
+                        type(view) is not InstrumentStatusView
+                        or view.venue != venue
+                        or view.native_symbol != native_symbol
+                        or view.session_generation != str(binding.connection_generation)
+                        or view.trading_day != binding.trading_day
+                        or type(view.usable) is not bool
+                        or (
+                            view.usable
+                            and (
+                                type(view.observation) is not InstrumentStatusObservation
+                                or view.state != STATE_CURRENT
+                                or view.reason_code is not None
+                                or view.observation.accepted is not True
+                                or view.observation.venue != venue
+                                or view.observation.native_symbol != native_symbol
+                                or view.observation.session_generation
+                                != str(binding.connection_generation)
+                                or view.observation.trading_day != binding.trading_day
+                                or view.effective_status_category
+                                not in NATIVE_STATUS_CATEGORIES.values()
+                                or view.observed_status_category != view.effective_status_category
+                                or view.observation.status_category
+                                != view.effective_status_category
+                            )
+                        )
+                    )
+                )
                 or not self._calendar_session_current_locked(owner, binding)
             ):
                 raise CtpGatewaySessionError("INSTRUMENT_STATUS_UNAVAILABLE")
@@ -644,8 +826,15 @@ class CtpGatewaySession:
                 ):
                     raise CtpGatewaySessionError("INSTRUMENT_STATUS_UNAVAILABLE")
                 return _make_snapshot(
-                    venue=venue, native_symbol=native_symbol, view=view, session=self,
-                    binding=binding, provider=provider, bridge=after[1], listener=after[2], lock=after[3],
+                    venue=venue,
+                    native_symbol=native_symbol,
+                    view=view,
+                    session=self,
+                    binding=binding,
+                    provider=provider,
+                    bridge=after[1],
+                    listener=after[2],
+                    lock=after[3],
                     revision=after[0],
                 )
         except Exception:
@@ -670,7 +859,9 @@ class CtpGatewaySession:
                 return False
             revision, bridge, listener, lock = self._instrument_status_revision_locked(owner)
             return (
-                revision == cut.revision and bridge is cut.bridge and listener is cut.listener
+                revision == cut.revision
+                and bridge is cut.bridge
+                and listener is cut.listener
                 and lock is cut.lock
             )
         except Exception:
@@ -686,12 +877,15 @@ class CtpGatewaySession:
     def create_return_query_reader(self) -> CtpGatewayReturnQueryReader:
         self._require_connected()
         return CtpGatewayReturnQueryReader(
-            self._trader, environment=self._account_key.environment,
-            broker_id=self._account_key.subaccount_id, investor_id=self._account_key.account_id,
+            self._trader,
+            environment=self._account_key.environment,
+            broker_id=self._account_key.subaccount_id,
+            investor_id=self._account_key.account_id,
         )
 
     def _require_instrument_connected(self) -> None:
         """Check the exact TD owner without borrowing an account-read epoch."""
+
         def check() -> None:
             status = self.connection_status()
             if status == "ready":
@@ -721,8 +915,9 @@ class CtpGatewaySession:
         reader._check_session()
         return reader
 
-    def read_market_login_clock(self, handle, *, key, generation, stream_id, epoch,
-                                max_age_seconds=300.0):
+    def read_market_login_clock(
+        self, handle, *, key, generation, stream_id, epoch, max_age_seconds=300.0
+    ):
         """Read a bounded TD clock bound to an actual current MD subscription.
 
         The Gateway owner must obtain handle and epoch from its authorized hub;
@@ -731,21 +926,42 @@ class CtpGatewaySession:
         from bt_api_ctp.gateway_clock_observation import read_market_login_clock
 
         return read_market_login_clock(
-            self, handle, key=key, generation=generation, stream_id=stream_id,
-            epoch=epoch, max_age_seconds=max_age_seconds,
+            self,
+            handle,
+            key=key,
+            generation=generation,
+            stream_id=stream_id,
+            epoch=epoch,
+            max_age_seconds=max_age_seconds,
         )
 
-    def read_market_tick_clock(self, handle, *, key, generation, stream_id, epoch,
-                               provider_sequence, provider_subscription_epoch,
-                               max_age_seconds=300.0, _internal=False):
+    def read_market_tick_clock(
+        self,
+        handle,
+        *,
+        key,
+        generation,
+        stream_id,
+        epoch,
+        provider_sequence,
+        provider_subscription_epoch,
+        max_age_seconds=300.0,
+        _internal=False,
+    ):
         """Read a source-bound native tick selected by the authorized Hub."""
         from bt_api_ctp.gateway_clock_observation import read_market_tick_clock
 
         return read_market_tick_clock(
-            self, handle, key=key, generation=generation, stream_id=stream_id,
-            epoch=epoch, provider_sequence=provider_sequence,
+            self,
+            handle,
+            key=key,
+            generation=generation,
+            stream_id=stream_id,
+            epoch=epoch,
+            provider_sequence=provider_sequence,
             provider_subscription_epoch=provider_subscription_epoch,
-            max_age_seconds=max_age_seconds, _internal=_internal,
+            max_age_seconds=max_age_seconds,
+            _internal=_internal,
         )
 
     def assert_return_record_current(self, record: CtpGatewayReturnRecord) -> None:
@@ -755,27 +971,41 @@ class CtpGatewaySession:
             with self._trader._query_state_lock:
                 trader = self._trader
                 api, spi = trader._api, trader._spi
-                if (not self._return_buffer._contains_record(record)
-                        or api is None or spi is None or spi._native_api is not api
-                        or not spi._is_current_locked() or trader._session_native_api is not api):
+                if (
+                    not self._return_buffer._contains_record(record)
+                    or api is None
+                    or spi is None
+                    or spi._native_api is not api
+                    or not spi._is_current_locked()
+                    or trader._session_native_api is not api
+                ):
                     raise ValueError
                 login = trader._current_login_identity_locked()
                 binding = capture_query_session(trader, environment=self._account_key.environment)
-                if (binding.broker_id != self._account_key.subaccount_id
-                        or binding.investor_id != self._account_key.account_id
-                        or record.source_ref != binding.source_ref
-                        or record.source_tags != binding._source_tags
-                        or record.connection_generation != binding.connection_generation
-                        or record.reception_trading_day != binding.trading_day
-                        or record.front_id != trader._front_id
-                        or record.session_id != trader._session_id
-                        or trader._api is not api or trader._spi is not spi
-                        or trader._session_native_api is not api
-                        or (record.kind in {"action_response", "action_error", "insert_response", "insert_error"} and (
-                            login is None or login is not trader._current_login_identity_locked()
+                if (
+                    binding.broker_id != self._account_key.subaccount_id
+                    or binding.investor_id != self._account_key.account_id
+                    or record.source_ref != binding.source_ref
+                    or record.source_tags != binding._source_tags
+                    or record.connection_generation != binding.connection_generation
+                    or record.reception_trading_day != binding.trading_day
+                    or record.front_id != trader._front_id
+                    or record.session_id != trader._session_id
+                    or trader._api is not api
+                    or trader._spi is not spi
+                    or trader._session_native_api is not api
+                    or (
+                        record.kind
+                        in {"action_response", "action_error", "insert_response", "insert_error"}
+                        and (
+                            login is None
+                            or login is not trader._current_login_identity_locked()
                             or type(record.login_request_id) is not int
-                            or record.login_request_id != login.request_id))
-                        or not self._return_buffer._contains_record(record)):
+                            or record.login_request_id != login.request_id
+                        )
+                    )
+                    or not self._return_buffer._contains_record(record)
+                ):
                     raise ValueError
         except Exception:
             raise CtpGatewaySessionError("RETURN_SOURCE_UNTRUSTED") from None
@@ -902,29 +1132,46 @@ class CtpGatewaySession:
 
         self._check_owner()
         state = self._order_query_cut
-        if (state is None or state.handle is not handle or state.invalid or state.cancelled
-                or not state.ended or state.result is not result or state.window is None):
+        if (
+            state is None
+            or state.handle is not handle
+            or state.invalid
+            or state.cancelled
+            or not state.ended
+            or state.result is not result
+            or state.window is None
+        ):
             return None
         owner = state.owner
-        if not self._connection_owner_matches(owner) or not owner.query_lock.acquire(blocking=False):
+        if not self._connection_owner_matches(owner) or not owner.query_lock.acquire(
+            blocking=False
+        ):
             return None
         try:
-            if (not state._same_owner_locked(owner.trader)
-                    or not self._calendar_session_current_locked(owner, state.binding)):
+            if not state._same_owner_locked(
+                owner.trader
+            ) or not self._calendar_session_current_locked(owner, state.binding):
                 return None
             scope = owner.trader.get_query_session_scope()
             self._reader._validate_query_result(
-                result, query_name="orders", trader=owner.trader,
-                scope=scope, now_monotonic=time.monotonic(),
+                result,
+                query_name="orders",
+                trader=owner.trader,
+                scope=scope,
+                now_monotonic=time.monotonic(),
             )
             self._reader._validate_account_query_scope(result, "orders", scope)
             source = result.query_source
-            if (result.request_id != state.request_id
-                    or result.completion_origin != "success"
-                    or not (result.submit_code is None or (
-                        type(result.submit_code) is int and result.submit_code == 0))
-                    or source.records_sha256 != state.records_digest
-                    or source.source_tags != state.binding._source_tags):
+            if (
+                result.request_id != state.request_id
+                or result.completion_origin != "success"
+                or not (
+                    result.submit_code is None
+                    or (type(result.submit_code) is int and result.submit_code == 0)
+                )
+                or source.records_sha256 != state.records_digest
+                or source.source_tags != state.binding._source_tags
+            ):
                 return None
             pinned = state.buffer._read_order_cut_window(state.window)
             if pinned is None:
@@ -965,9 +1212,9 @@ class CtpGatewaySession:
                 except Exception:
                     return False
             slot = trader._query_native_inflight
-            if (state.accumulator is not None and (
-                    not state.accumulator.sealed
-                    or (slot is not None and slot[0] == state.request_id))):
+            if state.accumulator is not None and (
+                not state.accumulator.sealed or (slot is not None and slot[0] == state.request_id)
+            ):
                 return False
             if state.window is not None and not state.buffer._close_order_cut_window(state.window):
                 return False
@@ -1023,11 +1270,17 @@ class CtpGatewaySession:
         """
         self._check_owner()
         trader = self._trader
-        return self._state == "connected" and trader is not None and trader.query_lane_idle() is True
+        return (
+            self._state == "connected" and trader is not None and trader.query_lane_idle() is True
+        )
 
     def refresh_session(self) -> None:
         self._check_owner()
-        if self._state != "connected" or self._feed is None or self._feed.trader_client is not self._trader:
+        if (
+            self._state != "connected"
+            or self._feed is None
+            or self._feed.trader_client is not self._trader
+        ):
             raise CtpGatewaySessionError("SESSION_NOT_CONNECTED")
         self._flow.verify_root()
         try:
@@ -1068,8 +1321,12 @@ class CtpGatewaySession:
             pass
         if not (market_stopped and direct_stopped and account_stopped):
             # Name the native part whose stop is still unconfirmed (I63-E107).
-            _LOG.warning("CTP Gateway session stop unconfirmed: market=%s direct=%s account=%s",
-                         market_stopped, direct_stopped, account_stopped)
+            _LOG.warning(
+                "CTP Gateway session stop unconfirmed: market=%s direct=%s account=%s",
+                market_stopped,
+                direct_stopped,
+                account_stopped,
+            )
         if market_stopped and direct_stopped and account_stopped:
             self._market_dispatch_binding = None
             self._connection_owner = None

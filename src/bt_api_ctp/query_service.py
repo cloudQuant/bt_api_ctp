@@ -7,14 +7,14 @@ leases. Provider-native rows and session identities never cross its boundary.
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 import uuid
-import re
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from math import isfinite
 from typing import Any
 
@@ -34,6 +34,7 @@ from bt_api_base.query_protocol import (
     QuerySnapshot,
     QuerySnapshotLease,
 )
+
 from bt_api_ctp.account_provider import (
     _RESOURCE,
     _decimal_text,
@@ -43,20 +44,20 @@ from bt_api_ctp.account_provider import (
     _text,
     _utc_text,
 )
+from bt_api_ctp.ctp.client import TraderClient
 from bt_api_ctp.execution_query_projection import (
     CtpExecutionQueryProjector,
     native_hedge_flag,
 )
-from bt_api_ctp.ctp.client import TraderClient
 from bt_api_ctp.instrument import normalize_ctp_instrument
 from bt_api_ctp.query import (
     _QUERY_EVIDENCE_MAX_TTL_SECONDS,
     _QUERY_MONOTONIC_CLOCK_DOMAIN,
     _QUERY_SOURCE_SEAL,
-    _QuerySource,
     QueryResult,
-    native_account_query_filters,
     _query_records_digest,
+    _QuerySource,
+    native_account_query_filters,
 )
 from bt_api_ctp.registered_sim_session import (
     CtpQuerySessionBinding,
@@ -65,7 +66,7 @@ from bt_api_ctp.registered_sim_session import (
     validate_query_session,
 )
 
-_UTC = timezone.utc
+_UTC = UTC
 _RESOURCE_MODEL = _RESOURCE
 _QUERY_REQUEST_TYPES = {
     "account": "account",
@@ -99,9 +100,7 @@ _MAX_RETAINED_RECEIPTS = 128
 _MAX_RETAINED_LEASES = 512
 _CTP_FUTURE_ROUTE = "CTP___FUTURE"
 _EXECUTION_QUERY_METHODS = frozenset({"query_orders_result", "query_trades_result"})
-_ORDER_OBSERVATION_ID_PATTERN = re.compile(
-    r"^sdk-order-observation-v1-[0-9a-f]{64}$", re.ASCII
-)
+_ORDER_OBSERVATION_ID_PATTERN = re.compile(r"^sdk-order-observation-v1-[0-9a-f]{64}$", re.ASCII)
 
 
 class CtpProviderQueryError(RuntimeError):
@@ -116,7 +115,9 @@ class CtpProviderQueryError(RuntimeError):
     )
 
     def __init__(self, code: str) -> None:
-        self.code = code if type(code) is str and code in self._CODES else "query_session_binding_invalid"
+        self.code = (
+            code if type(code) is str and code in self._CODES else "query_session_binding_invalid"
+        )
         super().__init__(self.code)
 
 
@@ -335,12 +336,15 @@ class CtpProviderQueryService(ProviderQueryPort):
                     deadline_monotonic,
                 )
                 if account_result is not None and account_blocker is None:
-                    if self._validate_native_result(
-                        account_result,
-                        family="account",
-                        expected_filters=account_item.native_filters,
-                        deadline_monotonic=deadline_monotonic,
-                    ) is None:
+                    if (
+                        self._validate_native_result(
+                            account_result,
+                            family="account",
+                            expected_filters=account_item.native_filters,
+                            deadline_monotonic=deadline_monotonic,
+                        )
+                        is None
+                    ):
                         account_blocker = "query_source_untrusted"
                 for item in account_items:
                     request_ref = item.request.request_ref
@@ -575,7 +579,11 @@ class CtpProviderQueryService(ProviderQueryPort):
                         QueryCompleteness.UNKNOWN,
                         "query_source_untrusted",
                     )
-                if catalog_result is not None and catalog_blocker is None and not catalog_source_valid:
+                if (
+                    catalog_result is not None
+                    and catalog_blocker is None
+                    and not catalog_source_valid
+                ):
                     for family in ("futures_catalog", "futures_quotes", "futures_depth"):
                         request = future_requests_by_family.get(family)
                         if request is not None:
@@ -701,9 +709,7 @@ class CtpProviderQueryService(ProviderQueryPort):
                         snapshots.append(snapshot)
                         continue
                     if request.family == "futures_session":
-                        dependencies: tuple[
-                            tuple[QueryResult[Any], Mapping[str, str]], ...
-                        ] = ()
+                        dependencies: tuple[tuple[QueryResult[Any], Mapping[str, str]], ...] = ()
                     elif request.family == "futures_catalog":
                         dependencies = (
                             ((catalog_result, catalog_expected),)
@@ -717,9 +723,7 @@ class CtpProviderQueryService(ProviderQueryPort):
                             else ()
                         )
                     else:
-                        dependency_rows: list[
-                            tuple[QueryResult[Any], Mapping[str, str]]
-                        ] = []
+                        dependency_rows: list[tuple[QueryResult[Any], Mapping[str, str]]] = []
                         if futures_depth_result is not None:
                             dependency_rows.append((futures_depth_result, depth_expected))
                         if catalog_result is not None:
@@ -873,7 +877,9 @@ class CtpProviderQueryService(ProviderQueryPort):
             if any(snapshot is None for snapshot in snapshots):
                 raise ValueError("query_snapshot_evidence_expired")
             typed_snapshots = [snapshot for snapshot in snapshots if snapshot is not None]
-            if any(not self._evidence_current(snapshot, now_monotonic) for snapshot in typed_snapshots):
+            if any(
+                not self._evidence_current(snapshot, now_monotonic) for snapshot in typed_snapshots
+            ):
                 raise ValueError("query_snapshot_evidence_expired")
             receipt_snapshots = {
                 snapshot.snapshot_ref: snapshot
@@ -958,13 +964,14 @@ class CtpProviderQueryService(ProviderQueryPort):
         """Retain only an exact SDK runtime scope and neutral observation issuer."""
 
         try:
+            from bt_api_execution.contracts import ExecutionScope
+            from bt_api_execution.store import SqliteExecutionStore
+
             from bt_api_ctp.feeds.live_ctp_feed import (
                 CtpRequestDataFuture,
                 _CtpRuntimeOwnedRequestFeedBinding,
             )
             from bt_api_ctp.order_provider import CtpOrderProviderRuntimeContext
-            from bt_api_execution.contracts import ExecutionScope
-            from bt_api_execution.store import SqliteExecutionStore
         except Exception:
             return False
         if (
@@ -1177,7 +1184,8 @@ class CtpProviderQueryService(ProviderQueryPort):
                 "order_sys_id": "",
             }
             native = native_account_query_filters(
-                "orders", broker_id=self._session.broker_id,
+                "orders",
+                broker_id=self._session.broker_id,
                 investor_id=self._session.investor_id,
                 instrument_id=arguments["instrument_id"],
                 exchange_id=arguments["exchange_id"],
@@ -1193,20 +1201,14 @@ class CtpProviderQueryService(ProviderQueryPort):
             if blocker is not None:
                 return _PreparedQuery(request, None, {}, {}, blocker)
             if self._session.environment is None:
-                return _PreparedQuery(
-                    request, None, {}, {}, "neutral_environment_unavailable"
-                )
+                return _PreparedQuery(request, None, {}, {}, "neutral_environment_unavailable")
             if filters.get("environment") != self._session.environment:
-                return _PreparedQuery(
-                    request, None, {}, {}, "requested_environment_mismatch"
-                )
+                return _PreparedQuery(request, None, {}, {}, "requested_environment_mismatch")
             if family == "futures_session":
                 return _PreparedQuery(request, None, {}, {}, None)
             if family == "futures_product_universe":
                 if request.required is not True or request.require_complete_scope is not True:
-                    return _PreparedQuery(
-                        request, None, {}, {}, "futures_complete_scope_required"
-                    )
+                    return _PreparedQuery(request, None, {}, {}, "futures_complete_scope_required")
                 return _PreparedQuery(
                     request,
                     "query_products_result",
@@ -1254,7 +1256,8 @@ class CtpProviderQueryService(ProviderQueryPort):
                 request,
                 "query_account_result",
                 native_account_query_filters(
-                    "account", broker_id=self._session.broker_id,
+                    "account",
+                    broker_id=self._session.broker_id,
                     investor_id=self._session.investor_id,
                 ),
                 {},
@@ -1269,7 +1272,8 @@ class CtpProviderQueryService(ProviderQueryPort):
                 request,
                 "query_positions_result",
                 native_account_query_filters(
-                    "positions", broker_id=self._session.broker_id,
+                    "positions",
+                    broker_id=self._session.broker_id,
                     investor_id=self._session.investor_id,
                 ),
                 {},
@@ -1325,7 +1329,8 @@ class CtpProviderQueryService(ProviderQueryPort):
             if family == "orders":
                 arguments["order_sys_id"] = ""
                 native = native_account_query_filters(
-                    "orders", broker_id=self._session.broker_id,
+                    "orders",
+                    broker_id=self._session.broker_id,
                     investor_id=self._session.investor_id,
                     instrument_id=arguments["instrument_id"],
                     exchange_id=arguments["exchange_id"],
@@ -1333,9 +1338,7 @@ class CtpProviderQueryService(ProviderQueryPort):
                 return _PreparedQuery(request, "query_orders_result", native, arguments)
             if family == "trades":
                 arguments.update({"trade_id": "", "start_time": "", "end_time": ""})
-                native.update(
-                    {"TradeID": "", "TradeTimeStart": "", "TradeTimeEnd": ""}
-                )
+                native.update({"TradeID": "", "TradeTimeStart": "", "TradeTimeEnd": ""})
                 return _PreparedQuery(request, "query_trades_result", native, arguments)
             if family == "commission_rates":
                 return _PreparedQuery(
@@ -1510,10 +1513,7 @@ class CtpProviderQueryService(ProviderQueryPort):
             or not _finite_number(source.completed_monotonic)
             or source.started_monotonic > source.completed_monotonic
             or source.completed_monotonic > now_monotonic
-            or (
-                deadline_monotonic is not None
-                and source.completed_monotonic > deadline_monotonic
-            )
+            or (deadline_monotonic is not None and source.completed_monotonic > deadline_monotonic)
             or not _finite_number(source.trusted_expires_monotonic)
             or source.trusted_expires_monotonic
             != source.completed_monotonic + _QUERY_EVIDENCE_MAX_TTL_SECONDS
@@ -1564,13 +1564,11 @@ class CtpProviderQueryService(ProviderQueryPort):
                     result.records, observed_text, catalog_types
                 )
             elif request.family == "open_orders":
-                records, projection_blockers = (
-                    self._execution_query_projector.project_open_orders(
-                        result.records,
-                        observed_at=observed_text,
-                        catalog_types=catalog_types,
-                        filters=request.filters,
-                    )
+                records, projection_blockers = self._execution_query_projector.project_open_orders(
+                    result.records,
+                    observed_at=observed_text,
+                    catalog_types=catalog_types,
+                    filters=request.filters,
                 )
             elif request.family == "orders":
                 records, projection_blockers = self._execution_query_projector.project_orders(
@@ -1595,12 +1593,10 @@ class CtpProviderQueryService(ProviderQueryPort):
                     )
                 )
             elif request.family == "margin_rates":
-                records, projection_blockers = (
-                    self._execution_query_projector.project_margin_rates(
-                        result.records,
-                        catalog_types=catalog_types,
-                        filters=request.filters,
-                    )
+                records, projection_blockers = self._execution_query_projector.project_margin_rates(
+                    result.records,
+                    catalog_types=catalog_types,
+                    filters=request.filters,
                 )
             elif request.family == "instruments":
                 records, projection_blockers = self._project_instruments(result.records)
@@ -1615,8 +1611,10 @@ class CtpProviderQueryService(ProviderQueryPort):
 
         if request.family == "account_valuation" and not records:
             completeness = QueryCompleteness.UNAVAILABLE
-        elif not records and request.family in {"commission_rates", "margin_rates"} and (
-            "rate_schedule_rows_empty" in blockers
+        elif (
+            not records
+            and request.family in {"commission_rates", "margin_rates"}
+            and ("rate_schedule_rows_empty" in blockers)
         ):
             completeness = QueryCompleteness.UNAVAILABLE
         else:
@@ -1646,12 +1644,10 @@ class CtpProviderQueryService(ProviderQueryPort):
 
         evidence_rows = tuple(dependencies)
         expires_monotonic = min(
-            dependency.query_source.trusted_expires_monotonic
-            for dependency, _ in evidence_rows
+            dependency.query_source.trusted_expires_monotonic for dependency, _ in evidence_rows
         )
         expires_at_utc = min(
-            dependency.query_source.trusted_expires_at_utc
-            for dependency, _ in evidence_rows
+            dependency.query_source.trusted_expires_at_utc for dependency, _ in evidence_rows
         )
         evidence = _SnapshotEvidence(
             snapshot=snapshot,
@@ -1806,10 +1802,7 @@ class CtpProviderQueryService(ProviderQueryPort):
         balance_rows, balance_blockers = self._project_account(rows, observed_at)
         if balance_blockers or len(balance_rows) != 1:
             return (), tuple(
-                sorted(
-                    set(balance_blockers)
-                    | {"account_valuation_account_row_unverified"}
-                )
+                sorted(set(balance_blockers) | {"account_valuation_account_row_unverified"})
             )
         row = rows[0]
         try:
@@ -2003,12 +1996,16 @@ class CtpProviderQueryService(ProviderQueryPort):
             return False
         for result, expected in evidence.results:
             family = _family_for_native_type(result.request_type)
-            if family is None or self._validate_native_result(
-                result,
-                family=family,
-                expected_filters=expected,
-                deadline_monotonic=None,
-            ) is None:
+            if (
+                family is None
+                or self._validate_native_result(
+                    result,
+                    family=family,
+                    expected_filters=expected,
+                    deadline_monotonic=None,
+                )
+                is None
+            ):
                 return False
         return True
 
@@ -2180,15 +2177,17 @@ def _validate_futures_filter_shape(
         )
         if len(set(identities)) != len(identities):
             return "invalid_query_filter_value"
-        if any(item.provider != "ctp" or item.environment != filters["environment"] for item in instrument_rows):
+        if any(
+            item.provider != "ctp" or item.environment != filters["environment"]
+            for item in instrument_rows
+        ):
             return "invalid_query_filter_value"
         if venues is not None and any(item.venue not in venues for item in instrument_rows):
             return "invalid_query_filter_value"
 
     kinds = filters.get("contract_kinds")
-    if (
-        not _valid_text_sequence(kinds, nonempty=True)
-        or any(item not in {"future", "option"} for item in kinds)
+    if not _valid_text_sequence(kinds, nonempty=True) or any(
+        item not in {"future", "option"} for item in kinds
     ):
         return "invalid_query_filter_value"
 
@@ -2203,27 +2202,23 @@ def _validate_futures_filter_shape(
             "ask_price",
             "ask_volume",
         }
-        if (
-            not _valid_text_sequence(quote_fields, nonempty=True)
-            or any(item not in allowed_fields for item in quote_fields)
+        if not _valid_text_sequence(quote_fields, nonempty=True) or any(
+            item not in allowed_fields for item in quote_fields
         ):
             return "invalid_query_filter_value"
         for name in ("required_open_interest_unit", "required_volume_unit"):
             value = filters.get(name)
             if value is not None and (
                 type(value) is not str
-                or value not in {item.value for item in FuturesQuantityUnit if item.value != "unknown"}
+                or value
+                not in {item.value for item in FuturesQuantityUnit if item.value != "unknown"}
             ):
                 return "invalid_query_filter_value"
         value = filters.get("required_volume_semantics")
         if value is not None and (
             type(value) is not str
             or value
-            not in {
-                item.value
-                for item in FuturesVolumeSemantics
-                if item.value != "unknown"
-            }
+            not in {item.value for item in FuturesVolumeSemantics if item.value != "unknown"}
         ):
             return "invalid_query_filter_value"
     elif family == "futures_depth":
@@ -2242,10 +2237,7 @@ def _validate_futures_filter_shape(
 def _valid_text_sequence(value: Any, *, nonempty: bool) -> bool:
     if type(value) not in (tuple, list) or (nonempty and not value):
         return False
-    return bool(
-        all(_valid_filter_text(item) for item in value)
-        and len(set(value)) == len(value)
-    )
+    return bool(all(_valid_filter_text(item) for item in value) and len(set(value)) == len(value))
 
 
 def _require_utc(value: datetime, name: str) -> None:
@@ -2257,17 +2249,13 @@ def _require_utc(value: datetime, name: str) -> None:
 
 def _utc_datetime(value: Any) -> bool:
     return bool(
-        type(value) is datetime
-        and value.tzinfo is not None
-        and value.utcoffset() == timedelta(0)
+        type(value) is datetime and value.tzinfo is not None and value.utcoffset() == timedelta(0)
     )
 
 
 def _finite_number(value: Any) -> bool:
     return bool(
-        type(value) in (int, float)
-        and not isinstance(value, bool)
-        and isfinite(float(value))
+        type(value) in (int, float) and not isinstance(value, bool) and isfinite(float(value))
     )
 
 
@@ -2288,7 +2276,9 @@ def _native_filter_map_matches(value: Any, expected: Mapping[str, str]) -> bool:
     return result == dict(expected)
 
 
-def _text_alias(filters: Mapping[str, Any], first: str, second: str) -> tuple[str | None, str | None]:
+def _text_alias(
+    filters: Mapping[str, Any], first: str, second: str
+) -> tuple[str | None, str | None]:
     has_left = first in filters
     has_right = second in filters
     left = filters[first] if has_left else None

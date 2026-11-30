@@ -1,4 +1,5 @@
 """Source-bound static futures rules from one borrowed CTP Trader session."""
+
 from __future__ import annotations
 
 import hashlib
@@ -9,7 +10,7 @@ import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from types import MappingProxyType
 
@@ -28,7 +29,7 @@ from bt_api_ctp.query import (
     _QuerySource,
 )
 
-_UTC = timezone.utc
+_UTC = UTC
 _SEAL = object()
 _MAX_OUTSTANDING = 8
 _MAX_OBSERVATIONS = 128
@@ -71,8 +72,13 @@ class _Handle:
 def _text(row: Mapping, field_name: str) -> str:
     value = row.get(field_name)
     try:
-        valid = (type(value) is str and bool(value) and value == value.strip()
-                 and value.isprintable() and len(value.encode("utf-8", errors="strict")) <= 256)
+        valid = (
+            type(value) is str
+            and bool(value)
+            and value == value.strip()
+            and value.isprintable()
+            and len(value.encode("utf-8", errors="strict")) <= 256
+        )
     except UnicodeError:
         valid = False
     if not valid:
@@ -84,7 +90,11 @@ def _snapshot_result(result: object) -> QueryResult:
     """Detach bounded native rows before verifying or projecting their digest."""
 
     try:
-        if type(result) is not QueryResult or type(result.records) is not tuple or len(result.records) > 2:
+        if (
+            type(result) is not QueryResult
+            or type(result.records) is not tuple
+            or len(result.records) > 2
+        ):
             raise ValueError
         budget = [_MAX_SNAPSHOT_BYTES, _MAX_SNAPSHOT_ITEMS]
 
@@ -147,9 +157,12 @@ def _product_id(row: Mapping) -> str:
 def _rules(row: object, instrument: MarketInstrumentKey) -> Mapping[str, object]:
     if not isinstance(row, Mapping):
         raise CtpGatewayInstrumentQueryError("ROW_INVALID")
-    if (_text(row, "InstrumentID") != instrument.instrument_id
-            or _text(row, "ExchangeID") != instrument.venue
-            or row.get("ProductClass") != "1" or type(row.get("ProductClass")) is not str):
+    if (
+        _text(row, "InstrumentID") != instrument.instrument_id
+        or _text(row, "ExchangeID") != instrument.venue
+        or row.get("ProductClass") != "1"
+        or type(row.get("ProductClass")) is not str
+    ):
         raise CtpGatewayInstrumentQueryError("ROW_INVALID")
     product = _product_id(row)
     multiplier = _positive_int(row, "VolumeMultiple")
@@ -163,40 +176,74 @@ def _rules(row: object, instrument: MarketInstrumentKey) -> Mapping[str, object]
     except (ValueError, InvalidOperation):
         raise CtpGatewayInstrumentQueryError("ROW_INVALID") from None
     trading = row.get("IsTrading")
-    if (not price_tick.is_finite() or not 0 < price_tick < Decimal("1e308") or minimum > maximum
-            or type(trading) is not int or trading not in (0, 1)):
+    if (
+        not price_tick.is_finite()
+        or not 0 < price_tick < Decimal("1e308")
+        or minimum > maximum
+        or type(trading) is not int
+        or trading not in (0, 1)
+    ):
         raise CtpGatewayInstrumentQueryError("ROW_INVALID")
     # Only the native fields consumed here enter the public fingerprint.
-    canonical = {"ExchangeID": instrument.venue, "InstrumentID": instrument.instrument_id,
-                 "ProductID": product, "ProductClass": "1", "VolumeMultiple": multiplier,
-                 "PriceTick": str(price_tick), "MinLimitOrderVolume": minimum,
-                 "MaxLimitOrderVolume": maximum, "IsTrading": trading}
-    fingerprint = hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":"),
-                                            ensure_ascii=True).encode("ascii")).hexdigest()
-    return MappingProxyType({
-        "exchange_name": "CTP___FUTURE", "symbol": instrument.instrument_id,
-        "asset_type": "future", "base_currency": product, "quote_currency": "CNY",
-        "contract_type": "future", "linear": True, "contract_value": Decimal(multiplier),
-        "contract_multiplier": Decimal(1), "price_tick": price_tick,
-        "quantity_step": Decimal(1), "min_quantity": Decimal(minimum),
-        "max_quantity": Decimal(maximum), "min_notional": None, "quantity_unit": "lots",
-        "status": "trading" if trading == 1 else "disabled",
-        "raw_rule_fingerprint": fingerprint, "source": "ctp_gateway_instrument_query",
-        "available": True, "unavailable_reason": None,
-    })
+    canonical = {
+        "ExchangeID": instrument.venue,
+        "InstrumentID": instrument.instrument_id,
+        "ProductID": product,
+        "ProductClass": "1",
+        "VolumeMultiple": multiplier,
+        "PriceTick": str(price_tick),
+        "MinLimitOrderVolume": minimum,
+        "MaxLimitOrderVolume": maximum,
+        "IsTrading": trading,
+    }
+    fingerprint = hashlib.sha256(
+        json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode(
+            "ascii"
+        )
+    ).hexdigest()
+    return MappingProxyType(
+        {
+            "exchange_name": "CTP___FUTURE",
+            "symbol": instrument.instrument_id,
+            "asset_type": "future",
+            "base_currency": product,
+            "quote_currency": "CNY",
+            "contract_type": "future",
+            "linear": True,
+            "contract_value": Decimal(multiplier),
+            "contract_multiplier": Decimal(1),
+            "price_tick": price_tick,
+            "quantity_step": Decimal(1),
+            "min_quantity": Decimal(minimum),
+            "max_quantity": Decimal(maximum),
+            "min_notional": None,
+            "quantity_unit": "lots",
+            "status": "trading" if trading == 1 else "disabled",
+            "raw_rule_fingerprint": fingerprint,
+            "source": "ctp_gateway_instrument_query",
+            "available": True,
+            "unavailable_reason": None,
+        }
+    )
 
 
 class CtpGatewayInstrumentQueryReader:
     """Borrow an existing exact Trader; never connect or start market data."""
 
     def __init__(self, trader, *, account_key: AccountKey) -> None:
-        if (type(account_key) is not AccountKey or account_key.provider != "ctp"
-                or not account_key.subaccount_id):
+        if (
+            type(account_key) is not AccountKey
+            or account_key.provider != "ctp"
+            or not account_key.subaccount_id
+        ):
             raise CtpGatewayInstrumentQueryError("INVALID_CONFIGURATION")
         try:
             self._guard = CtpGatewayReturnQueryReader(
-                trader, environment=account_key.environment,
-                broker_id=account_key.subaccount_id, investor_id=account_key.account_id)
+                trader,
+                environment=account_key.environment,
+                broker_id=account_key.subaccount_id,
+                investor_id=account_key.account_id,
+            )
         except Exception:
             raise CtpGatewayInstrumentQueryError("SESSION_UNTRUSTED") from None
         self._trader = trader
@@ -228,48 +275,65 @@ class CtpGatewayInstrumentQueryReader:
     def _check_session(self):
         try:
             session = self._gateway_session
-            if (self._trader is not self._native_owner_trader
-                    or self._account_key is not self._native_owner_account_key
-                    or session is not self._native_owner_gateway_session):
+            if (
+                self._trader is not self._native_owner_trader
+                or self._account_key is not self._native_owner_account_key
+                or session is not self._native_owner_gateway_session
+            ):
                 raise ValueError
             if session is not None:
                 session._require_instrument_connected()
-                if (session._trader is not self._trader or session._account_key is not self._account_key
-                        or session._service_generation != self._gateway_service_generation):
+                if (
+                    session._trader is not self._trader
+                    or session._account_key is not self._account_key
+                    or session._service_generation != self._gateway_service_generation
+                ):
                     raise ValueError
             with self._trader._query_state_lock:
                 binding = self._guard._capture_locked()
             if session is not None:
                 session._require_instrument_connected()
-                if (session._trader is not self._trader or session._account_key is not self._account_key
-                        or session._service_generation != self._gateway_service_generation):
+                if (
+                    session._trader is not self._trader
+                    or session._account_key is not self._account_key
+                    or session._service_generation != self._gateway_service_generation
+                ):
                     raise ValueError
             return binding
         except Exception as exc:
             from bt_api_ctp.gateway_session import CtpGatewaySessionError
 
-            if (type(exc) is CtpGatewaySessionError
-                    and exc.code in {"INSTRUMENT_SESSION_BUSY", "INSTRUMENT_SESSION_RECONNECTING"}):
+            if type(exc) is CtpGatewaySessionError and exc.code in {
+                "INSTRUMENT_SESSION_BUSY",
+                "INSTRUMENT_SESSION_RECONNECTING",
+            }:
                 raise CtpGatewayInstrumentQueryError(exc.code) from None
             raise CtpGatewayInstrumentQueryError("SESSION_CHANGED") from None
 
     def begin(self, instrument: MarketInstrumentKey, *, timeout_seconds: float = 5.0):
         self._check_owner()
-        if (type(instrument) is not MarketInstrumentKey or instrument.provider != "ctp"
-                or instrument.environment != self._account_key.environment
-                or instrument.product_type != "future"
-                or instrument.instrument_id != instrument.native_symbol
-                or not account_venue_contains_instrument_venue(self._account_key, instrument.venue)
-                or type(timeout_seconds) not in (int, float) or not math.isfinite(timeout_seconds)
-                or not 0 < timeout_seconds <= 300):
+        if (
+            type(instrument) is not MarketInstrumentKey
+            or instrument.provider != "ctp"
+            or instrument.environment != self._account_key.environment
+            or instrument.product_type != "future"
+            or instrument.instrument_id != instrument.native_symbol
+            or not account_venue_contains_instrument_venue(self._account_key, instrument.venue)
+            or type(timeout_seconds) not in (int, float)
+            or not math.isfinite(timeout_seconds)
+            or not 0 < timeout_seconds <= 300
+        ):
             raise CtpGatewayInstrumentQueryError("INVALID_REQUEST")
         if len(self._pending) >= _MAX_OUTSTANDING:
             raise CtpGatewayInstrumentQueryError("CAPACITY_EXCEEDED")
         self._check_session()
         try:
             native = self._trader.begin_instruments_query(
-                instrument_id=instrument.instrument_id, exchange_id=instrument.venue,
-                timeout=timeout_seconds, max_records=2)
+                instrument_id=instrument.instrument_id,
+                exchange_id=instrument.venue,
+                timeout=timeout_seconds,
+                max_records=2,
+            )
         except Exception:
             raise CtpGatewayInstrumentQueryError("QUERY_FAILED") from None
         handle = _Handle()
@@ -357,11 +421,22 @@ class CtpGatewayInstrumentQueryReader:
         product_id = _product_id(result.records[0])
         self._check_session()
         observation = CtpGatewayInstrumentRules(
-            instrument, rules, product_id, binding.connection_generation, binding.trading_day,
-            source.completed_at_utc, source.trusted_expires_monotonic,
-            source, result, binding, _SEAL)
+            instrument,
+            rules,
+            product_id,
+            binding.connection_generation,
+            binding.trading_day,
+            source.completed_at_utc,
+            source.trusted_expires_monotonic,
+            source,
+            result,
+            binding,
+            _SEAL,
+        )
         with self._observations_lock:
-            self._observations = [o for o in self._observations if time.monotonic() < o.expires_monotonic]
+            self._observations = [
+                o for o in self._observations if time.monotonic() < o.expires_monotonic
+            ]
             if len(self._observations) >= _MAX_OBSERVATIONS:
                 raise CtpGatewayInstrumentQueryError("CAPACITY_EXCEEDED")
             self._observations.append(observation)
@@ -369,7 +444,9 @@ class CtpGatewayInstrumentQueryReader:
             self.assert_current(observation)
         except Exception:
             with self._observations_lock:
-                self._observations = [item for item in self._observations if item is not observation]
+                self._observations = [
+                    item for item in self._observations if item is not observation
+                ]
             raise
         entry[3] = observation
         return observation
@@ -380,58 +457,93 @@ class CtpGatewayInstrumentQueryReader:
             if type(result) is not QueryResult or type(result.query_source) is not _QuerySource:
                 raise ValueError
             source = result.query_source
-            expected = tuple(sorted({"InstrumentID": instrument.instrument_id,
-                                     "ExchangeID": instrument.venue}.items()))
+            expected = tuple(
+                sorted(
+                    {
+                        "InstrumentID": instrument.instrument_id,
+                        "ExchangeID": instrument.venue,
+                    }.items()
+                )
+            )
             now = time.monotonic()
             wall = datetime.now(_UTC)
-            if (source._seal is not _QUERY_SOURCE_SEAL or source.issuer is not binding._issuer
-                    or result.request_type != "instruments" or source.request_type != "instruments"
-                    or type(result.request_id) is not int or not 0 < result.request_id <= 2_147_483_647
-                    or type(source.request_id) is not int or source.request_id != result.request_id
-                    or type(result.connection_generation) is not int
-                    or result.connection_generation != binding.connection_generation
-                    or type(source.connection_generation) is not int
-                    or source.connection_generation != binding.connection_generation
-                    or result.account_fingerprint != binding.account_fingerprint
-                    or source.account_fingerprint != binding.account_fingerprint
-                    or source.trading_day != binding.trading_day or source.broker_id != binding.broker_id
-                    or source.investor_id != binding.investor_id or source.source_tags != binding._source_tags
-                    or type(source.source_tags) is not tuple or len(source.source_tags) != 6
-                    or any(type(v) is not str for v in source.source_tags[:4])
-                    or any(type(v) is not int for v in source.source_tags[4:])
-                    or source.request_filters != expected or source.request_intent_filters != expected
-                    or source.request_parameters != () or source.request_intent_parameters != ()
-                    or source.explicit_request_filters != ("ExchangeID", "InstrumentID")
-                    or type(result.record_limit) is not int or result.record_limit != 2
-                    or type(source.record_limit) is not int or source.record_limit != 2
-                    or result.record_limit_exceeded is not False or source.record_limit_exceeded is not False
-                    or result.complete is not True or result.is_last_seen is not True
-                    or result.timed_out is not False or result.unsupported is not False
-                    or type(result.late_callback_count) is not int or result.late_callback_count != 0
-                    or result.error_code not in (None, 0) or type(result.error_code) not in (int, type(None))
-                    or result.error_message != "" or type(result.error_message) is not str
-                    or type(result.submit_code) is not int or result.submit_code != 0
-                    or result.completion_origin != "success" or result.first_completion_origin != "success"
-                    or type(result.records) is not tuple or len(result.records) > 2
-                    or source.clock_domain_id != _QUERY_MONOTONIC_CLOCK_DOMAIN
-                    or type(source.started_at_utc) is not datetime or type(source.completed_at_utc) is not datetime
-                    or source.started_at_utc.utcoffset() != timedelta(0)
-                    or source.completed_at_utc.utcoffset() != timedelta(0)
-                    or result.started_at_utc != source.started_at_utc
-                    or result.completed_at_utc != source.completed_at_utc
-                    or not source.started_at_utc <= source.completed_at_utc <= wall
-                    or type(source.started_monotonic) not in (int, float)
-                    or type(source.completed_monotonic) not in (int, float)
-                    or not math.isfinite(source.started_monotonic) or not math.isfinite(source.completed_monotonic)
-                    or not binding._captured_monotonic <= source.started_monotonic <= source.completed_monotonic <= now
-                    or type(source.trusted_expires_monotonic) not in (int, float)
-                    or source.trusted_expires_monotonic != source.completed_monotonic + _QUERY_EVIDENCE_MAX_TTL_SECONDS
-                    or not now < source.trusted_expires_monotonic
-                    or type(source.trusted_expires_at_utc) is not datetime
-                    or source.trusted_expires_at_utc != source.completed_at_utc + timedelta(seconds=_QUERY_EVIDENCE_MAX_TTL_SECONDS)
-                    or wall >= source.trusted_expires_at_utc
-                    or type(source.records_sha256) is not str
-                    or _query_records_digest(result.records) != source.records_sha256):
+            if (
+                source._seal is not _QUERY_SOURCE_SEAL
+                or source.issuer is not binding._issuer
+                or result.request_type != "instruments"
+                or source.request_type != "instruments"
+                or type(result.request_id) is not int
+                or not 0 < result.request_id <= 2_147_483_647
+                or type(source.request_id) is not int
+                or source.request_id != result.request_id
+                or type(result.connection_generation) is not int
+                or result.connection_generation != binding.connection_generation
+                or type(source.connection_generation) is not int
+                or source.connection_generation != binding.connection_generation
+                or result.account_fingerprint != binding.account_fingerprint
+                or source.account_fingerprint != binding.account_fingerprint
+                or source.trading_day != binding.trading_day
+                or source.broker_id != binding.broker_id
+                or source.investor_id != binding.investor_id
+                or source.source_tags != binding._source_tags
+                or type(source.source_tags) is not tuple
+                or len(source.source_tags) != 6
+                or any(type(v) is not str for v in source.source_tags[:4])
+                or any(type(v) is not int for v in source.source_tags[4:])
+                or source.request_filters != expected
+                or source.request_intent_filters != expected
+                or source.request_parameters != ()
+                or source.request_intent_parameters != ()
+                or source.explicit_request_filters != ("ExchangeID", "InstrumentID")
+                or type(result.record_limit) is not int
+                or result.record_limit != 2
+                or type(source.record_limit) is not int
+                or source.record_limit != 2
+                or result.record_limit_exceeded is not False
+                or source.record_limit_exceeded is not False
+                or result.complete is not True
+                or result.is_last_seen is not True
+                or result.timed_out is not False
+                or result.unsupported is not False
+                or type(result.late_callback_count) is not int
+                or result.late_callback_count != 0
+                or result.error_code not in (None, 0)
+                or type(result.error_code) not in (int, type(None))
+                or result.error_message != ""
+                or type(result.error_message) is not str
+                or type(result.submit_code) is not int
+                or result.submit_code != 0
+                or result.completion_origin != "success"
+                or result.first_completion_origin != "success"
+                or type(result.records) is not tuple
+                or len(result.records) > 2
+                or source.clock_domain_id != _QUERY_MONOTONIC_CLOCK_DOMAIN
+                or type(source.started_at_utc) is not datetime
+                or type(source.completed_at_utc) is not datetime
+                or source.started_at_utc.utcoffset() != timedelta(0)
+                or source.completed_at_utc.utcoffset() != timedelta(0)
+                or result.started_at_utc != source.started_at_utc
+                or result.completed_at_utc != source.completed_at_utc
+                or not source.started_at_utc <= source.completed_at_utc <= wall
+                or type(source.started_monotonic) not in (int, float)
+                or type(source.completed_monotonic) not in (int, float)
+                or not math.isfinite(source.started_monotonic)
+                or not math.isfinite(source.completed_monotonic)
+                or not binding._captured_monotonic
+                <= source.started_monotonic
+                <= source.completed_monotonic
+                <= now
+                or type(source.trusted_expires_monotonic) not in (int, float)
+                or source.trusted_expires_monotonic
+                != source.completed_monotonic + _QUERY_EVIDENCE_MAX_TTL_SECONDS
+                or not now < source.trusted_expires_monotonic
+                or type(source.trusted_expires_at_utc) is not datetime
+                or source.trusted_expires_at_utc
+                != source.completed_at_utc + timedelta(seconds=_QUERY_EVIDENCE_MAX_TTL_SECONDS)
+                or wall >= source.trusted_expires_at_utc
+                or type(source.records_sha256) is not str
+                or _query_records_digest(result.records) != source.records_sha256
+            ):
                 raise ValueError
             return source
         except Exception:
@@ -441,25 +553,33 @@ class CtpGatewayInstrumentQueryReader:
         self._check_owner()
         with self._observations_lock:
             known = any(item is observation for item in self._observations)
-        if (type(observation) is not CtpGatewayInstrumentRules or not known
-                or observation._seal is not _SEAL):
+        if (
+            type(observation) is not CtpGatewayInstrumentRules
+            or not known
+            or observation._seal is not _SEAL
+        ):
             raise CtpGatewayInstrumentQueryError("OBSERVATION_UNTRUSTED")
         self._check_session()
         binding = self._guard._binding
         original_result = observation._result
         snapshot = _snapshot_result(original_result)
         source = self._validate_result(snapshot, binding, observation.instrument)
-        if (observation._binding is not self._guard._binding or observation._source is not source
-                or observation._result is not original_result
-                or observation.connection_generation != binding.connection_generation
-                or observation.trading_day != binding.trading_day
-                or observation.completed_at_utc != source.completed_at_utc
-                or observation.expires_monotonic != source.trusted_expires_monotonic
-                or not self._projection_matches(observation, snapshot)):
+        if (
+            observation._binding is not self._guard._binding
+            or observation._source is not source
+            or observation._result is not original_result
+            or observation.connection_generation != binding.connection_generation
+            or observation.trading_day != binding.trading_day
+            or observation.completed_at_utc != source.completed_at_utc
+            or observation.expires_monotonic != source.trusted_expires_monotonic
+            or not self._projection_matches(observation, snapshot)
+        ):
             raise CtpGatewayInstrumentQueryError("OBSERVATION_UNTRUSTED")
         self._check_session()
-        if (time.monotonic() >= observation.expires_monotonic
-                or datetime.now(_UTC) >= source.trusted_expires_at_utc):
+        if (
+            time.monotonic() >= observation.expires_monotonic
+            or datetime.now(_UTC) >= source.trusted_expires_at_utc
+        ):
             raise CtpGatewayInstrumentQueryError("OBSERVATION_UNTRUSTED")
 
     def observation_current(self, observation: CtpGatewayInstrumentRules) -> bool | None:
@@ -482,14 +602,17 @@ class CtpGatewayInstrumentQueryReader:
             original_result = observation._result
             snapshot = _snapshot_result(original_result)
             source = self._validate_result(snapshot, binding, observation.instrument)
-            if (observation._seal is not _SEAL or observation._binding is not binding
-                    or observation._source is not source
-                    or observation._result is not original_result
-                    or observation.connection_generation != binding.connection_generation
-                    or observation.trading_day != binding.trading_day
-                    or observation.completed_at_utc != source.completed_at_utc
-                    or observation.expires_monotonic != source.trusted_expires_monotonic
-                    or not self._projection_matches(observation, snapshot)):
+            if (
+                observation._seal is not _SEAL
+                or observation._binding is not binding
+                or observation._source is not source
+                or observation._result is not original_result
+                or observation.connection_generation != binding.connection_generation
+                or observation.trading_day != binding.trading_day
+                or observation.completed_at_utc != source.completed_at_utc
+                or observation.expires_monotonic != source.trusted_expires_monotonic
+                or not self._projection_matches(observation, snapshot)
+            ):
                 return False
         except Exception:
             return False
@@ -498,27 +621,36 @@ class CtpGatewayInstrumentQueryReader:
             return None
         try:
             session = self._gateway_session
-            if (self._trader is not trader or self._guard._trader is not trader
-                    or self._account_key is not self._native_owner_account_key
-                    or session is not self._native_owner_gateway_session
-                    or trader._api is not self._guard._api or trader._spi is not self._guard._spi
-                    or self._guard._spi._native_api is not self._guard._api
-                    or trader._session_native_api is not self._guard._api
-                    or not self._guard._spi._is_current_locked()
-                    or not trader._trade_callback_scope_matches_locked(self._guard._callback_scope)
-                    or trader._current_login_identity_locked() is not self._login_identity
-                    or trader._query_evidence_issuer is not binding._issuer
-                    or trader._query_source_tags_locked() != binding._source_tags
-                    or trader._connection_generation != binding.connection_generation
-                    or trader._trading_day != binding.trading_day
-                    or trader._bound_broker_id != binding.broker_id
-                    or trader._bound_user_id != binding.investor_id
-                    or trader._account_fingerprint != binding.account_fingerprint
-                    or trader.ctp_env_profile != binding.environment_profile
-                    or (session is not None and (
-                        session._state != "connected" or session._trader is not trader
+            if (
+                self._trader is not trader
+                or self._guard._trader is not trader
+                or self._account_key is not self._native_owner_account_key
+                or session is not self._native_owner_gateway_session
+                or trader._api is not self._guard._api
+                or trader._spi is not self._guard._spi
+                or self._guard._spi._native_api is not self._guard._api
+                or trader._session_native_api is not self._guard._api
+                or not self._guard._spi._is_current_locked()
+                or not trader._trade_callback_scope_matches_locked(self._guard._callback_scope)
+                or trader._current_login_identity_locked() is not self._login_identity
+                or trader._query_evidence_issuer is not binding._issuer
+                or trader._query_source_tags_locked() != binding._source_tags
+                or trader._connection_generation != binding.connection_generation
+                or trader._trading_day != binding.trading_day
+                or trader._bound_broker_id != binding.broker_id
+                or trader._bound_user_id != binding.investor_id
+                or trader._account_fingerprint != binding.account_fingerprint
+                or trader.ctp_env_profile != binding.environment_profile
+                or (
+                    session is not None
+                    and (
+                        session._state != "connected"
+                        or session._trader is not trader
                         or session._account_key is not self._account_key
-                        or session._service_generation != self._gateway_service_generation))):
+                        or session._service_generation != self._gateway_service_generation
+                    )
+                )
+            ):
                 return False
             if not self._observations_lock.acquire(blocking=False):
                 return None
@@ -527,8 +659,10 @@ class CtpGatewayInstrumentQueryReader:
                     return False
             finally:
                 self._observations_lock.release()
-            return bool(time.monotonic() < observation.expires_monotonic
-                        and datetime.now(_UTC) < source.trusted_expires_at_utc)
+            return bool(
+                time.monotonic() < observation.expires_monotonic
+                and datetime.now(_UTC) < source.trusted_expires_at_utc
+            )
         except Exception:
             return False
         finally:
@@ -537,15 +671,21 @@ class CtpGatewayInstrumentQueryReader:
     @staticmethod
     def _projection_matches(observation: CtpGatewayInstrumentRules, result: QueryResult) -> bool:
         try:
-            if (len(result.records) != 1
-                    or type(observation.product_id) is not str
-                    or type(observation.rules) is not MappingProxyType):
+            if (
+                len(result.records) != 1
+                or type(observation.product_id) is not str
+                or type(observation.rules) is not MappingProxyType
+            ):
                 return False
             row = result.records[0]
             expected = _rules(row, observation.instrument)
-            return (observation.product_id == _product_id(row)
-                    and set(observation.rules) == set(expected)
-                    and all(type(observation.rules[key]) is type(value)
-                            and observation.rules[key] == value for key, value in expected.items()))
+            return (
+                observation.product_id == _product_id(row)
+                and set(observation.rules) == set(expected)
+                and all(
+                    type(observation.rules[key]) is type(value) and observation.rules[key] == value
+                    for key, value in expected.items()
+                )
+            )
         except Exception:
             return False

@@ -5,20 +5,21 @@ from __future__ import annotations
 import math
 import sys
 from collections.abc import Mapping
-from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime, timedelta, timezone
+from typing import Any
 
+from bt_api_base.containers.auto_init_mixin import container_class
 from bt_api_base.market_protocol import MarketSubscriptionKey
 from bt_api_base.market_tick_protocol import (
     MarketClockQuality,
     MarketFreshnessStatus,
     MarketTickPayload,
 )
+
 from bt_api_ctp.containers.ctp.ctp_ticker import CtpTickerData
-from bt_api_base.containers.auto_init_mixin import container_class
 
 _CTP_TZ = timezone(timedelta(hours=8))
-_UTC = timezone.utc
+_UTC = UTC
 _FRESHNESS_REASONS = (
     "GENERIC_EVENT_TIME_NOT_BOUND",
     "SOURCE_CLOCK_CALIBRATION_NOT_PROVIDED",
@@ -27,7 +28,7 @@ _FRESHNESS_REASONS = (
 _CTP_MISSING_PRICE_THRESHOLD = sys.float_info.max / 2
 
 
-def _finite_number(value: Any) -> Optional[float]:
+def _finite_number(value: Any) -> float | None:
     if value is None:
         return None
     if type(value) not in (int, float):
@@ -38,7 +39,7 @@ def _finite_number(value: Any) -> Optional[float]:
     return number
 
 
-def _price(value: Any) -> Optional[float]:
+def _price(value: Any) -> float | None:
     """A CTP price, with the DBL_MAX missing-value sentinel projected as absent.
 
     A neutral consumer must never read the sentinel as a price, e.g. the empty
@@ -51,13 +52,13 @@ def _price(value: Any) -> Optional[float]:
     return number
 
 
-def _utc_text(value: Any) -> Optional[str]:
+def _utc_text(value: Any) -> str | None:
     if type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None:
         return None
     return value.astimezone(_UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
-def _iso_date(value: Any) -> Optional[str]:
+def _iso_date(value: Any) -> str | None:
     if type(value) is not str or not value:
         return None
     try:
@@ -112,7 +113,7 @@ def _quality_flags(values: Any) -> tuple[str, ...]:
     return tuple(sorted(set(result)))
 
 
-def _provider_event_time(data: Mapping[str, Any]) -> Optional[str]:
+def _provider_event_time(data: Mapping[str, Any]) -> str | None:
     """Keep a provider-reported time only when it is derived from its event date.
 
     The result remains an unverified provider observation. This projection
@@ -132,9 +133,9 @@ def _provider_event_time(data: Mapping[str, Any]) -> Optional[str]:
     ):
         return None
     try:
-        event_time = datetime.strptime(
-            "%s %s" % (action_day, update_time), "%Y%m%d %H:%M:%S"
-        ).replace(microsecond=millisec * 1000, tzinfo=_CTP_TZ)
+        event_time = datetime.strptime(f"{action_day} {update_time}", "%Y%m%d %H:%M:%S").replace(
+            microsecond=millisec * 1000, tzinfo=_CTP_TZ
+        )
     except ValueError:
         return None
     reported = data.get("event_time_utc")
@@ -240,12 +241,15 @@ def project_ctp_market_tick(
         or sequence <= 0
         or type(subscription_epoch) is not int
         or subscription_epoch <= 0
-        or any(type(value) is not str or not value for value in (
-            source,
-            clock_domain_id,
-            clock_source_session_id,
-            clock_source,
-        ))
+        or any(
+            type(value) is not str or not value
+            for value in (
+                source,
+                clock_domain_id,
+                clock_source_session_id,
+                clock_source,
+            )
+        )
     ):
         raise ValueError("invalid CTP tick binding facts")
 

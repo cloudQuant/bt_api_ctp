@@ -18,11 +18,10 @@ import time
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, localcontext
 from hashlib import sha256
 from math import isfinite
-from typing import Optional
 
 from bt_api_base.account_protocol import AccountBalance
 from bt_api_base.execution_correlation_protocol import SelectedExecutionRoute
@@ -42,22 +41,23 @@ from bt_api_base.query_protocol import (
     QuerySnapshot,
     QuerySnapshotLease,
 )
+
 from bt_api_ctp.execution_economics_registration import (
     CtpExecutionEconomicsEvidence,
     CtpExecutionRulesSnapshotEvidence,
 )
 from bt_api_ctp.execution_rules_source_issuer import (
-    CtpNativeExecutionRulesSnapshotEvidenceIssuer,
     _MIN_QUERY_REMAINING_SECONDS,
+    CtpNativeExecutionRulesSnapshotEvidenceIssuer,
     _native_hedge_flag,
     _query_rate_state,
 )
 from bt_api_ctp.query import (
-    QueryResult,
     _QUERY_MONOTONIC_CLOCK_DOMAIN,
     _QUERY_SOURCE_SEAL,
-    _QuerySource,
+    QueryResult,
     _query_records_digest,
+    _QuerySource,
     _scope_for_client,
 )
 from bt_api_ctp.registered_sim_session import (
@@ -65,7 +65,7 @@ from bt_api_ctp.registered_sim_session import (
     validate_query_session,
 )
 
-_UTC = timezone.utc
+_UTC = UTC
 _MAX_ISSUED_ECONOMICS = 256
 _MAX_ENRICHED_RULES = 256
 _ACCOUNT_LEASE_TTL_SECONDS = 5.0
@@ -168,7 +168,7 @@ class CtpNativeExecutionEconomicsSourceMixin:
         original: CtpExecutionRulesSnapshotEvidence,
         *,
         deadline_monotonic: float,
-    ) -> Optional[CtpExecutionRulesSnapshotEvidence]:
+    ) -> CtpExecutionRulesSnapshotEvidence | None:
         if (
             threading.get_ident() != self._owner_thread_id
             or type(original) is not CtpExecutionRulesSnapshotEvidence
@@ -291,15 +291,18 @@ class CtpNativeExecutionEconomicsSourceMixin:
             # Raw facts issued by the underlying rules source remain useful to
             # read-only consumers, but they retain unavailable currency and
             # therefore cannot authorize an economics decision.
-            return CtpNativeExecutionRulesSnapshotEvidenceIssuer.validate_instrument_rules_snapshot(
-                self,
-                instrument,
-                evidence,
-                hedge_class=hedge_class,
-                route=route,
-                runtime_context=runtime_context,
-                now_utc=now_utc,
-            ) is True
+            return (
+                CtpNativeExecutionRulesSnapshotEvidenceIssuer.validate_instrument_rules_snapshot(
+                    self,
+                    instrument,
+                    evidence,
+                    hedge_class=hedge_class,
+                    route=route,
+                    runtime_context=runtime_context,
+                    now_utc=now_utc,
+                )
+                is True
+            )
         if (
             issued.instrument is not instrument
             or issued.hedge_class != hedge_class
@@ -359,7 +362,7 @@ class CtpNativeExecutionEconomicsSourceMixin:
         *,
         route: SelectedExecutionRoute,
         runtime_context: object,
-    ) -> Optional[CtpExecutionEconomicsEvidence]:
+    ) -> CtpExecutionEconomicsEvidence | None:
         if (
             threading.get_ident() != self._owner_thread_id
             or type(request) is not ExecutionEconomicsRequest
@@ -681,7 +684,7 @@ class CtpNativeExecutionEconomicsSourceMixin:
         exchange_id: str,
         *,
         deadline_monotonic: float,
-    ) -> Optional[_ProductCurrencyEvidence]:
+    ) -> _ProductCurrencyEvidence | None:
         if (
             threading.get_ident() != self._owner_thread_id
             or not _valid_text(product_class)
@@ -849,7 +852,7 @@ class CtpNativeExecutionEconomicsSourceMixin:
         runtime_context: object,
         *,
         request_count: int,
-    ) -> Optional[float]:
+    ) -> float | None:
         """Preflight the rate-spacing budget before an economics source read."""
 
         if (
@@ -908,7 +911,7 @@ def _product_currency_evidence(
     exchange_id: str,
     now_utc: datetime,
     now_monotonic: float,
-) -> Optional[_ProductCurrencyEvidence]:
+) -> _ProductCurrencyEvidence | None:
     try:
         if (
             type(result) is not QueryResult
@@ -981,16 +984,19 @@ def _product_currency_evidence(
             or source.record_limit != 8
         ):
             return None
-        expected = tuple(sorted({
-            "ProductClass": product_class,
-            "ProductID": product_id,
-            "ExchangeID": exchange_id,
-        }.items()))
+        expected = tuple(
+            sorted(
+                {
+                    "ProductClass": product_class,
+                    "ProductID": product_id,
+                    "ExchangeID": exchange_id,
+                }.items()
+            )
+        )
         if (
             source.request_intent_filters != expected
             or source.request_filters != expected
-            or source.explicit_request_filters
-            != tuple(sorted(name for name, _ in expected))
+            or source.explicit_request_filters != tuple(sorted(name for name, _ in expected))
         ):
             return None
         row = result.records[0]
@@ -1031,7 +1037,7 @@ def _margin_requirement_before_fee(
     facts: InstrumentExecutionFacts,
     row: object,
     hedge_flag: str,
-) -> Optional[str]:
+) -> str | None:
     if (
         type(request) is not ExecutionEconomicsRequest
         or type(decision) is not ExecutionRuleDecision
@@ -1039,8 +1045,8 @@ def _margin_requirement_before_fee(
         or facts.asset_kind != "future"
         or decision.normalized_offset != "open"
         or request.rule_request.instrument is not request.instrument
-            or (not isinstance(row, dict) and not hasattr(row, "InstrumentID"))
-            or request.quantity_unit != "contract"
+        or (not isinstance(row, dict) and not hasattr(row, "InstrumentID"))
+        or request.quantity_unit != "contract"
     ):
         return None
     try:
@@ -1076,7 +1082,7 @@ def _complete_account_snapshot(
     receipt: object,
     request: QueryRequest,
     session_binding: object,
-) -> Optional[QuerySnapshot]:
+) -> QuerySnapshot | None:
     try:
         if (
             type(receipt) is not QueryBatchReceipt
@@ -1113,7 +1119,7 @@ def _complete_account_snapshot(
         return None
 
 
-def _account_balances(snapshot: QuerySnapshot) -> Optional[tuple[AccountBalance, ...]]:
+def _account_balances(snapshot: QuerySnapshot) -> tuple[AccountBalance, ...] | None:
     balances: list[AccountBalance] = []
     currencies: set[str] = set()
     try:
@@ -1148,11 +1154,14 @@ def _lease_matches_account(
 
 def _is_current_query_session(issuer: object) -> bool:
     try:
-        return validate_query_session(
-            issuer._client,
-            issuer._session_binding,
-            now_monotonic=time.monotonic(),
-        ) is True
+        return (
+            validate_query_session(
+                issuer._client,
+                issuer._session_binding,
+                now_monotonic=time.monotonic(),
+            )
+            is True
+        )
     except Exception:
         return False
 
@@ -1229,8 +1238,5 @@ def _parse_utc(value: object) -> datetime:
 
 def _is_utc(value: object) -> bool:
     return (
-        type(value) is datetime
-        and value.tzinfo is not None
-        and value.utcoffset() == timedelta(0)
+        type(value) is datetime and value.tzinfo is not None and value.utcoffset() == timedelta(0)
     )
-

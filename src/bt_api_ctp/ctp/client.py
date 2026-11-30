@@ -42,27 +42,29 @@ import threading
 import time
 import uuid
 import weakref
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from bt_api_ctp.execution_instrument import (
-    canonical_ctp_bundle_wire_instrument as _canonical_ctp_bundle_wire_instrument,
-    canonical_ctp_bundle_instrument,
-    canonical_ctp_instrument,
-)
 from bt_api_ctp.ctp_env_selector import (
     is_official_simnow_td_front,
     official_simnow_profile_for_td_front,
     registered_broker_sim_profile_for_td_front,
+)
+from bt_api_ctp.execution_instrument import (
+    canonical_ctp_bundle_instrument,
+    canonical_ctp_instrument,
+)
+from bt_api_ctp.execution_instrument import (
+    canonical_ctp_bundle_wire_instrument as _canonical_ctp_bundle_wire_instrument,
 )
 from bt_api_ctp.instrument import normalize_ctp_instrument
 from bt_api_ctp.md_diagnostics import (
@@ -81,18 +83,18 @@ from bt_api_ctp.md_diagnostics import (
     trading_day_shape,
 )
 from bt_api_ctp.md_identity import MdIdentityObservation
+from bt_api_ctp.native_session_id import is_ctp_session_id
 from bt_api_ctp.order_action import CtpOrderActionEvidence
 from bt_api_ctp.query import (
     QUERY_COMPLETION_ORIGINS,
     QueryResult,
-    native_account_query_filters,
     _attach_query_source,
     _new_query_session_scope,
     _new_query_source,
     _query_records_digest,
     _QuerySessionScope,
+    native_account_query_filters,
 )
-
 from bt_api_ctp.trusted_flow import flow_binding, trusted_flow
 
 from . import _ctp_base
@@ -108,13 +110,6 @@ from ._ctp_base import (
 from .callback_events import CtpTraderCallbackSourceEvent, snapshot_exact_fields
 from .callback_ingress import SKIP_ORIGINAL_CALLBACK as _CALLBACK_INGRESS_SKIP_ORIGINAL
 from .ctp_md_api import CThostFtdcMdApi, CThostFtdcMdSpi
-from .session_relogin import (
-    LoginRefusal,
-    relogin_delay,
-    should_log_refusal,
-    transient_provider_refusal,
-    transient_submit_code,
-)
 from .ctp_structs_common import (
     CThostFtdcReqAuthenticateField,
     CThostFtdcReqUserLoginField,
@@ -137,7 +132,13 @@ from .ctp_structs_query import (
     CThostFtdcQryTradingCodeField,
 )
 from .ctp_trader_api import CThostFtdcTraderApi, CThostFtdcTraderSpi
-from bt_api_ctp.native_session_id import is_ctp_session_id
+from .session_relogin import (
+    LoginRefusal,
+    relogin_delay,
+    should_log_refusal,
+    transient_provider_refusal,
+    transient_submit_code,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -426,9 +427,7 @@ class _CtpNativeJoinTracker:
 
     def failed(self, error: BaseException) -> None:
         with self._lock:
-            self._observation = CtpNativeJoinObservation(
-                "failed", error_type=type(error).__name__
-            )
+            self._observation = CtpNativeJoinObservation("failed", error_type=type(error).__name__)
             self._finished.set()
 
     def wait(self, timeout: float) -> CtpNativeJoinWaitResult:
@@ -492,7 +491,9 @@ def _make_ctp_native_stop_receipt(
         if api is None:
             api = client._last_stopped_native_api
             connection_generation = (
-                client._last_stopped_connection_generation if api is not None else connection_generation
+                client._last_stopped_connection_generation
+                if api is not None
+                else connection_generation
             )
             join_required = client._last_stop_join_required
             thread = client._last_stop_join_thread
@@ -538,8 +539,10 @@ def _make_ctp_native_stop_receipt(
             if no_join_policy
             else False
         )
-        if no_join_policy and not release_poisoned and (
-            not native_released or owner_cleanup_pending
+        if (
+            no_join_policy
+            and not release_poisoned
+            and (not native_released or owner_cleanup_pending)
         ):
             if called_from_callback:
                 # A callback cannot wait for its own callback lease to drain.
@@ -547,9 +550,7 @@ def _make_ctp_native_stop_receipt(
                 timed_out = True
             else:
                 deadline = time.monotonic() + wait_seconds
-                while not release_poisoned and (
-                    not native_released or owner_cleanup_pending
-                ):
+                while not release_poisoned and (not native_released or owner_cleanup_pending):
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         timed_out = True
@@ -557,8 +558,8 @@ def _make_ctp_native_stop_receipt(
                     time.sleep(min(0.01, remaining))
                     native_released = _ctp_native_api_release_confirmed(api)
                     release_poisoned = _ctp_native_api_release_poisoned(api)
-                    owner_cleanup_pending = (
-                        _ctp_native_deferred_owner_cleanup_pending(client, api, lock)
+                    owner_cleanup_pending = _ctp_native_deferred_owner_cleanup_pending(
+                        client, api, lock
                     )
         return CtpNativeStopReceipt(
             connection_generation=connection_generation,
@@ -687,18 +688,14 @@ def _register_ctp_native_api(api: Any) -> None:
         _RELEASED_CTP_NATIVE_SESSION_API_IDS.discard(id(api))
 
 
-def _ctp_native_join_observer_policy(
-    policies: dict[int, tuple[Any, bool]], api: Any
-) -> bool:
+def _ctp_native_join_observer_policy(policies: dict[int, tuple[Any, bool]], api: Any) -> bool:
     """Return the immutable policy captured for this exact API generation."""
 
     entry = policies.get(id(api))
     return entry[1] if entry is not None and entry[0] is api else True
 
 
-def _clear_ctp_native_join_observer_policy(
-    policies: dict[int, tuple[Any, bool]], api: Any
-) -> None:
+def _clear_ctp_native_join_observer_policy(policies: dict[int, tuple[Any, bool]], api: Any) -> None:
     entry = policies.get(id(api))
     if entry is not None and entry[0] is api:
         policies.pop(id(api), None)
@@ -865,9 +862,7 @@ def _release_retired_ctp_native_session_without_join(api: Any) -> bool:
     """Release a retained session after callback detach and lease drain."""
 
     with _RETIRED_CTP_NATIVE_SESSIONS_LOCK:
-        retained = next(
-            (entry for entry in _RETIRED_CTP_NATIVE_SESSIONS if entry[0] is api), None
-        )
+        retained = next((entry for entry in _RETIRED_CTP_NATIVE_SESSIONS if entry[0] is api), None)
     if retained is None:
         return False
     return _release_ctp_native_api_once(
@@ -970,9 +965,7 @@ class CtpRuntimeSimNowCredentialBinding:
     owner: object = dataclass_field(repr=False, compare=False)
     approval_context: object = dataclass_field(repr=False, compare=False)
     approval: object = dataclass_field(repr=False, compare=False)
-    credential_binding_verifier: object = dataclass_field(
-        repr=False, compare=False
-    )
+    credential_binding_verifier: object = dataclass_field(repr=False, compare=False)
     td_front: str = dataclass_field(repr=False)
     md_front: str = dataclass_field(repr=False)
     environment_profile: str
@@ -1041,9 +1034,7 @@ class _CtpRuntimeSimNowWriteAuthorization:
         self._operation = operation
         self._td_front = binding.td_front
         self._md_front = (
-            client._bound_md_front
-            if client._bound_md_front is not None
-            else binding.md_front
+            client._bound_md_front if client._bound_md_front is not None else binding.md_front
         )
         self._environment_profile = (
             client.ctp_env_profile
@@ -1136,13 +1127,14 @@ class _CtpDirectNativeWriteAuthorization:
         self._runtime_simnow_credential_binding = client._runtime_simnow_credential_binding
         self._used = False
 
+
 def _parse_utc_timestamp(value: Any) -> datetime:
     """Parse a canonical UTC timestamp from a reviewed CTP approval."""
 
     if not isinstance(value, str) or not value.endswith("Z"):
         raise ValueError("approval timestamp invalid")
     parsed = datetime.fromisoformat(value[:-1] + "+00:00")
-    if parsed.utcoffset() != timezone.utc.utcoffset(parsed):
+    if parsed.utcoffset() != UTC.utcoffset(parsed):
         raise ValueError("approval timestamp not UTC")
     return parsed
 
@@ -2078,6 +2070,7 @@ class CtpOrderInsertEvidence:
         }
         return result
 
+
 class _QueryRecordSnapshot(dict[str, Any]):
     """Detached CTP query row retaining legacy attribute-style reads."""
 
@@ -2197,9 +2190,7 @@ def _query_parameter_items(
     if not isinstance(parameters, Mapping):
         raise TypeError("query request intent parameters must be a mapping")
     if any(
-        type(name) is not str
-        or type(value) is not float
-        or not math.isfinite(value)
+        type(name) is not str or type(value) is not float or not math.isfinite(value)
         for name, value in parameters.items()
     ):
         raise TypeError("query request intent parameters must contain finite floats")
@@ -2303,9 +2294,7 @@ class _QueryAccumulator:
     record_limit: int | None = None
     record_limit_exceeded: bool = False
     record_limit_callback_pending: bool = False
-    callback_dispatch_lock: Any = dataclass_field(
-        default_factory=threading.RLock, repr=False
-    )
+    callback_dispatch_lock: Any = dataclass_field(default_factory=threading.RLock, repr=False)
     gateway_order_cut: Any = dataclass_field(default=None, repr=False)
 
     def record_completion_origin(self, origin: str) -> None:
@@ -2468,9 +2457,7 @@ def _fence_md_spi_callback(callback):
             if current:
                 callback_state.depth = previous_depth
             with client._state_lock:
-                client._callback_inflight_refs = max(
-                    0, client._callback_inflight_refs - 1
-                )
+                client._callback_inflight_refs = max(0, client._callback_inflight_refs - 1)
                 client._maybe_finish_deferred_native_release_locked()
 
     return guarded
@@ -2514,9 +2501,7 @@ class _MdSpi(CThostFtdcMdSpi):
             field = self._c._md_login_field()
             api = self._c._api
         # 连接代次是断线/重连的唯一权威标识，必须留痕，否则无人值守时断线不可见。
-        _logger.info(
-            "CTP market-data front connected (generation=%s, front=%s)", generation, front
-        )
+        _logger.info("CTP market-data front connected (generation=%s, front=%s)", generation, front)
         if request_id is None:
             _logger.error(
                 "CTP market-data login request ID space exhausted (generation=%s)", generation
@@ -2710,7 +2695,9 @@ class _MdSpi(CThostFtdcMdSpi):
                 self._c._clear_active_md_identity_locked()
                 self._c._login_callback_disposition = MdLoginCallbackDisposition.PROVIDER_REJECTED
                 error_callback = self._c.on_error
-                error_info = _MdLoginError(error_id if error_id not in (None, 0) else -1, "provider_login_rejected")
+                error_info = _MdLoginError(
+                    error_id if error_id not in (None, 0) else -1, "provider_login_rejected"
+                )
                 # Only "not ready" venue codes are retried; a missing or
                 # unreadable ErrorID is no credential refusal either.
                 refusal = LoginRefusal(
@@ -2759,9 +2746,7 @@ class _MdSpi(CThostFtdcMdSpi):
                 retry_in,
             )
         if subscribe is not None and subscribe[0] is not None:
-            self._c._invoke_native_request(
-                subscribe[0], "SubscribeMarketData", subscribe[1]
-            )
+            self._c._invoke_native_request(subscribe[0], "SubscribeMarketData", subscribe[1])
         if callback is not None:
             callback(pRspUserLogin)
         if failure_callback is not None:
@@ -2831,8 +2816,15 @@ class MdClient:
     """
 
     def __init__(
-        self, front, broker_id, user_id, password, *, allow_zero_login_response=False,
-        trusted_flow_root=None, flow_account_scope=None,
+        self,
+        front,
+        broker_id,
+        user_id,
+        password,
+        *,
+        allow_zero_login_response=False,
+        trusted_flow_root=None,
+        flow_account_scope=None,
     ):
         if type(allow_zero_login_response) is not bool:
             raise ValueError("allow_zero_login_response must be an exact bool")
@@ -2951,7 +2943,6 @@ class MdClient:
     def active_md_identity(self):
         """Atomic current login fact, not a feed/profile proof."""
 
-
         with self._state_lock:
             identity = self._active_md_identity
             if (
@@ -3016,12 +3007,17 @@ class MdClient:
         self._login_request_pending = True
         return self._login_request_id
 
-    def _bind_gateway_md_dispatch_coordinator(self, coordinator, *, account_scope, service_generation):
+    def _bind_gateway_md_dispatch_coordinator(
+        self, coordinator, *, account_scope, service_generation
+    ):
         """Bind partial native MD callback invalidation; this cannot enable dispatch."""
         from bt_api_py.gateway_dispatch_claim import GatewayDispatchClaimCoordinator
 
-        if (type(coordinator) is not GatewayDispatchClaimCoordinator
-                or not coordinator.matches_owner(account_scope, service_generation)):
+        if type(
+            coordinator
+        ) is not GatewayDispatchClaimCoordinator or not coordinator.matches_owner(
+            account_scope, service_generation
+        ):
             raise ValueError("ctp_gateway_dispatch_owner_mismatch")
         with self._state_lock:
             if self._gateway_md_dispatch_coordinator is not None:
@@ -3030,7 +3026,8 @@ class MdClient:
 
     def _gateway_md_connection_change(self):
         return _gateway_partial_source_change(
-            getattr(self, "_gateway_md_dispatch_coordinator", None))
+            getattr(self, "_gateway_md_dispatch_coordinator", None)
+        )
 
     def _clear_active_md_identity_locked(self):
         self._active_md_identity = None
@@ -3165,9 +3162,7 @@ class MdClient:
             self._connected = True
             attempt = self._relogin_failures + 1
             field = self._md_login_field()
-        _logger.info(
-            "CTP market-data login retry (generation=%s, attempt=%s)", generation, attempt
-        )
+        _logger.info("CTP market-data login retry (generation=%s, attempt=%s)", generation, attempt)
         self._submit_md_login(api, spi, generation, request_id, field)
 
     @property
@@ -3205,9 +3200,7 @@ class MdClient:
                 self._starting_generation = None
 
     def _join_observer_for_api_locked(self, api: Any) -> bool:
-        return _ctp_native_join_observer_policy(
-            self._join_observer_policy_by_api_id, api
-        )
+        return _ctp_native_join_observer_policy(self._join_observer_policy_by_api_id, api)
 
     def _release_native_api_immediately(self, api: Any, spi: Any) -> bool:
         released = _release_ctp_native_api_immediately(
@@ -3218,9 +3211,7 @@ class MdClient:
         )
         if released or _ctp_native_api_release_confirmed(api):
             with self._state_lock:
-                _clear_ctp_native_join_observer_policy(
-                    self._join_observer_policy_by_api_id, api
-                )
+                _clear_ctp_native_join_observer_policy(self._join_observer_policy_by_api_id, api)
         return released
 
     def _maybe_finish_deferred_native_release_locked(self) -> None:
@@ -3293,9 +3284,7 @@ class MdClient:
                     self._deferred_native_release = None
                 self._deferred_native_release_scheduled = False
                 self._pending_native_join_api_ids.discard(id(api))
-                _clear_ctp_native_join_observer_policy(
-                    self._join_observer_policy_by_api_id, api
-                )
+                _clear_ctp_native_join_observer_policy(self._join_observer_policy_by_api_id, api)
 
     def _invoke_native_request(self, api: Any, method: str, *args: Any) -> Any:
         with self._state_lock:
@@ -3318,9 +3307,7 @@ class MdClient:
             return getattr(api, method)(*args)
         finally:
             with self._state_lock:
-                self._native_request_inflight_refs = max(
-                    0, self._native_request_inflight_refs - 1
-                )
+                self._native_request_inflight_refs = max(0, self._native_request_inflight_refs - 1)
                 self._maybe_finish_deferred_native_release_locked()
 
     def _is_start_current_locked(self, api: Any, spi: Any, generation: int) -> bool:
@@ -3468,9 +3455,7 @@ class MdClient:
             join_observer = self._join_observer_for_api_locked(api)
             if native_live:
                 self._pending_native_join_api_ids.add(id(api))
-                _retain_live_ctp_native_session(
-                    api, spi, self._thread if join_observer else None
-                )
+                _retain_live_ctp_native_session(api, spi, self._thread if join_observer else None)
                 if join_observer:
                     observe_join = True
                 else:
@@ -3511,9 +3496,7 @@ class MdClient:
             except BaseException:
                 if detach_error is None:
                     raise
-                _logger.exception(
-                    "CTP MD Join observer setup failed after startup detach failure"
-                )
+                _logger.exception("CTP MD Join observer setup failed after startup detach failure")
             if detach_error is not None:
                 raise detach_error
         elif defer_no_join_release:
@@ -3642,9 +3625,7 @@ class MdClient:
                 if not callable(native_unsubscribe):
                     return False
                 try:
-                    result = self._invoke_native_request(
-                        api, "UnSubscribeMarketData", removals
-                    )
+                    result = self._invoke_native_request(api, "UnSubscribeMarketData", removals)
                 except Exception:
                     return False
                 if result is _MD_NATIVE_REQUEST_NOT_STARTED:
@@ -3657,9 +3638,7 @@ class MdClient:
                 ]
             return True
 
-    def subscribe_batched(
-        self, instruments, *, batch_size=100, interval_sec=0.1, should_stop=None
-    ):
+    def subscribe_batched(self, instruments, *, batch_size=100, interval_sec=0.1, should_stop=None):
         """分批订阅合约列表（可在 start 前或后调用）
 
         与 :meth:`subscribe` 的差异：
@@ -3806,9 +3785,7 @@ class MdClient:
                     if join_observer:
                         self._start_join_observer(api)
             except BaseException:
-                _logger.exception(
-                    "CTP MD startup cleanup failed while preserving startup error"
-                )
+                _logger.exception("CTP MD startup cleanup failed while preserving startup error")
             raise
 
         if block:
@@ -4316,7 +4293,9 @@ class OneShotMdDiagnosticClient(MdClient):
             self._diagnostic_callbacks_idle.clear()
 
     def _leave_diagnostic_callback(self) -> None:
-        self._diagnostic_callback_local.depth = max(0, getattr(self._diagnostic_callback_local, "depth", 1) - 1)
+        self._diagnostic_callback_local.depth = max(
+            0, getattr(self._diagnostic_callback_local, "depth", 1) - 1
+        )
         with self._state_lock:
             self._diagnostic_callbacks_active -= 1
             if self._diagnostic_callbacks_active == 0:
@@ -4450,13 +4429,9 @@ class OneShotMdDiagnosticClient(MdClient):
     def stop_and_wait(self, timeout: float = 2.0) -> CtpNativeStopReceipt:
         self.stop()
         if getattr(self._diagnostic_callback_local, "depth", 0):
-            return CtpNativeStopReceipt(
-                self.connection_generation, True, False, False, True, True
-            )
+            return CtpNativeStopReceipt(self.connection_generation, True, False, False, True, True)
         if not self._diagnostic_callbacks_idle.wait(timeout):
-            return CtpNativeStopReceipt(
-                self.connection_generation, True, False, False, True, True
-            )
+            return CtpNativeStopReceipt(self.connection_generation, True, False, False, True, True)
         return super().stop_and_wait(timeout)
 
 
@@ -4467,20 +4442,24 @@ class OneShotMdDiagnosticClient(MdClient):
 
 def _error_capture_scoped(callback):
     """Finish captured error leases even if later handler work fails."""
+
     @wraps(callback)
     def scoped(owner, *args, **kwargs):
         client = owner._c if isinstance(owner, _TraderSpi) else owner
         with client._error_capture_scope():
             return callback(owner, *args, **kwargs)
+
     return scoped
 
 
 def _direct_login_capture_scoped(callback):
     """Track direct login capture until the original callback actually returns."""
+
     @wraps(callback)
     def scoped(spi, *args, **kwargs):
         with spi._c._direct_login_capture_scope():
             return callback(spi, *args, **kwargs)
+
     return scoped
 
 
@@ -4489,9 +4468,15 @@ def _fence_trader_spi_callback(callback):
     return_callbacks = {
         "OnRtnOrder": ("order", ("pOrder",)),
         "OnRtnTrade": ("trade", ("pTrade",)),
-        "OnRspOrderInsert": ("insert_response", ("pInputOrder", "pRspInfo", "nRequestID", "bIsLast")),
+        "OnRspOrderInsert": (
+            "insert_response",
+            ("pInputOrder", "pRspInfo", "nRequestID", "bIsLast"),
+        ),
         "OnErrRtnOrderInsert": ("insert_error", ("pInputOrder", "pRspInfo")),
-        "OnRspOrderAction": ("action_response", ("pInputOrderAction", "pRspInfo", "nRequestID", "bIsLast")),
+        "OnRspOrderAction": (
+            "action_response",
+            ("pInputOrderAction", "pRspInfo", "nRequestID", "bIsLast"),
+        ),
         "OnErrRtnOrderAction": ("action_error", ("pOrderAction", "pRspInfo")),
     }
     return_spec = return_callbacks.get(callback.__name__)
@@ -4507,10 +4492,13 @@ def _fence_trader_spi_callback(callback):
             if return_kind and client._gateway_return_buffer is not None:
                 names = return_spec[1]
                 try:
-                    if (len(args) > len(names) or any(name not in names for name in kwargs)
-                            or any(name in kwargs for name in names[:len(args)])):
+                    if (
+                        len(args) > len(names)
+                        or any(name not in names for name in kwargs)
+                        or any(name in kwargs for name in names[: len(args)])
+                    ):
                         raise ValueError("callback_arguments")
-                    normalized = args + tuple(kwargs[name] for name in names[len(args):])
+                    normalized = args + tuple(kwargs[name] for name in names[len(args) :])
                 except (KeyError, ValueError):
                     client._gateway_return_buffer._mark_gap("source_failure")
                 else:
@@ -4543,7 +4531,12 @@ def _fence_trader_spi_callback(callback):
     def admission_guarded(self, *args, **kwargs):
         client = self._c
         stack = getattr(client._order_trade_spi_admission_local, "stack", None)
-        if stack and stack[-1].outer_unclaimed and stack[-1].spi is self and stack[-1].kind == return_kind:
+        if (
+            stack
+            and stack[-1].outer_unclaimed
+            and stack[-1].spi is self
+            and stack[-1].kind == return_kind
+        ):
             stack[-1].outer_unclaimed = False
             return guarded(self, *args, **kwargs)
         with client._order_trade_spi_admission_scope(self, return_kind, args, kwargs):
@@ -5009,8 +5002,7 @@ def _copy_managed_native_field(
     normalized = {name: _managed_payload_scalar(name, value) for name, value in values.items()}
     try:
         source_snapshot = {
-            name: _managed_native_field_scalar(name, getattr(field, name))
-            for name in normalized
+            name: _managed_native_field_scalar(name, getattr(field, name)) for name in normalized
         }
         if source_snapshot != normalized:
             raise CtpExecutionGateError("ctp_managed_native_field_binding_mismatch")
@@ -5025,8 +5017,7 @@ def _copy_managed_native_field(
             )
             setattr(detached, name, setter_value)
         actual = {
-            name: _managed_native_field_scalar(name, getattr(detached, name))
-            for name in values
+            name: _managed_native_field_scalar(name, getattr(detached, name)) for name in values
         }
     except CtpExecutionGateError:
         raise
@@ -5293,9 +5284,7 @@ class _TraderSpi(CThostFtdcTraderSpi):
                     retryable = not user_id
                 else:
                     retryable = True
-                retry_in = self._c._schedule_session_retry_locked(
-                    generation, retryable, "login"
-                )
+                retry_in = self._c._schedule_session_retry_locked(generation, retryable, "login")
                 login_logged = (
                     "failed",
                     generation,
@@ -5471,9 +5460,7 @@ class _TraderSpi(CThostFtdcTraderSpi):
     def OnRspQryTradingCode(self, pTradingCode, pRspInfo, nRequestID, bIsLast):
         if not self._is_current():
             return
-        self._c._handle_query_callback(
-            "trading_code", pTradingCode, pRspInfo, nRequestID, bIsLast
-        )
+        self._c._handle_query_callback("trading_code", pTradingCode, pRspInfo, nRequestID, bIsLast)
 
     @_fence_trader_spi_callback
     def OnRtnOrder(self, pOrder):
@@ -5518,7 +5505,10 @@ class _TraderSpi(CThostFtdcTraderSpi):
             )
         else:
             self._c._push_trade_event(
-                pTrade, origin_api=self._native_api, origin_spi=self, callback_scope=_callback_scope,
+                pTrade,
+                origin_api=self._native_api,
+                origin_spi=self,
+                callback_scope=_callback_scope,
                 _spi_admission=admission,
             )
 
@@ -5652,8 +5642,12 @@ def _retain_order_trade_capture(registration: Any) -> None:
 
 
 def _release_order_trade_capture_if_complete(registration: Any) -> None:
-    if (registration.sealed and not registration.conflict
-            and not registration.pending and not registration.failed):
+    if (
+        registration.sealed
+        and not registration.conflict
+        and not registration.pending
+        and not registration.failed
+    ):
         with _ORDER_TRADE_CAPTURE_CUSTODY_LOCK:
             _ORDER_TRADE_CAPTURE_CUSTODY.discard(registration)
 
@@ -5716,6 +5710,7 @@ _ERROR_CAPTURE_CUSTODY: set[Any] = set()
 @dataclass(frozen=True)
 class _ErrorCaptureStatus:
     """A local error-capture observation, not a producer-stop receipt."""
+
     sealed: bool
     captured: int
     completed: int
@@ -5747,8 +5742,12 @@ def _retain_error_capture(registration: Any) -> None:
 
 
 def _release_error_capture_if_complete(registration: Any) -> None:
-    if (registration.sealed and not registration.conflict
-            and not registration.pending and not registration.failed):
+    if (
+        registration.sealed
+        and not registration.conflict
+        and not registration.pending
+        and not registration.failed
+    ):
         with _ERROR_CAPTURE_CUSTODY_LOCK:
             _ERROR_CAPTURE_CUSTODY.discard(registration)
 
@@ -5770,6 +5769,7 @@ class _DirectLoginCaptureSource:
 @dataclass(frozen=True)
 class _DirectLoginCaptureStatus:
     """Local callback capture only; not a native producer-stop receipt."""
+
     sealed: bool
     captured: int
     completed: int
@@ -5801,8 +5801,12 @@ def _retain_direct_login_capture(registration: Any) -> None:
 
 
 def _release_direct_login_capture_if_complete(registration: Any) -> None:
-    if (registration.sealed and not registration.conflict
-            and not registration.pending and not registration.failed):
+    if (
+        registration.sealed
+        and not registration.conflict
+        and not registration.pending
+        and not registration.failed
+    ):
         with _DIRECT_LOGIN_CAPTURE_CUSTODY_LOCK:
             _DIRECT_LOGIN_CAPTURE_CUSTODY.discard(registration)
 
@@ -5829,6 +5833,7 @@ class _ManagedLoginCaptureSource:
 @dataclass(frozen=True)
 class _ManagedLoginCaptureStatus:
     """Local managed callback capture only; not producer quiescence."""
+
     sealed: bool
     captured: int
     completed: int
@@ -5862,8 +5867,12 @@ def _retain_managed_login_capture(registration: Any) -> None:
 
 
 def _release_managed_login_capture_if_complete(registration: Any) -> None:
-    if (registration.sealed and not registration.conflict
-            and not registration.pending and not registration.failed):
+    if (
+        registration.sealed
+        and not registration.conflict
+        and not registration.pending
+        and not registration.failed
+    ):
         with _MANAGED_LOGIN_CAPTURE_CUSTODY_LOCK:
             _MANAGED_LOGIN_CAPTURE_CUSTODY.discard(registration)
 
@@ -6223,8 +6232,10 @@ class TraderClient:
         # their lock-free entry. A direct setter reached while the caller
         # already owns the lock remains an explicit coverage gap; invoking the
         # coordinator there would reverse the lock order.
-        if (getattr(self, "_gateway_td_dispatch_coordinator", None) is not None
-                and not lock._is_owned()):
+        if (
+            getattr(self, "_gateway_td_dispatch_coordinator", None) is not None
+            and not lock._is_owned()
+        ):
             with self._gateway_td_connection_change():
                 self._replace_native_api_locked(value, current, lock)
             return
@@ -6429,8 +6440,7 @@ class TraderClient:
                 and type(getattr(session, "dispatch_front_id", None)) is int
                 and type(getattr(session, "dispatch_session_id", None)) is int
                 and all(
-                    type(getattr(session, name, None)) is str
-                    and bool(getattr(session, name, None))
+                    type(getattr(session, name, None)) is str and bool(getattr(session, name, None))
                     for name in (
                         "owner_intent_id",
                         "account_key",
@@ -6449,8 +6459,7 @@ class TraderClient:
                 and getattr(session, "native_client_epoch", None) == tags.native_client_epoch
                 and getattr(session, "native_api_source_id", None) == tags.native_api_source_id
                 and getattr(session, "native_spi_source_id", None) == tags.native_spi_source_id
-                and getattr(session, "native_api_generation", None)
-                == tags.native_api_generation
+                and getattr(session, "native_api_generation", None) == tags.native_api_generation
                 and getattr(session, "connection_generation", None)
                 == observation.connection_generation
                 and getattr(session, "source_high_watermark", None) == state.sequence
@@ -6547,7 +6556,10 @@ class TraderClient:
                 or not self._async_instrument_session_current_locked(query_session_binding)
             ):
                 raise CtpExecutionGateError("ctp_async_query_session_changed")
-            if query_session_binding is not None and time.monotonic() >= query_session_binding.deadline:
+            if (
+                query_session_binding is not None
+                and time.monotonic() >= query_session_binding.deadline
+            ):
                 raise CtpExecutionGateError("ctp_async_query_deadline_expired")
             if api is None or self._api is not api or (state is not None and self._spi is None):
                 if state is not None:
@@ -6559,9 +6571,7 @@ class TraderClient:
                         simnow_write_authorization is not None
                         or direct_write_authorization is not None
                     ):
-                        raise CtpExecutionGateError(
-                            "ctp_simnow_write_authorization_scope_mismatch"
-                        )
+                        raise CtpExecutionGateError("ctp_simnow_write_authorization_scope_mismatch")
                 elif (
                     self._is_simnow_write_restricted_locked()
                     and not self._direct_sim_admission_is_current_locked()
@@ -6577,9 +6587,7 @@ class TraderClient:
                     self._consume_runtime_simnow_write_authorization_locked(
                         authorization,
                         capability=authorization._capability,
-                        operation=(
-                            "insert" if method_name == "ReqOrderInsert" else "cancel"
-                        ),
+                        operation=("insert" if method_name == "ReqOrderInsert" else "cancel"),
                         native_field=args[0],
                         request_id=args[1],
                         instrument_id=authorization._instrument_id,
@@ -6591,9 +6599,7 @@ class TraderClient:
                     )
                 else:
                     if simnow_write_authorization is not None:
-                        raise CtpExecutionGateError(
-                            "ctp_simnow_write_authorization_scope_mismatch"
-                        )
+                        raise CtpExecutionGateError("ctp_simnow_write_authorization_scope_mismatch")
                     if len(args) != 2:
                         raise CtpExecutionGateError(
                             "ctp_execution_gate_direct_write_authorization_scope_mismatch"
@@ -6605,10 +6611,7 @@ class TraderClient:
                         native_field=args[0],
                         request_id=args[1],
                     )
-            elif (
-                simnow_write_authorization is not None
-                or direct_write_authorization is not None
-            ):
+            elif simnow_write_authorization is not None or direct_write_authorization is not None:
                 if simnow_write_authorization is not None:
                     raise CtpExecutionGateError("ctp_simnow_write_authorization_scope_mismatch")
                 raise CtpExecutionGateError(
@@ -6651,7 +6654,9 @@ class TraderClient:
                 if method_name in {"ReqAuthenticate", "ReqUserLogin"}:
                     if state.phase != "PRE_LOGIN" or state.active_session is not None:
                         self._poison_callback_ingress_locked("lifecycle_transition")
-                        raise CtpExecutionGateError("ctp_callback_ingress_lifecycle_request_invalid")
+                        raise CtpExecutionGateError(
+                            "ctp_callback_ingress_lifecycle_request_invalid"
+                        )
                 elif state.phase != "ACTIVE" or state.active_session is None:
                     self._poison_callback_ingress_locked("lifecycle_transition")
                     raise CtpExecutionGateError("ctp_callback_ingress_query_before_active")
@@ -6667,7 +6672,8 @@ class TraderClient:
                 if (
                     spi._native_api is not api
                     or spi._callback_source_tags is None
-                    or spi._callback_source_tags.native_api_generation != self._native_api_generation
+                    or spi._callback_source_tags.native_api_generation
+                    != self._native_api_generation
                     or spi._callback_source_tags.native_api_source_id != self._native_api_source_id
                 ):
                     self._poison_callback_ingress_locked("source_identity_mismatch")
@@ -6728,9 +6734,7 @@ class TraderClient:
             raise
         finally:
             with self._query_state_lock:
-                self._native_request_inflight_refs = max(
-                    0, self._native_request_inflight_refs - 1
-                )
+                self._native_request_inflight_refs = max(0, self._native_request_inflight_refs - 1)
                 if state is not None:
                     state.native_call_refs -= 1
                     if state.command_lease is settlement_authorization:
@@ -6808,9 +6812,7 @@ class TraderClient:
                 self._poison_callback_ingress_locked("native_call_lease_failure")
                 if isinstance(exc, CtpExecutionGateError):
                     raise
-                raise CtpExecutionGateError(
-                    "ctp_managed_native_call_binding_invalid"
-                ) from exc
+                raise CtpExecutionGateError("ctp_managed_native_call_binding_invalid") from exc
             session = state.active_session
             session_values = {
                 "account_key": getattr(session, "account_key", None),
@@ -6825,10 +6827,7 @@ class TraderClient:
                 any(envelope.get(name) != value for name, value in session_values.items())
                 or envelope["expires_at_ns"] <= time.time_ns()
                 or envelope["operation"] not in {"SUBMIT", "CANCEL"}
-                or (
-                    envelope["operation"] == "SUBMIT"
-                    and envelope["native_action_ref"] is not None
-                )
+                or (envelope["operation"] == "SUBMIT" and envelope["native_action_ref"] is not None)
                 or (
                     envelope["operation"] == "CANCEL"
                     and (
@@ -6904,9 +6903,7 @@ class TraderClient:
 
         with self._query_state_lock:
             state = self._callback_ingress
-            current = self._managed_native_call_leases.get(
-                getattr(lease, "_nonce", "")
-            )
+            current = self._managed_native_call_leases.get(getattr(lease, "_nonce", ""))
             if (
                 state is None
                 or current is not lease
@@ -6934,9 +6931,7 @@ class TraderClient:
         )
         with self._query_state_lock:
             state = self._callback_ingress
-            current = self._managed_native_call_leases.get(
-                getattr(lease, "_nonce", "")
-            )
+            current = self._managed_native_call_leases.get(getattr(lease, "_nonce", ""))
             if (
                 state is None
                 or current is not lease
@@ -6977,9 +6972,7 @@ class TraderClient:
                 state.command_lease = None
                 state.native_call_refs = max(0, state.native_call_refs - 1)
                 self._maybe_finish_deferred_native_release_locked()
-                raise CtpExecutionGateError(
-                    "ctp_managed_native_call_source_sequence_changed"
-                )
+                raise CtpExecutionGateError("ctp_managed_native_call_source_sequence_changed")
 
             self._managed_native_call_leases.pop(lease._nonce, None)
             state.command_lease = None
@@ -6991,9 +6984,7 @@ class TraderClient:
                     state.owner_intent_id,
                 )
                 if envelope["operation"] == "SUBMIT" and managed_cancel_tuple_supplied:
-                    raise CtpExecutionGateError(
-                        "ctp_managed_native_cancel_identity_on_submit"
-                    )
+                    raise CtpExecutionGateError("ctp_managed_native_cancel_identity_on_submit")
                 if (
                     envelope["operation"]
                     != ("SUBMIT" if method_name == "ReqOrderInsert" else "CANCEL")
@@ -7008,8 +6999,7 @@ class TraderClient:
                     )
                     != lease._binding_payload_json
                     or envelope["request_payload_json"] != lease._logical_request_payload_json
-                    or envelope["native_request_payload_json"]
-                    != lease._native_request_payload_json
+                    or envelope["native_request_payload_json"] != lease._native_request_payload_json
                     or type(request_id) is not int
                     or request_id != envelope["native_request_id"]
                 ):
@@ -7033,9 +7023,7 @@ class TraderClient:
                     ("UserID", self._bound_user_id),
                 ):
                     if field_name in payload and payload[field_name] != expected_identity:
-                        raise CtpExecutionGateError(
-                            "ctp_managed_native_field_account_mismatch"
-                        )
+                        raise CtpExecutionGateError("ctp_managed_native_field_account_mismatch")
                 detached = _copy_managed_native_field(
                     field,
                     native_payload,
@@ -7045,15 +7033,11 @@ class TraderClient:
                     if (
                         _managed_native_field_scalar("RequestID", detached.RequestID)
                         != envelope["native_request_id"]
-                        or _managed_native_field_scalar(
-                            "OrderActionRef", detached.OrderActionRef
-                        )
+                        or _managed_native_field_scalar("OrderActionRef", detached.OrderActionRef)
                         != envelope["native_action_ref"]
                         or payload.get("OrderRef") != envelope["cancel_target_order_ref"]
-                        or payload.get("ExchangeID")
-                        != envelope["cancel_target_exchange_id"]
-                        or payload.get("OrderSysID")
-                        != envelope["cancel_target_order_sys_id"]
+                        or payload.get("ExchangeID") != envelope["cancel_target_exchange_id"]
+                        or payload.get("OrderSysID") != envelope["cancel_target_order_sys_id"]
                         or payload.get("FrontID") != envelope["cancel_target_front_id"]
                         or payload.get("SessionID") != envelope["cancel_target_session_id"]
                         or payload.get("ActionFlag") != "0"
@@ -7071,18 +7055,14 @@ class TraderClient:
                                 "ctp_managed_native_cancel_identity_mismatch"
                             )
                 if self._is_simnow_write_restricted_locked():
-                    self._require_native_field_identity_locked(
-                        detached, require_user_id=True
-                    )
+                    self._require_native_field_identity_locked(detached, require_user_id=True)
                     if envelope["operation"] == "SUBMIT":
                         insert_identity = _order_insert_identity(detached)
                         if (
                             insert_identity.order_ref != envelope["order_ref"]
                             or insert_identity.field_request_id != request_id
                         ):
-                            raise CtpExecutionGateError(
-                                "ctp_managed_native_insert_field_mismatch"
-                            )
+                            raise CtpExecutionGateError("ctp_managed_native_insert_field_mismatch")
                         authorization = self._require_execution_write_locked(
                             self._execution_gate_capability,
                             insert_identity.instrument_id,
@@ -7110,16 +7090,12 @@ class TraderClient:
                             # the managed intent or Store action identifier.
                             # (Under SDK admission no SimNow cancel grant is
                             # consumed; the armed gate is revalidated instead.)
-                            raise CtpExecutionGateError(
-                                "ctp_simnow_runtime_action_id_required"
-                            )
+                            raise CtpExecutionGateError("ctp_simnow_runtime_action_id_required")
                         cancel_identity = _order_action_identity(detached)
                         instrument_id = cancel_identity.instrument_id
                         exchange_id = cancel_identity.exchange_id
                         if not instrument_id or not exchange_id:
-                            raise CtpExecutionGateError(
-                                "ctp_managed_native_cancel_field_mismatch"
-                            )
+                            raise CtpExecutionGateError("ctp_managed_native_cancel_field_mismatch")
                         authorization = self._require_execution_write_locked(
                             self._execution_gate_capability,
                             instrument_id,
@@ -7148,9 +7124,7 @@ class TraderClient:
                     raise CtpExecutionGateError("ctp_managed_native_call_method_unavailable")
             except BaseException:
                 state.native_call_refs = max(0, state.native_call_refs - 1)
-                self._native_request_inflight_refs = max(
-                    0, self._native_request_inflight_refs - 1
-                )
+                self._native_request_inflight_refs = max(0, self._native_request_inflight_refs - 1)
                 self._poison_callback_ingress_locked("native_call_lease_failure")
                 self._maybe_finish_deferred_native_release_locked()
                 raise
@@ -7255,7 +7229,9 @@ class TraderClient:
                 return
             source_tags = getattr(origin_spi, "_callback_source_tags", None)
             if type(source_tags) is not CtpTraderCallbackSourceTagsV2:
-                self._instrument_status_fail_locked(origin_spi, self._connection_generation, self._trading_day)
+                self._instrument_status_fail_locked(
+                    origin_spi, self._connection_generation, self._trading_day
+                )
                 return
             self._instrument_status_source_sequence += 1
             sequence = self._instrument_status_source_sequence
@@ -7289,8 +7265,10 @@ class TraderClient:
         try:
             if record.capture_complete:
                 self._emit_instrument_status_payload(
-                    record.to_payload(), source_generation=generation, source_trading_day=trading_day,
-                    origin_spi=origin_spi
+                    record.to_payload(),
+                    source_generation=generation,
+                    source_trading_day=trading_day,
+                    origin_spi=origin_spi,
                 )
             else:
                 with self._query_state_lock:
@@ -7368,7 +7346,9 @@ class TraderClient:
             with self._query_state_lock:
                 if self._callback_ingress is not state or state.poisoned:
                     if callback_name == "OnRtnInstrumentStatus":
-                        self._instrument_status_fail_locked(spi, self._connection_generation, self._trading_day)
+                        self._instrument_status_fail_locked(
+                            spi, self._connection_generation, self._trading_day
+                        )
                     return _CALLBACK_INGRESS_SKIP_ORIGINAL
                 state = self._callback_ingress
                 if state is None:
@@ -7390,7 +7370,8 @@ class TraderClient:
                         if (
                             limited_query is not None
                             and limited_query.connection_generation == self._connection_generation
-                            and _ctp_query_callback_name(limited_query.request_type) == callback_name
+                            and _ctp_query_callback_name(limited_query.request_type)
+                            == callback_name
                             and limited_query.record_limit is not None
                         ):
                             if (
@@ -7429,7 +7410,9 @@ class TraderClient:
                     pass
                 elif type(source_tags) is not CtpTraderCallbackSourceTagsV2:
                     if callback_name == "OnRtnInstrumentStatus":
-                        self._instrument_status_fail_locked(spi, self._connection_generation, self._trading_day)
+                        self._instrument_status_fail_locked(
+                            spi, self._connection_generation, self._trading_day
+                        )
                     self._poison_callback_ingress_locked("source_identity_mismatch")
                     return _CALLBACK_INGRESS_SKIP_ORIGINAL
                 else:
@@ -7455,13 +7438,17 @@ class TraderClient:
                         )
                     except BaseException:
                         if callback_name == "OnRtnInstrumentStatus":
-                            self._instrument_status_fail_locked(spi, self._connection_generation, self._trading_day)
+                            self._instrument_status_fail_locked(
+                                spi, self._connection_generation, self._trading_day
+                            )
                         self._poison_callback_ingress_locked("capture_incomplete")
                         return _CALLBACK_INGRESS_SKIP_ORIGINAL
 
                     if not record.capture_complete:
                         if callback_name == "OnRtnInstrumentStatus":
-                            self._instrument_status_fail_locked(spi, self._connection_generation, self._trading_day)
+                            self._instrument_status_fail_locked(
+                                spi, self._connection_generation, self._trading_day
+                            )
                         self._poison_callback_ingress_locked("capture_incomplete")
                         return _CALLBACK_INGRESS_SKIP_ORIGINAL
 
@@ -7504,9 +7491,7 @@ class TraderClient:
                             accumulator = self._query_history.get(raw_request_id)
                         if accumulator is not None:
                             active_query_request_id = raw_request_id
-                            active_query_kind = _ctp_query_callback_name(
-                                accumulator.request_type
-                            )
+                            active_query_kind = _ctp_query_callback_name(accumulator.request_type)
                         if callback_name != "OnRspError" and active_query_kind != callback_name:
                             active_query_request_id = None
                             active_query_kind = None
@@ -7567,11 +7552,15 @@ class TraderClient:
                     try:
                         ack = state.append_sink.append(record)
                         if type(ack) is not CtpTraderCallbackIngressAckV2:
-                            raise TypeError("callback ingress sink returned an untyped acknowledgement")
+                            raise TypeError(
+                                "callback ingress sink returned an untyped acknowledgement"
+                            )
                         ack.validate_for(record)
                     except BaseException:
                         if callback_name == "OnRtnInstrumentStatus":
-                            self._instrument_status_fail_locked(spi, self._connection_generation, self._trading_day)
+                            self._instrument_status_fail_locked(
+                                spi, self._connection_generation, self._trading_day
+                            )
                         self._poison_callback_ingress_locked("append_commit_unknown")
                         return _CALLBACK_INGRESS_SKIP_ORIGINAL
 
@@ -7587,15 +7576,20 @@ class TraderClient:
                         # two different records for one native callback.
                         try:
                             self._emit_instrument_status_payload(
-                                record.to_payload(), source_generation=record.connection_generation,
+                                record.to_payload(),
+                                source_generation=record.connection_generation,
                                 source_trading_day=self._trading_day,
                                 origin_spi=spi,
                             )
                         except BaseException:
-                            self._instrument_status_fail_locked(spi, self._connection_generation, self._trading_day)
+                            self._instrument_status_fail_locked(
+                                spi, self._connection_generation, self._trading_day
+                            )
                     if disposition is CtpTraderCallbackDisposition.POISON:
                         if callback_name == "OnRtnInstrumentStatus":
-                            self._instrument_status_fail_locked(spi, self._connection_generation, self._trading_day)
+                            self._instrument_status_fail_locked(
+                                spi, self._connection_generation, self._trading_day
+                            )
                         reason = poison_reason or (
                             "disconnect"
                             if callback_name == "OnFrontDisconnected"
@@ -7935,8 +7929,7 @@ class TraderClient:
             or authorization._session_native_front != self._session_native_front
             or authorization._environment_profile != self._execution_gate_environment_profile
             or authorization._ctp_environment_profile != self.ctp_env_profile
-            or authorization._direct_sim_admission_profile
-            != self._direct_sim_admission_profile
+            or authorization._direct_sim_admission_profile != self._direct_sim_admission_profile
             or authorization._runtime_simnow_credential_binding
             is not self._runtime_simnow_credential_binding
             or not self._bound_identity_is_current(require_active_front=True)
@@ -7999,7 +7992,9 @@ class TraderClient:
             identity.broker_id != self._bound_broker_id
             or identity.investor_id != self._bound_user_id
             or (require_user_id and snapshot.user_id != self._bound_user_id)
-            or (not require_user_id and snapshot.user_id and snapshot.user_id != self._bound_user_id)
+            or (
+                not require_user_id and snapshot.user_id and snapshot.user_id != self._bound_user_id
+            )
         ):
             self._revoke_execution_gate_locked("ctp_execution_gate_native_field_identity_mismatch")
             raise CtpExecutionGateError("ctp_execution_gate_native_field_identity_mismatch")
@@ -8121,9 +8116,7 @@ class TraderClient:
             ):
                 raise CtpExecutionGateError("ctp_execution_gate_capability_mismatch")
             if self._execution_gate_proof is not None:
-                raise CtpExecutionGateError(
-                    "ctp_simnow_credential_binding_requires_disarmed_gate"
-                )
+                raise CtpExecutionGateError("ctp_simnow_credential_binding_requires_disarmed_gate")
             if binding.environment_profile not in _CTP_MANAGED_SIMNOW_PROFILES:
                 raise CtpExecutionGateError("ctp_simnow_bounded_profile_required")
             self._validate_runtime_simnow_credential_binding_locked(binding)
@@ -8152,14 +8145,10 @@ class TraderClient:
                 or (
                     binding.environment_profile == "config_front_pair"
                     and (
-                        self._bound_md_front is None
-                        or self.ctp_env_profile != "config_front_pair"
+                        self._bound_md_front is None or self.ctp_env_profile != "config_front_pair"
                     )
                 )
-                or (
-                    self._bound_md_front is not None
-                    and binding.md_front != self._bound_md_front
-                )
+                or (self._bound_md_front is not None and binding.md_front != self._bound_md_front)
                 or (
                     self.ctp_env_profile is not None
                     and binding.environment_profile != self.ctp_env_profile
@@ -8168,7 +8157,7 @@ class TraderClient:
                 raise ValueError("binding identity rejected")
             current, payload, captured, binding_fields = validate_ctp_gate_approval(
                 binding,
-                now_utc=lambda: datetime.now(timezone.utc),
+                now_utc=lambda: datetime.now(UTC),
                 parse_utc_timestamp=_parse_utc_timestamp,
             )
 
@@ -8229,9 +8218,7 @@ class TraderClient:
                 front_scope = {
                     "td_front": str(getattr(trader, "front", "") or "").strip(),
                     "md_front": str(getattr(md_client, "front", "") or "").strip(),
-                    "md_connection_generation": getattr(
-                        md_client, "connection_generation", None
-                    ),
+                    "md_connection_generation": getattr(md_client, "connection_generation", None),
                     "md_stream_generation": getattr(feed, "_md_stream_generation", None),
                 }
                 if (
@@ -8273,9 +8260,7 @@ class TraderClient:
         except CtpExecutionGateError:
             raise
         except Exception as exc:
-            raise CtpExecutionGateError(
-                "ctp_simnow_credential_binding_rejected"
-            ) from exc
+            raise CtpExecutionGateError("ctp_simnow_credential_binding_rejected") from exc
 
     def _require_runtime_simnow_credential_binding_locked(
         self,
@@ -8340,7 +8325,7 @@ class TraderClient:
                 exchange_id=exchange_id,
                 runtime_action_id=runtime_action_id,
                 managed_cancel_intent_id=managed_cancel_intent_id,
-                now_utc=lambda: datetime.now(timezone.utc),
+                now_utc=lambda: datetime.now(UTC),
                 parse_utc_timestamp=_parse_utc_timestamp,
             )
         except CtpExecutionGateError:
@@ -8348,9 +8333,7 @@ class TraderClient:
             raise
         except Exception as exc:
             self._revoke_execution_gate_locked("ctp_simnow_credential_binding_rejected")
-            raise CtpExecutionGateError(
-                "ctp_simnow_credential_binding_rejected"
-            ) from exc
+            raise CtpExecutionGateError("ctp_simnow_credential_binding_rejected") from exc
 
     def _consume_runtime_simnow_write_authorization_locked(
         self,
@@ -8756,9 +8739,7 @@ class TraderClient:
                 runtime_action_id is not None or managed_cancel_intent_id is not None
             ):
                 raise CtpExecutionGateError("ctp_simnow_managed_operation_scope_mismatch")
-            if operation == "cancel" and (
-                not runtime_action_id or not managed_cancel_intent_id
-            ):
+            if operation == "cancel" and (not runtime_action_id or not managed_cancel_intent_id):
                 raise CtpExecutionGateError("ctp_simnow_managed_operation_scope_mismatch")
             installed = self._execution_gate_capability
             if (
@@ -9018,19 +8999,13 @@ class TraderClient:
                 pair_ok = (
                     verify_official_simnow_profile(self._bound_front, md_front, profile)
                     if official_simnow
-                    else verify_registered_broker_sim_profile(
-                        self._bound_front, md_front, profile
-                    )
+                    else verify_registered_broker_sim_profile(self._bound_front, md_front, profile)
                 )
                 if not pair_ok:
-                    raise CtpExecutionGateError(
-                        "ctp_execution_gate_environment_unverified"
-                    )
+                    raise CtpExecutionGateError("ctp_execution_gate_environment_unverified")
             self._direct_sim_admission_profile = profile
             if self.auto_settlement_confirm is not False:
-                raise CtpExecutionGateError(
-                    "ctp_execution_gate_auto_settlement_confirm_enabled"
-                )
+                raise CtpExecutionGateError("ctp_execution_gate_auto_settlement_confirm_enabled")
 
             instrument = canonical_ctp_instrument(instrument_id, exchange_id)
             if not instrument:
@@ -9066,28 +9041,20 @@ class TraderClient:
                 _settlement_environment_verified=True,
             )
             if confirmed:
-                self.verify_settlement_confirmation(
-                    timeout=max(float(settlement_timeout), 0.0)
-                )
+                self.verify_settlement_confirmation(timeout=max(float(settlement_timeout), 0.0))
             if not self.is_trading_ready:
-                raise CtpExecutionGateError(
-                    "ctp_execution_gate_settlement_not_confirmed"
-                )
+                raise CtpExecutionGateError("ctp_execution_gate_settlement_not_confirmed")
 
         # ---- Phase 3: one-shot execution authorization + arm ----
         with self._query_state_lock:
             self._require_bound_identity_locked(require_active_front=True)
             resolved_profile = registered_broker_sim_profile_for_td_front(self._bound_front)
             if not resolved_profile:
-                resolved_profile = official_simnow_profile_for_td_front(
-                    self._bound_front
-                )
+                resolved_profile = official_simnow_profile_for_td_front(self._bound_front)
             if resolved_profile != profile:
                 raise CtpExecutionGateError("ctp_execution_gate_environment_unverified")
             if not self.is_trading_ready:
-                raise CtpExecutionGateError(
-                    "ctp_execution_gate_session_not_trading_ready"
-                )
+                raise CtpExecutionGateError("ctp_execution_gate_session_not_trading_ready")
 
             preflight = _require_hash(preflight_sha256, "ctp_execution_gate_invalid_proof")
             strategy_identity = _require_hash(
@@ -9096,9 +9063,7 @@ class TraderClient:
             )
             cycle_id = str(execution_cycle_id or "").strip()
             if not cycle_id or cycle_id != execution_cycle_id or len(cycle_id) > 128:
-                raise CtpExecutionGateError(
-                    "ctp_execution_gate_authorization_identity_invalid"
-                )
+                raise CtpExecutionGateError("ctp_execution_gate_authorization_identity_invalid")
 
             native_digest = self._registered_sim_file_digest(
                 "bt_api_ctp.ctp._ctp", "ctp_execution_gate_sim_measurement_unavailable"
@@ -9194,8 +9159,12 @@ class TraderClient:
             }
 
     def confirm_settlement_for_sdk_admission(
-        self, capability: object, *, observation_check: Callable[[], None],
-        observation_consume: Callable[[], None], timeout: float = 15.0
+        self,
+        capability: object,
+        *,
+        observation_check: Callable[[], None],
+        observation_consume: Callable[[], None],
+        timeout: float = 15.0,
     ) -> bool:
         """Confirm today's settlement after SDK admission (D62-20).
 
@@ -9211,8 +9180,11 @@ class TraderClient:
                 raise CtpExecutionGateError("ctp_settlement_authorization_required")
             observation_check()
             original_scope = (
-                self._connection_generation, self._account_fingerprint, self._trading_day,
-                self._api, self._spi,
+                self._connection_generation,
+                self._account_fingerprint,
+                self._trading_day,
+                self._api,
+                self._spi,
             )
             settlement_authorization = self._issue_settlement_authorization_for_core(
                 capability,
@@ -9221,7 +9193,10 @@ class TraderClient:
                 observation_check=observation_check,
                 observation_consume=observation_consume,
             )
-            if self._settlement_state == "confirmed" and not self._has_current_settlement_readback_locked():
+            if (
+                self._settlement_state == "confirmed"
+                and not self._has_current_settlement_readback_locked()
+            ):
                 self._settlement_state = "not_requested"
         confirmed = self.confirm_settlement(
             max(float(timeout), 0.0),
@@ -9423,10 +9398,14 @@ class TraderClient:
             if type(request_id) is not int or request_id <= 0:
                 raise CtpExecutionGateError("ctp_execution_gate_order_insert_request_id_invalid")
             if type(getattr(field, "RequestID", None)) is not int:
-                raise CtpExecutionGateError("ctp_execution_gate_order_insert_field_request_id_invalid")
+                raise CtpExecutionGateError(
+                    "ctp_execution_gate_order_insert_field_request_id_invalid"
+                )
             identity = _order_insert_identity(field)
             if identity.field_request_id != request_id:
-                raise CtpExecutionGateError("ctp_execution_gate_order_insert_field_request_id_mismatch")
+                raise CtpExecutionGateError(
+                    "ctp_execution_gate_order_insert_field_request_id_mismatch"
+                )
             if not identity.order_ref:
                 raise CtpExecutionGateError("ctp_execution_gate_order_insert_order_ref_missing")
             if not all(
@@ -9438,7 +9417,9 @@ class TraderClient:
                     identity.exchange_id,
                 )
             ):
-                raise CtpExecutionGateError("ctp_execution_gate_order_insert_native_identity_incomplete")
+                raise CtpExecutionGateError(
+                    "ctp_execution_gate_order_insert_native_identity_incomplete"
+                )
             if (
                 type(self._connection_generation) is not int
                 or self._connection_generation <= 0
@@ -9447,10 +9428,14 @@ class TraderClient:
                 or not self._trading_day.isascii()
                 or not self._trading_day.isdigit()
             ):
-                raise CtpExecutionGateError("ctp_execution_gate_order_insert_session_identity_incomplete")
+                raise CtpExecutionGateError(
+                    "ctp_execution_gate_order_insert_session_identity_incomplete"
+                )
             key = (request_id, identity.order_ref)
             if key in self._order_insert_history:
-                raise CtpExecutionGateError("ctp_execution_gate_order_insert_request_identity_reused")
+                raise CtpExecutionGateError(
+                    "ctp_execution_gate_order_insert_request_identity_reused"
+                )
             if any(
                 known_request_id == request_id for known_request_id, _ in self._order_insert_history
             ):
@@ -9503,7 +9488,7 @@ class TraderClient:
                 error_code=None,
                 error_message="",
                 reason="awaiting_native_callback",
-                submitted_at_utc=datetime.now(timezone.utc),
+                submitted_at_utc=datetime.now(UTC),
                 observed_at_utc=None,
                 submit_code=None,
             )
@@ -9512,6 +9497,7 @@ class TraderClient:
             self._order_insert_identities[key] = identity
             self._record_request("order_insert")
             attempt_count_recorded = True
+
         try:
             result = self._invoke_session_native_request(
                 api,
@@ -9633,14 +9619,10 @@ class TraderClient:
                     candidates = [key for key in candidates if key[1] == identity.order_ref]
             else:
                 candidates = [
-                    key
-                    for key in self._order_insert_history
-                    if key[1] == identity.order_ref
+                    key for key in self._order_insert_history if key[1] == identity.order_ref
                 ]
                 if identity.field_request_id not in (None, 0):
-                    candidates = [
-                        key for key in candidates if key[0] == identity.field_request_id
-                    ]
+                    candidates = [key for key in candidates if key[0] == identity.field_request_id]
                 exact_candidates = [
                     key for key in candidates if self._order_insert_identities[key] == identity
                 ]
@@ -9654,7 +9636,7 @@ class TraderClient:
             key = candidates[0]
             evidence = self._order_insert_history[key]
             expected_identity = self._order_insert_identities[key]
-            observed_at = datetime.now(timezone.utc)
+            observed_at = datetime.now(UTC)
             identity_matches = expected_identity == identity
             scope_matches = (
                 evidence.account_fingerprint == f"acct_{self._account_fingerprint}"
@@ -9908,7 +9890,7 @@ class TraderClient:
                 )
             )
 
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             self._order_action_history[key] = CtpOrderActionEvidence(
                 request_id=request_id,
                 order_action_ref=identity.order_action_ref,
@@ -9963,9 +9945,7 @@ class TraderClient:
                         self._order_action_history.pop(key, None)
                         self._order_action_identities.pop(key, None)
                         if managed_cancel:
-                            self._managed_cancel_actions_seen.discard(
-                                managed_cancel_intent_id
-                            )
+                            self._managed_cancel_actions_seen.discard(managed_cancel_intent_id)
                     else:
                         self._order_action_history[key] = replace(
                             self._order_action_history[key], reason="native_submit_exception"
@@ -10062,10 +10042,17 @@ class TraderClient:
 
     def _instrument_status_fail_locked(self, spi: Any, generation: int, trading_day: Any) -> None:
         """Invalidate only the current native callback source's current scope."""
-        if (self._instrument_status_listeners and self._connected and self._trading_day
-                and type(generation) is int and generation == self._connection_generation
-                and type(trading_day) is str and trading_day == self._trading_day
-                and spi._native_api is self._api and spi._is_current_locked()):
+        if (
+            self._instrument_status_listeners
+            and self._connected
+            and self._trading_day
+            and type(generation) is int
+            and generation == self._connection_generation
+            and type(trading_day) is str
+            and trading_day == self._trading_day
+            and spi._native_api is self._api
+            and spi._is_current_locked()
+        ):
             self._instrument_status_unavailable_scope = (generation, self._trading_day, spi)
             for listener, failure in tuple(self._instrument_status_provider_listeners.values()):
                 try:
@@ -10080,11 +10067,14 @@ class TraderClient:
             generation, day = self._connection_generation, self._trading_day
             spi = self._spi
             failed = self._instrument_status_unavailable_scope
-            unavailable = (type(failed) is tuple and len(failed) == 3
-                           and failed[:2] == (generation, day) and failed[2] is spi)
-            ingress_poisoned = (
-                self._callback_ingress is not None
-                and bool(getattr(self._callback_ingress, "poisoned", False))
+            unavailable = (
+                type(failed) is tuple
+                and len(failed) == 3
+                and failed[:2] == (generation, day)
+                and failed[2] is spi
+            )
+            ingress_poisoned = self._callback_ingress is not None and bool(
+                getattr(self._callback_ingress, "poisoned", False)
             )
             spi_current = (
                 spi is not None and spi._native_api is self._api and spi._is_current_locked()
@@ -10099,8 +10089,13 @@ class TraderClient:
                 and not unavailable
                 and not ingress_poisoned
             )
-            return (generation, day, any(item is listener for item in self._instrument_status_listeners),
-                    healthy, spi)
+            return (
+                generation,
+                day,
+                any(item is listener for item in self._instrument_status_listeners),
+                healthy,
+                spi,
+            )
 
     def _emit_instrument_status_payload(
         self, payload: Any, *, source_generation: int, source_trading_day: Any, origin_spi: Any
@@ -10108,17 +10103,26 @@ class TraderClient:
         """Deliver one validated ingress payload to every current listener."""
 
         with self._query_state_lock:
-            if (source_generation != self._connection_generation
-                    or source_trading_day != self._trading_day
-                    or origin_spi._native_api is not self._api or not origin_spi._is_current_locked()):
+            if (
+                source_generation != self._connection_generation
+                or source_trading_day != self._trading_day
+                or origin_spi._native_api is not self._api
+                or not origin_spi._is_current_locked()
+            ):
                 return
-            listeners = [(listener, self._instrument_status_provider_listeners.get(id(listener)))
-                         for listener in self._instrument_status_listeners]
+            listeners = [
+                (listener, self._instrument_status_provider_listeners.get(id(listener)))
+                for listener in self._instrument_status_listeners
+            ]
         for listener, private in listeners:
             try:
                 if private is not None and private[0] is listener:
-                    result = listener(payload, _source_generation=source_generation,
-                                      _source_trading_day=source_trading_day, _source_spi=origin_spi)
+                    result = listener(
+                        payload,
+                        _source_generation=source_generation,
+                        _source_trading_day=source_trading_day,
+                        _source_spi=origin_spi,
+                    )
                     if result is False:
                         with self._query_state_lock:
                             self._instrument_status_fail_locked(
@@ -10128,7 +10132,9 @@ class TraderClient:
                     listener(payload)
             except BaseException:
                 with self._query_state_lock:
-                    self._instrument_status_fail_locked(origin_spi, source_generation, source_trading_day)
+                    self._instrument_status_fail_locked(
+                        origin_spi, source_generation, source_trading_day
+                    )
                 try:
                     _logger.debug("ctp instrument status listener failed")
                 except BaseException:
@@ -10145,18 +10151,28 @@ class TraderClient:
         payload.update(extra)
         return payload
 
-    def _register_managed_login_capture(self, owner: Any, *, on_login: Callable[..., Any]) -> object:
+    def _register_managed_login_capture(
+        self, owner: Any, *, on_login: Callable[..., Any]
+    ) -> object:
         """Capture an installed managed owner's login callback, before start only."""
         if not callable(on_login):
             raise ValueError("ctp_managed_login_capture_callback_invalid")
         with self._query_state_lock:
             state = self._callback_ingress
-            if (state is None or owner is not state.owner_handle or state.poisoned
-                    or state.phase != "PRE_START" or state.pending_login_callback is not None
-                    or self._api is not None or self._starting_generation is not None
-                    or self._native_api_generation != 0 or state.callback_refs != 0
-                    or self.on_login is not None or self._direct_login_capture_registration is not None
-                    or self._managed_login_capture_registration is not None):
+            if (
+                state is None
+                or owner is not state.owner_handle
+                or state.poisoned
+                or state.phase != "PRE_START"
+                or state.pending_login_callback is not None
+                or self._api is not None
+                or self._starting_generation is not None
+                or self._native_api_generation != 0
+                or state.callback_refs != 0
+                or self.on_login is not None
+                or self._direct_login_capture_registration is not None
+                or self._managed_login_capture_registration is not None
+            ):
                 raise RuntimeError("ctp_managed_login_capture_slot_unavailable")
             registration = _ManagedLoginCaptureRegistration(self, state, on_login)
             _retain_managed_login_capture(registration)
@@ -10171,20 +10187,31 @@ class TraderClient:
                 raise ValueError("ctp_managed_login_capture_registration_invalid")
             expected = None if registration.sealed else registration.callback
             state = registration.state
-            if (self.on_login is not expected or self._callback_ingress is not state
-                    or state.owner_handle is not registration.owner or state.poisoned
-                    or (state.login_bind_pending and not registration.pending)
-                    or (state.pending_login_callback is not None and not any(
+            if (
+                self.on_login is not expected
+                or self._callback_ingress is not state
+                or state.owner_handle is not registration.owner
+                or state.poisoned
+                or (state.login_bind_pending and not registration.pending)
+                or (
+                    state.pending_login_callback is not None
+                    and not any(
                         entry[3] is state.pending_login_callback
                         for entry in registration.pending.values()
-                    ))):
+                    )
+                )
+            ):
                 registration.conflict = True
             if registration.conflict:
                 _retain_managed_login_capture(registration)
             _release_managed_login_capture_if_complete(registration)
             return _ManagedLoginCaptureStatus(
-                registration.sealed, registration.captured, registration.completed,
-                len(registration.pending), len(registration.failed), registration.conflict,
+                registration.sealed,
+                registration.captured,
+                registration.completed,
+                len(registration.pending),
+                len(registration.failed),
+                registration.conflict,
             )
 
     def _seal_managed_login_capture(self, token: object) -> _ManagedLoginCaptureStatus:
@@ -10231,20 +10258,35 @@ class TraderClient:
         if registration.sealed and self.on_login is None and not registration.conflict:
             return None
         source = _ManagedLoginCaptureSource(
-            self, state, registration.owner, state.owner_intent_id, spi, spi._native_api,
-            self._connection_generation, self._native_api_generation,
-            self._login_identity_observation, getattr(spi, "_callback_source_tags", None),
+            self,
+            state,
+            registration.owner,
+            state.owner_intent_id,
+            spi,
+            spi._native_api,
+            self._connection_generation,
+            self._native_api_generation,
+            self._login_identity_observation,
+            getattr(spi, "_callback_source_tags", None),
             getattr(state, "current_source_tags", None),
         )
         stack = getattr(self._managed_login_capture_local, "stack", None)
         scope = stack[-1] if stack else None
-        if (registration.sealed or self.on_login is not registration.callback
-                or callback is not registration.callback or state is not registration.state
-                or state is None or state.poisoned or not state.login_bind_pending
-                or state.owner_handle is not registration.owner or scope is None
-                or not self._managed_login_capture_source_matches_locked(registration, source)
-                or scope["state"] is not state or scope["spi"] is not spi
-                or scope["callback_name"] != "OnRspUserLogin"):
+        if (
+            registration.sealed
+            or self.on_login is not registration.callback
+            or callback is not registration.callback
+            or state is not registration.state
+            or state is None
+            or state.poisoned
+            or not state.login_bind_pending
+            or state.owner_handle is not registration.owner
+            or scope is None
+            or not self._managed_login_capture_source_matches_locked(registration, source)
+            or scope["state"] is not state
+            or scope["spi"] is not spi
+            or scope["callback_name"] != "OnRspUserLogin"
+        ):
             registration.conflict = True
         lease = object()
         registration.captured += 1
@@ -10265,17 +10307,23 @@ class TraderClient:
                 raise RuntimeError("ctp_managed_login_capture_missing")
             captured_registration, lease = scope["leases"][-1]
             entry = captured_registration.pending.get(lease)
-            if (registration is not captured_registration or entry is None
-                    or registration.conflict
-                    or state is not registration.state or self._callback_ingress is not state
-                    or state.poisoned or not state.login_bind_pending
-                    or state.phase != "LOGIN_BIND_PENDING"
-                    or state.owner_handle is not registration.owner
-                    or state.pending_login_callback is not None
-                    or entry[0] is not callback or entry[1] is not field
-                    or entry[2].spi is not scope["spi"]
-                    or self.on_login is not (None if registration.sealed else registration.callback)
-                    or not self._managed_login_capture_source_matches_locked(registration, entry[2])):
+            if (
+                registration is not captured_registration
+                or entry is None
+                or registration.conflict
+                or state is not registration.state
+                or self._callback_ingress is not state
+                or state.poisoned
+                or not state.login_bind_pending
+                or state.phase != "LOGIN_BIND_PENDING"
+                or state.owner_handle is not registration.owner
+                or state.pending_login_callback is not None
+                or entry[0] is not callback
+                or entry[1] is not field
+                or entry[2].spi is not scope["spi"]
+                or self.on_login is not (None if registration.sealed else registration.callback)
+                or not self._managed_login_capture_source_matches_locked(registration, entry[2])
+            ):
                 registration.conflict = True
                 _retain_managed_login_capture(registration)
                 raise RuntimeError("ctp_managed_login_capture_transfer_unconfirmed")
@@ -10286,11 +10334,15 @@ class TraderClient:
     def _managed_login_capture_source_matches_locked(self, registration: Any, source: Any) -> bool:
         state = registration.state
         return (
-            self._callback_ingress is state and not state.poisoned
+            self._callback_ingress is state
+            and not state.poisoned
             and state.owner_handle is registration.owner
             and state.owner_intent_id == source.owner_intent_id
-            and source.client is self and source.ingress is state and source.owner is registration.owner
-            and self._spi is source.spi and self._api is source.native_api
+            and source.client is self
+            and source.ingress is state
+            and source.owner is registration.owner
+            and self._spi is source.spi
+            and self._api is source.native_api
             and source.spi._native_api is source.native_api
             and self._session_native_api is source.native_api
             and self._connection_generation == source.connection_generation
@@ -10299,13 +10351,23 @@ class TraderClient:
             and getattr(source.spi, "_callback_source_tags", None) is source.source_tags
             and state.current_source_tags_object is source.source_tags
             and state.current_source_tags is source.source_tag_values
-            and tuple(getattr(source.source_tags, name, None) for name in (
-                "source_instance_id", "native_client_epoch", "native_api_source_id",
-                "native_spi_source_id", "native_api_generation", "connection_generation",
-            )) == source.source_tag_values
+            and tuple(
+                getattr(source.source_tags, name, None)
+                for name in (
+                    "source_instance_id",
+                    "native_client_epoch",
+                    "native_api_source_id",
+                    "native_spi_source_id",
+                    "native_api_generation",
+                    "connection_generation",
+                )
+            )
+            == source.source_tag_values
         )
 
-    def _poison_managed_login_capture_locked(self, registration: _ManagedLoginCaptureRegistration) -> None:
+    def _poison_managed_login_capture_locked(
+        self, registration: _ManagedLoginCaptureRegistration
+    ) -> None:
         if self._callback_ingress is registration.state:
             self._poison_callback_ingress_locked("callback_handler_error")
         else:
@@ -10317,10 +10379,15 @@ class TraderClient:
         try:
             with self._query_state_lock:
                 entry = registration.pending.get(lease)
-                if (entry is None or entry[3] is None or state is not registration.state
-                        or registration.conflict or state.pending_login_callback is not entry[3]
-                        or not self._managed_login_capture_source_matches_locked(registration, entry[2])
-                        or not state.login_bind_pending):
+                if (
+                    entry is None
+                    or entry[3] is None
+                    or state is not registration.state
+                    or registration.conflict
+                    or state.pending_login_callback is not entry[3]
+                    or not self._managed_login_capture_source_matches_locked(registration, entry[2])
+                    or not state.login_bind_pending
+                ):
                     registration.conflict = True
                     _retain_managed_login_capture(registration)
                     self._poison_managed_login_capture_locked(registration)
@@ -10329,11 +10396,16 @@ class TraderClient:
             with self._query_state_lock:
                 entry = registration.pending.get(lease)
                 expected = None if registration.sealed else registration.callback
-                if (entry is None or entry[3] is None or registration.conflict
-                        or state.pending_login_callback is not entry[3]
-                        or not self._managed_login_capture_source_matches_locked(registration, entry[2])
-                        or state.active_session is not session or state.phase != "ACTIVE"
-                        or self.on_login is not expected):
+                if (
+                    entry is None
+                    or entry[3] is None
+                    or registration.conflict
+                    or state.pending_login_callback is not entry[3]
+                    or not self._managed_login_capture_source_matches_locked(registration, entry[2])
+                    or state.active_session is not session
+                    or state.phase != "ACTIVE"
+                    or self.on_login is not expected
+                ):
                     registration.conflict = True
                     _retain_managed_login_capture(registration)
                     self._poison_managed_login_capture_locked(registration)
@@ -10344,10 +10416,14 @@ class TraderClient:
             callback(field)
             with self._query_state_lock:
                 expected = None if registration.sealed else registration.callback
-                if (registration.conflict or state.pending_login_callback is not None
-                        or not self._managed_login_capture_source_matches_locked(registration, source)
-                        or state.active_session is not session or state.phase != "ACTIVE"
-                        or self.on_login is not expected):
+                if (
+                    registration.conflict
+                    or state.pending_login_callback is not None
+                    or not self._managed_login_capture_source_matches_locked(registration, source)
+                    or state.active_session is not session
+                    or state.phase != "ACTIVE"
+                    or self.on_login is not expected
+                ):
                     registration.conflict = True
                     _retain_managed_login_capture(registration)
                     self._poison_managed_login_capture_locked(registration)
@@ -10366,8 +10442,11 @@ class TraderClient:
         if not callable(on_login):
             raise ValueError("ctp_direct_login_capture_callback_invalid")
         with self._query_state_lock:
-            if (self._direct_login_capture_registration is not None
-                    or self._callback_ingress is not None or self.on_login is not None):
+            if (
+                self._direct_login_capture_registration is not None
+                or self._callback_ingress is not None
+                or self.on_login is not None
+            ):
                 raise RuntimeError("ctp_direct_login_capture_slot_unavailable")
             registration = _DirectLoginCaptureRegistration(self, on_login)
             _retain_direct_login_capture(registration)
@@ -10387,8 +10466,12 @@ class TraderClient:
                 _retain_direct_login_capture(registration)
             _release_direct_login_capture_if_complete(registration)
             return _DirectLoginCaptureStatus(
-                registration.sealed, registration.captured, registration.completed,
-                len(registration.pending), len(registration.failed), registration.conflict,
+                registration.sealed,
+                registration.captured,
+                registration.completed,
+                len(registration.pending),
+                len(registration.failed),
+                registration.conflict,
             )
 
     def _seal_direct_login_capture(self, token: object) -> _DirectLoginCaptureStatus:
@@ -10426,12 +10509,14 @@ class TraderClient:
                         self._connection_generation != source.connection_generation
                         or self._native_api_generation != source.native_api_generation
                         or self._login_identity_observation is not source.login_observation
-                        or (source.native_api is not None and (
-                            self._api is not source.native_api or self._spi is not source.spi
-                        ))
+                        or (
+                            source.native_api is not None
+                            and (self._api is not source.native_api or self._spi is not source.spi)
+                        )
                     )
                     changed = (
-                        self.on_login is not expected or self._callback_ingress is not None
+                        self.on_login is not expected
+                        or self._callback_ingress is not None
                         or source_changed
                     )
                     if changed:
@@ -10450,11 +10535,19 @@ class TraderClient:
         if registration.sealed and self.on_login is None and self._callback_ingress is None:
             return None
         source = _DirectLoginCaptureSource(
-            self, spi, spi._native_api, self._connection_generation,
-            self._native_api_generation, self._login_identity_observation,
+            self,
+            spi,
+            spi._native_api,
+            self._connection_generation,
+            self._native_api_generation,
+            self._login_identity_observation,
         )
-        if (registration.sealed or self.on_login is not registration.callback
-                or callback is not registration.callback or self._callback_ingress is not None):
+        if (
+            registration.sealed
+            or self.on_login is not registration.callback
+            or callback is not registration.callback
+            or self._callback_ingress is not None
+        ):
             registration.conflict = True
         lease = object()
         registration.captured += 1
@@ -10485,9 +10578,11 @@ class TraderClient:
         if not callable(on_error):
             raise ValueError("ctp_error_capture_callback_invalid")
         with self._query_state_lock:
-            if (self._error_capture_registration is not None
-                    or self._legacy_error_callback_inflight != 0
-                    or self.on_error is not None):
+            if (
+                self._error_capture_registration is not None
+                or self._legacy_error_callback_inflight != 0
+                or self.on_error is not None
+            ):
                 raise RuntimeError("ctp_error_capture_slot_unavailable")
             registration = _ErrorCaptureRegistration(self, on_error)
             _retain_error_capture(registration)
@@ -10507,8 +10602,12 @@ class TraderClient:
                 _retain_error_capture(registration)
             _release_error_capture_if_complete(registration)
             return _ErrorCaptureStatus(
-                registration.sealed, registration.captured, registration.completed,
-                len(registration.pending), len(registration.failed), registration.conflict,
+                registration.sealed,
+                registration.captured,
+                registration.completed,
+                len(registration.pending),
+                len(registration.failed),
+                registration.conflict,
             )
 
     def _seal_error_capture(self, token: object) -> _ErrorCaptureStatus:
@@ -10559,8 +10658,11 @@ class TraderClient:
             return callback
         if registration.sealed and self.on_error is None:
             return None
-        if (self.on_error is not registration.callback
-                or callback is not registration.callback or registration.sealed):
+        if (
+            self.on_error is not registration.callback
+            or callback is not registration.callback
+            or registration.sealed
+        ):
             registration.conflict = True
         lease = object()
         registration.captured += 1
@@ -10597,9 +10699,12 @@ class TraderClient:
         if not callable(on_order) or not callable(on_trade):
             raise ValueError("ctp_order_trade_capture_callback_invalid")
         with self._query_state_lock:
-            if (self._order_trade_capture_registration is not None
-                    or self._legacy_order_callback_inflight != 0
-                    or self.on_order is not None or self.on_trade is not None):
+            if (
+                self._order_trade_capture_registration is not None
+                or self._legacy_order_callback_inflight != 0
+                or self.on_order is not None
+                or self.on_trade is not None
+            ):
                 raise RuntimeError("ctp_order_trade_capture_slot_unavailable")
             registration = _OrderTradeCaptureRegistration(self, on_order, on_trade)
             _retain_order_trade_capture(registration)
@@ -10612,19 +10717,30 @@ class TraderClient:
         """Opt in before native startup; observes Python SPI admission only."""
         with self._query_state_lock:
             registration = self._order_trade_capture_registration
-            if (registration is None or token is not registration.token
-                    or registration.sealed or registration.conflict
-                    or registration.spi_admission_enabled or self._api is not None
-                    or self._native_api_generation != 0 or self._native_init_started
-                    or self._starting_generation is not None or self._callback_inflight_refs
-                    or self.on_order is not registration.order
-                    or self.on_trade is not registration.trade):
+            if (
+                registration is None
+                or token is not registration.token
+                or registration.sealed
+                or registration.conflict
+                or registration.spi_admission_enabled
+                or self._api is not None
+                or self._native_api_generation != 0
+                or self._native_init_started
+                or self._starting_generation is not None
+                or self._callback_inflight_refs
+                or self.on_order is not registration.order
+                or self.on_trade is not registration.trade
+            ):
                 raise RuntimeError("ctp_order_trade_spi_admission_unavailable")
             registration.spi_admission_enabled = True
 
     def _begin_order_trade_spi_admission_locked(self, spi, kind, args, kwargs):
         registration = self._order_trade_capture_registration
-        if registration is None or not registration.spi_admission_enabled or not spi._is_current_locked():
+        if (
+            registration is None
+            or not registration.spi_admission_enabled
+            or not spi._is_current_locked()
+        ):
             return None
         callback = registration.order if kind == "order" else registration.trade
         field_name = "pOrder" if kind == "order" else "pTrade"
@@ -10635,8 +10751,16 @@ class TraderClient:
         else:
             field = None
         admission = _OrderTradeSpiAdmission(
-            registration, spi, spi._native_api, kind, callback, args, dict(kwargs),
-            field, self._connection_generation, self._native_api_generation,
+            registration,
+            spi,
+            spi._native_api,
+            kind,
+            callback,
+            args,
+            dict(kwargs),
+            field,
+            self._connection_generation,
+            self._native_api_generation,
         )
         registration.spi_admission_pending[id(admission)] = admission
         self._callback_inflight_refs += 1
@@ -10697,10 +10821,13 @@ class TraderClient:
             return True
         registration = admission.registration
         return (
-            admission.spi is spi and admission.kind == kind and admission.field is field
+            admission.spi is spi
+            and admission.kind == kind
+            and admission.field is field
             and self._order_trade_capture_registration is registration
             and registration.spi_admission_pending.get(id(admission)) is admission
-            and self._spi is spi and self._api is admission.native_api
+            and self._spi is spi
+            and self._api is admission.native_api
             and spi._native_api is admission.native_api
             and self._connection_generation == admission.generation
             and self._native_api_generation == admission.native_generation
@@ -10709,8 +10836,9 @@ class TraderClient:
     def _transfer_order_trade_spi_admission_locked(self, admission, spi, kind, field, capture):
         if admission is None or capture is None:
             return
-        if (capture[0] is admission.registration
-                and self._order_trade_spi_admission_matches_locked(admission, spi, kind, field)):
+        if capture[0] is admission.registration and self._order_trade_spi_admission_matches_locked(
+            admission, spi, kind, field
+        ):
             admission.transferred = True
 
     def _finish_order_trade_spi_admission_locked(self, admission):
@@ -10758,9 +10886,14 @@ class TraderClient:
             if registration is None or token is not registration.token:
                 raise ValueError("ctp_order_trade_capture_registration_invalid")
             if not registration.sealed:
-                if any(not entry.transferred for entry in registration.spi_admission_pending.values()):
+                if any(
+                    not entry.transferred for entry in registration.spi_admission_pending.values()
+                ):
                     raise RuntimeError("ctp_order_trade_spi_admission_pending")
-                if self.on_order is not registration.order or self.on_trade is not registration.trade:
+                if (
+                    self.on_order is not registration.order
+                    or self.on_trade is not registration.trade
+                ):
                     registration.conflict = True
                 if self.on_order is registration.order:
                     self.on_order = None
@@ -10809,7 +10942,10 @@ class TraderClient:
             if registration.sealed:
                 changed = self.on_order is not None or self.on_trade is not None
             else:
-                changed = self.on_order is not registration.order or self.on_trade is not registration.trade
+                changed = (
+                    self.on_order is not registration.order
+                    or self.on_trade is not registration.trade
+                )
             if changed:
                 registration.conflict = True
                 _retain_order_trade_capture(registration)
@@ -10831,10 +10967,13 @@ class TraderClient:
         listeners: list[Any] = []
         payload: dict[str, Any] = {}
         with self._query_state_lock:
-            if (origin_spi._native_api is not origin_api or not origin_spi._is_current_locked()
-                    or not self._order_trade_spi_admission_matches_locked(
-                        _spi_admission, origin_spi, "order", field
-                    )):
+            if (
+                origin_spi._native_api is not origin_api
+                or not origin_spi._is_current_locked()
+                or not self._order_trade_spi_admission_matches_locked(
+                    _spi_admission, origin_spi, "order", field
+                )
+            ):
                 return
             if origin_api is not None:
                 if _spi_admission is None:
@@ -10989,7 +11128,7 @@ class TraderClient:
                         evidence_received=identity_matches and scope_matches,
                         error_code=error_code,
                         error_message=error_message,
-                        observed_at_utc=datetime.now(timezone.utc),
+                        observed_at_utc=datetime.now(UTC),
                     )
                     if not identity_matches:
                         reason, status = "callback_identity_mismatch", "unknown"
@@ -11035,7 +11174,8 @@ class TraderClient:
             self._error_events.put(error_payload)
             error_callback = (
                 self._capture_error_callback_locked(rsp_info, self.on_error)
-                if rsp_info is not None else None
+                if rsp_info is not None
+                else None
             )
         if error_callback is not None:
             error_callback(rsp_info)
@@ -11078,7 +11218,9 @@ class TraderClient:
             and self._settlement_trading_day == self._trading_day
         )
 
-    def _bind_gateway_td_dispatch_coordinator(self, coordinator, *, account_scope, service_generation):
+    def _bind_gateway_td_dispatch_coordinator(
+        self, coordinator, *, account_scope, service_generation
+    ):
         """Bind the owner-local coordinator for selected TD callback paths.
 
         Other session and clock writers do not yet participate, and MD has a
@@ -11087,8 +11229,11 @@ class TraderClient:
         """
         from bt_api_py.gateway_dispatch_claim import GatewayDispatchClaimCoordinator
 
-        if (type(coordinator) is not GatewayDispatchClaimCoordinator
-                or not coordinator.matches_owner(account_scope, service_generation)):
+        if type(
+            coordinator
+        ) is not GatewayDispatchClaimCoordinator or not coordinator.matches_owner(
+            account_scope, service_generation
+        ):
             raise ValueError("ctp_gateway_dispatch_owner_mismatch")
         with self._query_state_lock:
             if self._gateway_td_dispatch_coordinator is not None:
@@ -11098,7 +11243,8 @@ class TraderClient:
     def _gateway_td_connection_change(self):
         """Invalidate selected TD source writers, without CTP lock inversion."""
         return _gateway_partial_source_change(
-            getattr(self, "_gateway_td_dispatch_coordinator", None))
+            getattr(self, "_gateway_td_dispatch_coordinator", None)
+        )
 
     def _on_front_connected(self) -> None:
         with self._query_state_lock:
@@ -11179,7 +11325,7 @@ class TraderClient:
                 accumulator.record_completion_origin(query_completion_origin)
                 accumulator.error_code = -2
                 accumulator.error_message = "connection_lost"
-                accumulator.completed_at_utc = datetime.now(timezone.utc)
+                accumulator.completed_at_utc = datetime.now(UTC)
                 accumulator.sealed = True
                 accumulator.event.set()
 
@@ -11263,9 +11409,7 @@ class TraderClient:
         except Exception as exc:
             error = {
                 "error": "login_submit_failed",
-                "detail": (
-                    exc.code if isinstance(exc, CtpNativeAbiError) else type(exc).__name__
-                ),
+                "detail": (exc.code if isinstance(exc, CtpNativeAbiError) else type(exc).__name__),
             }
             code: Any = -1
         else:
@@ -11355,38 +11499,53 @@ class TraderClient:
     def _session_retry_current_locked(self, *, api: Any, spi: Any) -> bool:
         """Check a genuinely pending built-in timer, without scheduling or I/O."""
         binding = self._session_retry_binding
-        if (type(binding) is not _TraderSessionRetryBinding
-                or type(binding.timer) is not threading.Timer
-                or binding.timer is not self._session_retry_timer
-                or binding.token is not self._session_retry_token
-                or binding.api is not api or binding.spi is not spi
-                or self._api is not api or self._spi is not spi
-                or self._session_native_api is not api or self._connected is not True
-                or self.session_retry_enabled is not True
-                or type(binding.generation) is not int
-                or binding.generation != self._connection_generation
-                or binding.generation != self._session_retry_generation
-                or binding.step not in ("authenticate", "login")
-                or binding.timer.finished.is_set()
-                or not binding.timer._started.is_set()):
+        if (
+            type(binding) is not _TraderSessionRetryBinding
+            or type(binding.timer) is not threading.Timer
+            or binding.timer is not self._session_retry_timer
+            or binding.token is not self._session_retry_token
+            or binding.api is not api
+            or binding.spi is not spi
+            or self._api is not api
+            or self._spi is not spi
+            or self._session_native_api is not api
+            or self._connected is not True
+            or self.session_retry_enabled is not True
+            or type(binding.generation) is not int
+            or binding.generation != self._connection_generation
+            or binding.generation != self._session_retry_generation
+            or binding.step not in ("authenticate", "login")
+            or binding.timer.finished.is_set()
+            or not binding.timer._started.is_set()
+        ):
             return False
         function = binding.timer.function
-        if (getattr(function, "__self__", None) is not self
-                or getattr(function, "__func__", None) is not TraderClient._session_retry_due
-                or type(binding.timer.args) is not tuple or len(binding.timer.args) != 5
-                or binding.timer.args[0] is not binding.token
-                or type(binding.timer.args[1]) is not int
-                or binding.timer.args[1] != binding.generation
-                or type(binding.timer.args[2]) is not str
-                or binding.timer.args[2] != binding.step
-                or binding.timer.args[3] is not api or binding.timer.args[4] is not spi
-                or binding.timer.kwargs):
+        if (
+            getattr(function, "__self__", None) is not self
+            or getattr(function, "__func__", None) is not TraderClient._session_retry_due
+            or type(binding.timer.args) is not tuple
+            or len(binding.timer.args) != 5
+            or binding.timer.args[0] is not binding.token
+            or type(binding.timer.args[1]) is not int
+            or binding.timer.args[1] != binding.generation
+            or type(binding.timer.args[2]) is not str
+            or binding.timer.args[2] != binding.step
+            or binding.timer.args[3] is not api
+            or binding.timer.args[4] is not spi
+            or binding.timer.kwargs
+        ):
             return False
         return bool(
-            (binding.step == "authenticate" and self._authentication_state == "failed"
-             and self._login_state == "not_started")
-            or (binding.step == "login" and self._authentication_state == "authenticated"
-                and self._login_state == "failed")
+            (
+                binding.step == "authenticate"
+                and self._authentication_state == "failed"
+                and self._login_state == "not_started"
+            )
+            or (
+                binding.step == "login"
+                and self._authentication_state == "authenticated"
+                and self._login_state == "failed"
+            )
         )
 
     def _session_retry_due(
@@ -11417,9 +11576,7 @@ class TraderClient:
                     return
                 field, request_id, _ = self._begin_user_login_locked()
             attempt = self._session_retry_failures + 1
-        _logger.info(
-            "CTP trader %s retry (generation=%s, attempt=%s)", step, generation, attempt
-        )
+        _logger.info("CTP trader %s retry (generation=%s, attempt=%s)", step, generation, attempt)
         if step == "authenticate":
             self._submit_authenticate(api, generation, request_id, field)
         else:
@@ -11737,7 +11894,7 @@ class TraderClient:
                 broker_id=broker_id,
                 investor_id=investor_id,
                 read_only_ready=read_only_ready,
-                captured_at_utc=datetime.now(timezone.utc),
+                captured_at_utc=datetime.now(UTC),
                 captured_monotonic=time.monotonic(),
                 source_tags=self._query_source_tags_locked(),
             )
@@ -11799,8 +11956,7 @@ class TraderClient:
         ingress = self._callback_ingress
         if (
             (ingress is not None and ingress.poisoned)
-            or
-            type(observation) is not _TraderLoginIdentityObservation
+            or type(observation) is not _TraderLoginIdentityObservation
             or observation._seal is not _TRADER_LOGIN_IDENTITY_SEAL
             or observation.connection_generation != self._connection_generation
             or observation.connection_generation <= 0
@@ -11903,9 +12059,7 @@ class TraderClient:
             raise
         finally:
             with self._query_state_lock:
-                self._native_request_inflight_refs = max(
-                    0, self._native_request_inflight_refs - 1
-                )
+                self._native_request_inflight_refs = max(0, self._native_request_inflight_refs - 1)
                 if ingress is not None:
                     ingress.native_call_refs = max(0, ingress.native_call_refs - 1)
                     if callback_failed:
@@ -11934,9 +12088,7 @@ class TraderClient:
             join_observer = self._join_observer_for_api_locked(api)
             if native_live:
                 self._pending_native_join_api_ids.add(id(api))
-                _retain_live_ctp_native_session(
-                    api, spi, self._thread if join_observer else None
-                )
+                _retain_live_ctp_native_session(api, spi, self._thread if join_observer else None)
                 observe_join = join_observer
                 # A Join observer is installed below for this exact retained
                 # API.  Record the same bounded join facts the normal stop path
@@ -11955,9 +12107,7 @@ class TraderClient:
                     release_now = True
                 else:
                     _retain_live_ctp_native_session(api, spi, None)
-                    self._callback_ingress_deferred_cleanup = (
-                        api, spi, False, False, False
-                    )
+                    self._callback_ingress_deferred_cleanup = (api, spi, False, False, False)
                     # Init was never entered, so release promptly once no
                     # lease is in flight. Claim before ``_api`` is cleared so
                     # the ingress setter cannot schedule a second worker.
@@ -12081,7 +12231,8 @@ class TraderClient:
             with self._query_state_lock:
                 self._require_bound_identity_locked(require_active_front=False)
             flow = (
-                self._trusted_flow.native_path("td") if self._trusted_flow is not None
+                self._trusted_flow.native_path("td")
+                if self._trusted_flow is not None
                 else _flow_dir(f"td_{self._bound_broker_id}_{self._bound_user_id}")
             )
         except BaseException:
@@ -12342,7 +12493,7 @@ class TraderClient:
             request_id=request_id,
             connection_generation=self._connection_generation,
             account_fingerprint=self._account_fingerprint,
-            started_at_utc=datetime.now(timezone.utc),
+            started_at_utc=datetime.now(UTC),
             source_issuer=self._query_evidence_issuer,
             request_intent_filters=intent_items,
             request_intent_parameters=parameter_intent_items,
@@ -12384,7 +12535,7 @@ class TraderClient:
         accumulator.unsupported = unsupported
         accumulator.timed_out = timed_out
         accumulator.record_completion_origin(completion_origin)
-        accumulator.completed_at_utc = datetime.now(timezone.utc)
+        accumulator.completed_at_utc = datetime.now(UTC)
         accumulator.completed_monotonic = time.monotonic()
         accumulator.sealed = True
         accumulator.event.set()
@@ -12480,7 +12631,7 @@ class TraderClient:
         terminal_callback_at_utc = None
         terminal_callback_monotonic = None
         if is_last or error_code not in (None, 0):
-            terminal_callback_at_utc = datetime.now(timezone.utc)
+            terminal_callback_at_utc = datetime.now(UTC)
             terminal_callback_monotonic = time.monotonic()
         with self._query_state_lock:
             if terminal_callback_monotonic is not None:
@@ -12544,7 +12695,7 @@ class TraderClient:
                     accumulator.completed_at_utc = (
                         terminal_callback_at_utc
                         if terminal_callback_at_utc is not None
-                        else datetime.now(timezone.utc)
+                        else datetime.now(UTC)
                     )
                     accumulator.completed_monotonic = (
                         terminal_callback_monotonic
@@ -12642,9 +12793,7 @@ class TraderClient:
         max_records: int | None = None,
     ) -> QueryResult[Any]:
         if max_records is not None and (
-            type(max_records) is not int
-            or max_records < 1
-            or max_records > _MAX_QUERY_RECORDS
+            type(max_records) is not int or max_records < 1 or max_records > _MAX_QUERY_RECORDS
         ):
             raise ValueError("max_records must be an exact integer from 1 to 100000")
         issue_deadline: float | None = None
@@ -12764,9 +12913,7 @@ class TraderClient:
                     include_query_source=False,
                 )
             try:
-                request_intent_parameter_items = _query_parameter_items(
-                    request_intent_parameters
-                )
+                request_intent_parameter_items = _query_parameter_items(request_intent_parameters)
                 request_parameter_items = _read_native_query_parameter_items(
                     request_filter_field,
                     request_intent_parameter_items,
@@ -12818,7 +12965,7 @@ class TraderClient:
                     accumulator.record_completion_origin("local_cancel")
                     accumulator.error_code = -1
                     accumulator.error_message = "query_cancelled"
-                    accumulator.completed_at_utc = datetime.now(timezone.utc)
+                    accumulator.completed_at_utc = datetime.now(UTC)
                     accumulator.completed_monotonic = time.monotonic()
                     accumulator.sealed = True
                     accumulator.event.set()
@@ -12841,7 +12988,7 @@ class TraderClient:
                 accumulator.record_completion_origin("submit_exception")
                 accumulator.error_code = -4
                 accumulator.error_message = f"query_submit_exception:{type(exc).__name__}"
-                accumulator.completed_at_utc = datetime.now(timezone.utc)
+                accumulator.completed_at_utc = datetime.now(UTC)
                 accumulator.completed_monotonic = time.monotonic()
                 accumulator.sealed = True
                 accumulator.event.set()
@@ -12858,7 +13005,7 @@ class TraderClient:
                 accumulator.record_completion_origin("submit_rejected")
                 accumulator.error_code = int(ret)
                 accumulator.error_message = "query_submit_rejected"
-                accumulator.completed_at_utc = datetime.now(timezone.utc)
+                accumulator.completed_at_utc = datetime.now(UTC)
                 accumulator.completed_monotonic = time.monotonic()
                 accumulator.sealed = True
                 accumulator.event.set()
@@ -12905,7 +13052,7 @@ class TraderClient:
                         accumulator.record_completion_origin("local_cancel")
                         accumulator.error_code = -1
                         accumulator.error_message = "query_cancelled"
-                        accumulator.completed_at_utc = datetime.now(timezone.utc)
+                        accumulator.completed_at_utc = datetime.now(UTC)
                         accumulator.completed_monotonic = now
                         accumulator.sealed = True
                         accumulator.event.set()
@@ -12925,7 +13072,7 @@ class TraderClient:
                         else:
                             accumulator.record_completion_origin("timeout")
                             accumulator.error_message = "query_timeout"
-                        accumulator.completed_at_utc = datetime.now(timezone.utc)
+                        accumulator.completed_at_utc = datetime.now(UTC)
                         accumulator.completed_monotonic = now
                         accumulator.sealed = True
                         accumulator.event.set()
@@ -12986,21 +13133,19 @@ class TraderClient:
                         accumulator.record_completion_origin("timeout")
                         accumulator.error_message = "query_timeout"
             if accumulator.completed_at_utc is None:
-                accumulator.completed_at_utc = datetime.now(timezone.utc)
+                accumulator.completed_at_utc = datetime.now(UTC)
                 accumulator.completed_monotonic = time.monotonic()
             accumulator.sealed = True
             accumulator.event.set()
             return accumulator.result()
 
-    def _mark_query_deadline_exceeded(
-        self, accumulator: _QueryAccumulator
-    ) -> QueryResult[Any]:
+    def _mark_query_deadline_exceeded(self, accumulator: _QueryAccumulator) -> QueryResult[Any]:
         with self._query_state_lock:
             accumulator.record_completion_origin("deadline")
             accumulator.timed_out = True
             accumulator.error_message = "query_deadline_exceeded"
             if accumulator.completed_at_utc is None:
-                accumulator.completed_at_utc = datetime.now(timezone.utc)
+                accumulator.completed_at_utc = datetime.now(UTC)
                 accumulator.completed_monotonic = time.monotonic()
             accumulator.sealed = True
             accumulator.event.set()
@@ -13037,9 +13182,11 @@ class TraderClient:
         return self._execute_query(
             "account",
             (
-                (lambda request_id: self._invoke_session_native_request(
-                    api, "ReqQryTradingAccount", field, request_id
-                ))
+                (
+                    lambda request_id: self._invoke_session_native_request(
+                        api, "ReqQryTradingAccount", field, request_id
+                    )
+                )
                 if callable(method)
                 else None
             ),
@@ -13080,8 +13227,11 @@ class TraderClient:
         field = CThostFtdcQryInvestorPositionField()
         try:
             intent_filters = native_account_query_filters(
-                "positions", broker_id=self._bound_broker_id, investor_id=self._bound_user_id,
-                instrument_id=instrument_id, exchange_id=exchange_id,
+                "positions",
+                broker_id=self._bound_broker_id,
+                investor_id=self._bound_user_id,
+                instrument_id=instrument_id,
+                exchange_id=exchange_id,
             )
             for name, value in intent_filters.items():
                 setattr(field, name, value)
@@ -13097,9 +13247,11 @@ class TraderClient:
         return self._execute_query(
             "positions",
             (
-                (lambda request_id: self._invoke_session_native_request(
-                    api, "ReqQryInvestorPosition", field, request_id
-                ))
+                (
+                    lambda request_id: self._invoke_session_native_request(
+                        api, "ReqQryInvestorPosition", field, request_id
+                    )
+                )
                 if callable(method)
                 else None
             ),
@@ -13126,8 +13278,11 @@ class TraderClient:
         field = CThostFtdcQryOrderField()
         try:
             intent_filters = native_account_query_filters(
-                "orders", broker_id=self._bound_broker_id, investor_id=self._bound_user_id,
-                instrument_id=str(instrument_id or ""), exchange_id=str(exchange_id or ""),
+                "orders",
+                broker_id=self._bound_broker_id,
+                investor_id=self._bound_user_id,
+                instrument_id=str(instrument_id or ""),
+                exchange_id=str(exchange_id or ""),
                 order_sys_id=str(order_sys_id or ""),
             )
             for name, value in intent_filters.items():
@@ -13144,9 +13299,11 @@ class TraderClient:
         return self._execute_query(
             "orders",
             (
-                (lambda request_id: self._invoke_session_native_request(
-                    api, "ReqQryOrder", field, request_id
-                ))
+                (
+                    lambda request_id: self._invoke_session_native_request(
+                        api, "ReqQryOrder", field, request_id
+                    )
+                )
                 if callable(method)
                 else None
             ),
@@ -13203,9 +13360,11 @@ class TraderClient:
         return self._execute_query(
             "trades",
             (
-                (lambda request_id: self._invoke_session_native_request(
-                    api, "ReqQryTrade", field, request_id
-                ))
+                (
+                    lambda request_id: self._invoke_session_native_request(
+                        api, "ReqQryTrade", field, request_id
+                    )
+                )
                 if callable(method)
                 else None
             ),
@@ -13251,8 +13410,14 @@ class TraderClient:
         by a later poll cannot be interrupted and may itself block in native code.
         """
         for value in (instrument_id, exchange_id):
-            if (type(value) is not str or not value or value != value.strip()
-                or not value.isascii() or not value.isprintable() or len(value) > 128):
+            if (
+                type(value) is not str
+                or not value
+                or value != value.strip()
+                or not value.isascii()
+                or not value.isprintable()
+                or len(value) > 128
+            ):
                 raise ValueError("ctp_async_query_filter_invalid")
         if type(timeout) not in (int, float):
             raise ValueError("ctp_async_query_timeout_invalid")
@@ -13278,17 +13443,33 @@ class TraderClient:
                 raise RuntimeError("ctp_async_query_session_unavailable")
             handle = CtpInstrumentQueryHandle()
             self._async_instrument_queries[handle] = _AsyncInstrumentQuery(
-                os.getpid(), threading.current_thread(), api, spi, self._session_native_api,
-                login, self._connection_generation, self._account_fingerprint, self._trading_day,
-                self._query_source_tags_locked(), deadline, instrument_id, exchange_id, max_records,
+                os.getpid(),
+                threading.current_thread(),
+                api,
+                spi,
+                self._session_native_api,
+                login,
+                self._connection_generation,
+                self._account_fingerprint,
+                self._trading_day,
+                self._query_source_tags_locked(),
+                deadline,
+                instrument_id,
+                exchange_id,
+                max_records,
             )
             return handle
         finally:
             self._query_state_lock.release()
 
     def _async_instrument_finish_locked(
-        self, state: _AsyncInstrumentQuery, *, origin: str | None = None,
-        message: str = "", error_code: int | None = None, timed_out: bool = False,
+        self,
+        state: _AsyncInstrumentQuery,
+        *,
+        origin: str | None = None,
+        message: str = "",
+        error_code: int | None = None,
+        timed_out: bool = False,
         unsupported: bool = False,
     ) -> QueryResult[Any]:
         accumulator = state.accumulator
@@ -13296,9 +13477,13 @@ class TraderClient:
             # No vendor request exists: keep this local failure out of the
             # shared callback history, whose bound applies to actual Req ids.
             accumulator = _QueryAccumulator(
-                request_type="instruments", request_id=self._next_request_id(),
-                connection_generation=state.generation, account_fingerprint=state.fingerprint,
-                started_at_utc=datetime.now(timezone.utc), record_limit=state.max_records)
+                request_type="instruments",
+                request_id=self._next_request_id(),
+                connection_generation=state.generation,
+                account_fingerprint=state.fingerprint,
+                started_at_utc=datetime.now(UTC),
+                record_limit=state.max_records,
+            )
             state.accumulator = accumulator
         # The base result contract requires an overflow to retain its
         # record_limit origin, even if submission subsequently times out or
@@ -13313,7 +13498,7 @@ class TraderClient:
             accumulator.timed_out = timed_out
             accumulator.unsupported = unsupported
         if accumulator.completed_at_utc is None:
-            accumulator.completed_at_utc = datetime.now(timezone.utc)
+            accumulator.completed_at_utc = datetime.now(UTC)
         if accumulator.completed_monotonic is None:
             accumulator.completed_monotonic = time.monotonic()
         accumulator.sealed = True
@@ -13335,43 +13520,71 @@ class TraderClient:
                     self._release_query_slot_locked(accumulator.request_id, "instruments")
                 if status == "deadline":
                     return self._async_instrument_finish_locked(
-                        state, origin="deadline", message="query_deadline_exceeded", timed_out=True)
+                        state, origin="deadline", message="query_deadline_exceeded", timed_out=True
+                    )
                 return self._async_instrument_finish_locked(
-                    state, origin="submit_exception", message="query_submit_exception", error_code=-4)
+                    state,
+                    origin="submit_exception",
+                    message="query_submit_exception",
+                    error_code=-4,
+                )
             accumulator.submit_code = code
-            if status == "accepted" and state.submit_finished is not None and state.submit_finished >= state.deadline:
+            if (
+                status == "accepted"
+                and state.submit_finished is not None
+                and state.submit_finished >= state.deadline
+            ):
                 return self._async_instrument_finish_locked(
-                    state, origin="deadline", message="query_deadline_exceeded", timed_out=True)
+                    state, origin="deadline", message="query_deadline_exceeded", timed_out=True
+                )
             if status == "rejected":
                 self._release_query_slot_locked(accumulator.request_id, "instruments")
                 return self._async_instrument_finish_locked(
-                    state, origin="submit_rejected", message="query_submit_rejected", error_code=code)
+                    state,
+                    origin="submit_rejected",
+                    message="query_submit_rejected",
+                    error_code=code,
+                )
         if not self._async_instrument_session_current_locked(state):
             if accumulator is not None and accumulator.sealed and not accumulator.result().complete:
                 return self._async_instrument_finish_locked(state)
             return self._async_instrument_finish_locked(
-                state, origin="front_disconnected", message="connection_lost", error_code=-2)
+                state, origin="front_disconnected", message="connection_lost", error_code=-2
+            )
         now = time.monotonic()
         if accumulator is not None:
             if accumulator.record_limit_exceeded:
                 return self._async_instrument_finish_locked(state)
             for row in accumulator.records:
-                if (type(row.get("InstrumentID")) is not str
+                if (
+                    type(row.get("InstrumentID")) is not str
                     or type(row.get("ExchangeID")) is not str
                     or row.get("InstrumentID") != state.instrument_id
-                    or row.get("ExchangeID") != state.exchange_id):
+                    or row.get("ExchangeID") != state.exchange_id
+                ):
                     return self._async_instrument_finish_locked(
-                        state, origin="query_response", message="instrument_query_scope_mismatch",
-                        error_code=-1)
-            if accumulator.event.is_set() or accumulator.is_last_seen or accumulator.error_code not in (None, 0):
-                if (accumulator.completed_monotonic is not None
-                    and accumulator.completed_monotonic > state.deadline):
+                        state,
+                        origin="query_response",
+                        message="instrument_query_scope_mismatch",
+                        error_code=-1,
+                    )
+            if (
+                accumulator.event.is_set()
+                or accumulator.is_last_seen
+                or accumulator.error_code not in (None, 0)
+            ):
+                if (
+                    accumulator.completed_monotonic is not None
+                    and accumulator.completed_monotonic > state.deadline
+                ):
                     return self._async_instrument_finish_locked(
-                        state, origin="deadline", message="query_deadline_exceeded", timed_out=True)
+                        state, origin="deadline", message="query_deadline_exceeded", timed_out=True
+                    )
                 return self._async_instrument_finish_locked(state)
         if now >= state.deadline:
             return self._async_instrument_finish_locked(
-                state, origin="deadline", message="query_deadline_exceeded", timed_out=True)
+                state, origin="deadline", message="query_deadline_exceeded", timed_out=True
+            )
         return None
 
     def poll_instruments_query(self, handle: CtpInstrumentQueryHandle) -> QueryResult[Any] | None:
@@ -13417,48 +13630,83 @@ class TraderClient:
                         raise ValueError("unsupported")
                 except Exception:
                     return self._async_instrument_finish_locked(
-                        state, origin="local_preflight", message="native_query_filter_unavailable",
-                        error_code=-3, unsupported=True)
+                        state,
+                        origin="local_preflight",
+                        message="native_query_filter_unavailable",
+                        error_code=-3,
+                        unsupported=True,
+                    )
                 if time.monotonic() >= state.deadline:
                     return self._async_instrument_finish_locked(
-                        state, origin="deadline", message="query_deadline_exceeded", timed_out=True)
-                protected = {id(item.accumulator) for item in self._async_instrument_queries.values()
-                             if item.accumulator is not None}
+                        state, origin="deadline", message="query_deadline_exceeded", timed_out=True
+                    )
+                protected = {
+                    id(item.accumulator)
+                    for item in self._async_instrument_queries.values()
+                    if item.accumulator is not None
+                }
                 for request_id, prior in tuple(self._query_history.items()):
                     if len(self._query_history) < 256:
                         break
                     slot = self._query_native_inflight
-                    if (prior.sealed and id(prior) not in protected
-                        and (slot is None or slot[0] != request_id)):
+                    if (
+                        prior.sealed
+                        and id(prior) not in protected
+                        and (slot is None or slot[0] != request_id)
+                    ):
                         del self._query_history[request_id]
                 if len(self._query_history) >= 256:
                     return self._async_instrument_finish_locked(
-                        state, origin="local_preflight", message="query_history_capacity", error_code=-1)
+                        state,
+                        origin="local_preflight",
+                        message="query_history_capacity",
+                        error_code=-1,
+                    )
                 accumulator = self._new_query_accumulator(
-                    "instruments", dict(readback),
+                    "instruments",
+                    dict(readback),
                     explicit_request_filters=("InstrumentID", "ExchangeID"),
-                    request_intent_filters=dict(intended), record_limit=state.max_records)
+                    request_intent_filters=dict(intended),
+                    record_limit=state.max_records,
+                )
                 state.accumulator = accumulator
-                self._query_native_inflight = (accumulator.request_id, "instruments", state.generation)
+                self._query_native_inflight = (
+                    accumulator.request_id,
+                    "instruments",
+                    state.generation,
+                )
                 self._last_query_submitted_at = time.monotonic()
                 try:
                     self._record_request("query_instruments")
                 except Exception:
                     self._release_query_slot_locked(accumulator.request_id, "instruments")
                     return self._async_instrument_finish_locked(
-                        state, origin="local_preflight", message="query_pre_dispatch_failed", error_code=-1)
+                        state,
+                        origin="local_preflight",
+                        message="query_pre_dispatch_failed",
+                        error_code=-1,
+                    )
             finally:
                 self._query_state_lock.release()
         finally:
             self._query_lock.release()
         try:
             submitted = self._invoke_session_native_request(
-                state.api, "ReqQryInstrument", field, accumulator.request_id,
-                query_session_binding=state)
+                state.api,
+                "ReqQryInstrument",
+                field,
+                accumulator.request_id,
+                query_session_binding=state,
+            )
         except Exception as exc:
-            if type(exc) is CtpExecutionGateError and exc.code == "ctp_async_query_deadline_expired":
+            if (
+                type(exc) is CtpExecutionGateError
+                and exc.code == "ctp_async_query_deadline_expired"
+            ):
                 state.submit_status = "deadline"
-            elif type(exc) is CtpExecutionGateError and exc.code == "ctp_async_query_session_changed":
+            elif (
+                type(exc) is CtpExecutionGateError and exc.code == "ctp_async_query_session_changed"
+            ):
                 state.submit_status = "session"
             else:
                 state.submit_status = "exception"
@@ -13492,7 +13740,8 @@ class TraderClient:
             existing = self._async_instrument_existing_locked(state)
             if existing is None:
                 self._async_instrument_finish_locked(
-                    state, origin="local_cancel", message="query_cancelled", error_code=-1)
+                    state, origin="local_cancel", message="query_cancelled", error_code=-1
+                )
             return True
         finally:
             self._query_state_lock.release()
@@ -13539,20 +13788,32 @@ class TraderClient:
         elif kind == "positions":
             field, method = CThostFtdcQryInvestorPositionField(), "ReqQryInvestorPosition"
             intent = native_account_query_filters(
-                "positions", broker_id=broker_id, investor_id=investor_id,
-                instrument_id="", exchange_id="",
+                "positions",
+                broker_id=broker_id,
+                investor_id=investor_id,
+                instrument_id="",
+                exchange_id="",
             )
         elif kind == "orders":
             field, method = CThostFtdcQryOrderField(), "ReqQryOrder"
             intent = native_account_query_filters(
-                "orders", broker_id=broker_id, investor_id=investor_id,
-                instrument_id="", exchange_id="", order_sys_id="",
+                "orders",
+                broker_id=broker_id,
+                investor_id=investor_id,
+                instrument_id="",
+                exchange_id="",
+                order_sys_id="",
             )
         else:
             field, method = CThostFtdcQryTradeField(), "ReqQryTrade"
             intent = {
-                "BrokerID": broker_id, "InvestorID": investor_id, "InstrumentID": "",
-                "ExchangeID": "", "TradeID": "", "TradeTimeStart": "", "TradeTimeEnd": "",
+                "BrokerID": broker_id,
+                "InvestorID": investor_id,
+                "InstrumentID": "",
+                "ExchangeID": "",
+                "TradeID": "",
+                "TradeTimeStart": "",
+                "TradeTimeEnd": "",
             }
         for name, value in intent.items():
             setattr(field, name, value)
@@ -13571,9 +13832,7 @@ class TraderClient:
         )
 
     def _nonblocking_owned(self, handle: CtpQueryHandle) -> _NonblockingQuery | None:
-        state = (
-            self._nonblocking_queries.get(handle) if type(handle) is CtpQueryHandle else None
-        )
+        state = self._nonblocking_queries.get(handle) if type(handle) is CtpQueryHandle else None
         if state is not None and (
             state.pid != os.getpid() or state.thread is not threading.current_thread()
         ):
@@ -13581,9 +13840,16 @@ class TraderClient:
         return state
 
     def _nonblocking_finish_locked(
-        self, handle: CtpQueryHandle, state: _NonblockingQuery, *, origin: str | None = None,
-        error_code: int | None = None, message: str = "", timed_out: bool = False,
-        unsupported: bool = False, force: bool = False,
+        self,
+        handle: CtpQueryHandle,
+        state: _NonblockingQuery,
+        *,
+        origin: str | None = None,
+        error_code: int | None = None,
+        message: str = "",
+        timed_out: bool = False,
+        unsupported: bool = False,
+        force: bool = False,
     ) -> QueryResult[Any]:
         """Seal and retire a query (``_query_state_lock`` held).
 
@@ -13594,9 +13860,12 @@ class TraderClient:
         accumulator = state.accumulator
         if accumulator is None:
             accumulator = _QueryAccumulator(
-                request_type=state.kind, request_id=self._next_request_id(),
-                connection_generation=state.generation, account_fingerprint=state.fingerprint,
-                started_at_utc=datetime.now(timezone.utc), started_monotonic=time.monotonic(),
+                request_type=state.kind,
+                request_id=self._next_request_id(),
+                connection_generation=state.generation,
+                account_fingerprint=state.fingerprint,
+                started_at_utc=datetime.now(UTC),
+                started_monotonic=time.monotonic(),
                 record_limit=state.record_limit,
             )
             state.accumulator = accumulator
@@ -13614,7 +13883,7 @@ class TraderClient:
             accumulator.timed_out = timed_out
             accumulator.unsupported = unsupported
         if accumulator.completed_at_utc is None:
-            accumulator.completed_at_utc = datetime.now(timezone.utc)
+            accumulator.completed_at_utc = datetime.now(UTC)
             accumulator.completed_monotonic = time.monotonic()
         accumulator.sealed = True
         accumulator.event.set()
@@ -13640,7 +13909,11 @@ class TraderClient:
         """
         if type(kind) is not str or kind not in _NONBLOCKING_QUERY_KINDS:
             raise ValueError("ctp_query_kind_invalid")
-        if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 300:
+        if (
+            type(timeout) not in (int, float)
+            or not math.isfinite(timeout)
+            or not 0 < timeout <= 300
+        ):
             raise ValueError("ctp_query_timeout_invalid")
         if max_records is not None and (
             type(max_records) is not int or not 1 <= max_records <= _MAX_QUERY_RECORDS
@@ -13655,10 +13928,19 @@ class TraderClient:
                 raise RuntimeError("ctp_query_capacity")
             handle = CtpQueryHandle()
             self._nonblocking_queries[handle] = _NonblockingQuery(
-                os.getpid(), threading.current_thread(), kind, api, spi,
-                self._session_native_api, login, self._connection_generation,
-                self._account_fingerprint, self._trading_day, self._query_source_tags_locked(),
-                float(timeout), time.monotonic() + float(timeout) + self._query_interval,
+                os.getpid(),
+                threading.current_thread(),
+                kind,
+                api,
+                spi,
+                self._session_native_api,
+                login,
+                self._connection_generation,
+                self._account_fingerprint,
+                self._trading_day,
+                self._query_source_tags_locked(),
+                float(timeout),
+                time.monotonic() + float(timeout) + self._query_interval,
                 max_records,
             )
         return handle
@@ -13678,8 +13960,12 @@ class TraderClient:
             if time.monotonic() >= state.send_by:
                 with self._query_state_lock:
                     return self._nonblocking_finish_locked(
-                        handle, state, origin="query_slot_busy", message="query_slot_busy",
-                        timed_out=True)
+                        handle,
+                        state,
+                        origin="query_slot_busy",
+                        message="query_slot_busy",
+                        timed_out=True,
+                    )
             if getattr(self._native_callback_thread_state, "depth", 0) > 0:
                 return None
             if not self._query_lock.acquire(blocking=False):
@@ -13690,8 +13976,12 @@ class TraderClient:
                 try:
                     if not self._nonblocking_session_current_locked(state):
                         return self._nonblocking_finish_locked(
-                            handle, state, origin="front_disconnected", error_code=-2,
-                            message="connection_lost")
+                            handle,
+                            state,
+                            origin="front_disconnected",
+                            error_code=-2,
+                            message="connection_lost",
+                        )
                     if (
                         self._query_slot_blocking_locked()
                         or time.monotonic() - self._last_query_submitted_at < self._query_interval
@@ -13707,10 +13997,16 @@ class TraderClient:
                             raise ValueError("native_query_unsupported")
                     except Exception:
                         return self._nonblocking_finish_locked(
-                            handle, state, origin="local_preflight", error_code=-3,
-                            message="native_query_fields_unsupported", unsupported=True)
+                            handle,
+                            state,
+                            origin="local_preflight",
+                            error_code=-3,
+                            message="native_query_fields_unsupported",
+                            unsupported=True,
+                        )
                     accumulator = self._new_query_accumulator(
-                        state.kind, dict(filter_items),
+                        state.kind,
+                        dict(filter_items),
                         request_intent_filters=dict(intent_items),
                         request_parameters=dict(parameter_items),
                         request_intent_parameters={},
@@ -13718,7 +14014,9 @@ class TraderClient:
                     )
                     # Reserve the lane before releasing it, as the blocking query does.
                     self._query_native_inflight = (
-                        accumulator.request_id, state.kind, accumulator.connection_generation
+                        accumulator.request_id,
+                        state.kind,
+                        accumulator.connection_generation,
                     )
                     self._last_query_submitted_at = time.monotonic()
                     state.accumulator = accumulator
@@ -13731,8 +14029,12 @@ class TraderClient:
                         if state.gateway_order_cut.invalid:
                             self._release_query_slot_locked(accumulator.request_id, state.kind)
                             return self._nonblocking_finish_locked(
-                                handle, state, origin="local_preflight", error_code=-1,
-                                message="gateway_order_cut_unavailable")
+                                handle,
+                                state,
+                                origin="local_preflight",
+                                error_code=-1,
+                                message="gateway_order_cut_unavailable",
+                            )
                 finally:
                     self._query_state_lock.release()
             finally:
@@ -13751,24 +14053,37 @@ class TraderClient:
                     # A failed send is not tracked as outstanding.
                     self._release_query_slot_locked(accumulator.request_id, state.kind)
                     return self._nonblocking_finish_locked(
-                        handle, state, origin="submit_exception", error_code=-4,
-                        message="query_submit_exception")
+                        handle,
+                        state,
+                        origin="submit_exception",
+                        error_code=-4,
+                        message="query_submit_exception",
+                    )
             accumulator.submit_code = sent
             if sent not in (None, 0):
                 # A rejected Req (-1/-2/-3) never became a vendor-side request.
                 with self._query_state_lock:
                     self._release_query_slot_locked(accumulator.request_id, state.kind)
                     return self._nonblocking_finish_locked(
-                        handle, state, origin="submit_rejected", error_code=sent,
-                        message="query_submit_rejected")
+                        handle,
+                        state,
+                        origin="submit_rejected",
+                        error_code=sent,
+                        message="query_submit_rejected",
+                    )
             state.answer_by = time.monotonic() + state.timeout
         with self._query_state_lock:
             accumulator = state.accumulator
             if not self._nonblocking_session_current_locked(state):
                 # An answer of a replaced session is never offered as current.
                 return self._nonblocking_finish_locked(
-                    handle, state, origin="front_disconnected", error_code=-2,
-                    message="connection_lost", force=True)
+                    handle,
+                    state,
+                    origin="front_disconnected",
+                    error_code=-2,
+                    message="connection_lost",
+                    force=True,
+                )
             if (
                 accumulator.event.is_set()
                 or accumulator.is_last_seen
@@ -13779,7 +14094,8 @@ class TraderClient:
                 return None
             # Sealed under the callback lock: a later packet only counts as late.
             return self._nonblocking_finish_locked(
-                handle, state, origin="timeout", message="query_timeout", timed_out=True)
+                handle, state, origin="timeout", message="query_timeout", timed_out=True
+            )
 
     def cancel_query(self, handle: CtpQueryHandle) -> None:
         """Discard a query begun by ``begin_query``; a sent one is sealed locally.
@@ -13796,7 +14112,8 @@ class TraderClient:
                 self._nonblocking_queries.pop(handle, None)
                 return
             self._nonblocking_finish_locked(
-                handle, state, origin="local_cancel", error_code=-1, message="query_cancelled")
+                handle, state, origin="local_cancel", error_code=-1, message="query_cancelled"
+            )
 
     def query_instruments_result(
         self,
@@ -13852,9 +14169,11 @@ class TraderClient:
         return self._execute_query(
             "instruments",
             (
-                (lambda request_id: self._invoke_session_native_request(
-                    api, "ReqQryInstrument", field, request_id
-                ))
+                (
+                    lambda request_id: self._invoke_session_native_request(
+                        api, "ReqQryInstrument", field, request_id
+                    )
+                )
                 if callable(method)
                 else None
             ),
@@ -13916,9 +14235,11 @@ class TraderClient:
         return self._execute_query(
             "products",
             (
-                (lambda request_id: self._invoke_session_native_request(
-                    api, "ReqQryProduct", field, request_id
-                ))
+                (
+                    lambda request_id: self._invoke_session_native_request(
+                        api, "ReqQryProduct", field, request_id
+                    )
+                )
                 if callable(method)
                 else None
             ),
@@ -13975,9 +14296,11 @@ class TraderClient:
         return self._execute_query(
             "margin_rate",
             (
-                (lambda request_id: self._invoke_session_native_request(
-                    api, "ReqQryInstrumentMarginRate", field, request_id
-                ))
+                (
+                    lambda request_id: self._invoke_session_native_request(
+                        api, "ReqQryInstrumentMarginRate", field, request_id
+                    )
+                )
                 if callable(method)
                 else None
             ),
@@ -14035,9 +14358,11 @@ class TraderClient:
         return self._execute_query(
             "commission_rate",
             (
-                (lambda request_id: self._invoke_session_native_request(
-                    api, "ReqQryInstrumentCommissionRate", field, request_id
-                ))
+                (
+                    lambda request_id: self._invoke_session_native_request(
+                        api, "ReqQryInstrumentCommissionRate", field, request_id
+                    )
+                )
                 if callable(method)
                 else None
             ),
@@ -14085,9 +14410,11 @@ class TraderClient:
         return self._execute_query(
             "investor",
             (
-                (lambda request_id: self._invoke_session_native_request(
-                    api, "ReqQryInvestor", field, request_id
-                ))
+                (
+                    lambda request_id: self._invoke_session_native_request(
+                        api, "ReqQryInvestor", field, request_id
+                    )
+                )
                 if callable(method)
                 else None
             ),
@@ -14141,9 +14468,11 @@ class TraderClient:
         return self._execute_query(
             "trading_code",
             (
-                (lambda request_id: self._invoke_session_native_request(
-                    api, "ReqQryTradingCode", field, request_id
-                ))
+                (
+                    lambda request_id: self._invoke_session_native_request(
+                        api, "ReqQryTradingCode", field, request_id
+                    )
+                )
                 if callable(method)
                 else None
             ),
@@ -14182,9 +14511,11 @@ class TraderClient:
         return self._execute_query(
             request_type,
             (
-                (lambda request_id: self._invoke_session_native_request(
-                    api, method_name, field, request_id
-                ))
+                (
+                    lambda request_id: self._invoke_session_native_request(
+                        api, method_name, field, request_id
+                    )
+                )
                 if callable(method)
                 else None
             ),
@@ -14328,9 +14659,11 @@ class TraderClient:
         return self._execute_query(
             "settlement_confirmation",
             (
-                (lambda request_id: self._invoke_session_native_request(
-                    api, "ReqQrySettlementInfoConfirm", field, request_id
-                ))
+                (
+                    lambda request_id: self._invoke_session_native_request(
+                        api, "ReqQrySettlementInfoConfirm", field, request_id
+                    )
+                )
                 if callable(method)
                 else None
             ),
@@ -14475,8 +14808,11 @@ class TraderClient:
             self._settlement_observation_epoch += 1
             readback_epoch = self._settlement_observation_epoch
             initial_scope = (
-                self._connection_generation, self._account_fingerprint, self._trading_day,
-                self._api, self._spi,
+                self._connection_generation,
+                self._account_fingerprint,
+                self._trading_day,
+                self._api,
+                self._spi,
             )
         try:
             binding = capture_query_session(self, environment=None)
@@ -14544,7 +14880,13 @@ class TraderClient:
                         "ctp_execution_gate_settlement_readback_unconfirmed",
                         request_id=result.request_id,
                     )
-                    evidence = (binding, result, expected_api, expected_spi, self._settlement_observation_epoch)
+                    evidence = (
+                        binding,
+                        result,
+                        expected_api,
+                        expected_spi,
+                        self._settlement_observation_epoch,
+                    )
                     return project("unconfirmed", evidence)
                 self._settlement_state = "confirmed"
                 self._settlement_trading_day = binding.trading_day
@@ -14557,7 +14899,13 @@ class TraderClient:
                 self._last_session_error = {}
                 if not self.is_trading_ready:
                     return project("unknown")
-                evidence = (binding, result, expected_api, expected_spi, self._settlement_observation_epoch)
+                evidence = (
+                    binding,
+                    result,
+                    expected_api,
+                    expected_spi,
+                    self._settlement_observation_epoch,
+                )
                 return project("confirmed", evidence)
         except Exception:
             with self._query_state_lock:
@@ -14939,13 +15287,19 @@ class TraderClient:
     def _install_gateway_return_buffer(self, buffer, *, environment):
         """Install the provider-owned return sink before starting the native API."""
         from bt_api_ctp.gateway_return_buffer import CtpGatewayReturnBuffer
+
         with self._query_state_lock:
-            if (type(buffer) is not CtpGatewayReturnBuffer or type(environment) is not str
-                    or not environment or buffer._broker_id != self._bound_broker_id
-                    or buffer._investor_id != self._bound_user_id
-                    or self._gateway_return_buffer is not None
-                    or self._api is not None or self._spi is not None
-                    or self._connection_generation != 0):
+            if (
+                type(buffer) is not CtpGatewayReturnBuffer
+                or type(environment) is not str
+                or not environment
+                or buffer._broker_id != self._bound_broker_id
+                or buffer._investor_id != self._bound_user_id
+                or self._gateway_return_buffer is not None
+                or self._api is not None
+                or self._spi is not None
+                or self._connection_generation != 0
+            ):
                 raise ValueError("ctp_gateway_return_binding_invalid")
             self._gateway_return_buffer = buffer
             self._gateway_return_environment = environment
@@ -14953,23 +15307,33 @@ class TraderClient:
     def _capture_gateway_return_locked(self, spi, kind, args, admission_scope, current):
         """Snapshot a native callback with the exact query-session provenance."""
         from bt_api_ctp.registered_sim_session import capture_query_session
+
         buffer = self._gateway_return_buffer
         try:
+
             def check():
-                if (not current or spi._native_api is None or spi._native_api is not self._api
-                        or self._spi is not spi or self._session_native_api is not self._api
-                        or not spi._is_current_locked()
-                        or not self._trade_callback_scope_matches_locked(admission_scope)):
+                if (
+                    not current
+                    or spi._native_api is None
+                    or spi._native_api is not self._api
+                    or self._spi is not spi
+                    or self._session_native_api is not self._api
+                    or not spi._is_current_locked()
+                    or not self._trade_callback_scope_matches_locked(admission_scope)
+                ):
                     raise ValueError("source")
                 login = self._current_login_identity_locked()
                 if login is None:
                     raise ValueError("account")
                 binding = capture_query_session(self, environment=self._gateway_return_environment)
-                if (binding.broker_id != self._bound_broker_id
-                        or binding.investor_id != self._bound_user_id
-                        or login is not self._current_login_identity_locked()
-                        or type(login.request_id) is not int or login.request_id <= 0
-                        or not self._trade_callback_scope_matches_locked(admission_scope)):
+                if (
+                    binding.broker_id != self._bound_broker_id
+                    or binding.investor_id != self._bound_user_id
+                    or login is not self._current_login_identity_locked()
+                    or type(login.request_id) is not int
+                    or login.request_id <= 0
+                    or not self._trade_callback_scope_matches_locked(admission_scope)
+                ):
                     raise ValueError("account")
                 return binding, login
 
@@ -15004,29 +15368,48 @@ class TraderClient:
                 value = getattr(field, name)
                 if not callable(value):
                     row[name] = value
-            for name, expected in (("BrokerID", self._bound_broker_id),
-                                   ("InvestorID", self._bound_user_id)):
+            for name, expected in (
+                ("BrokerID", self._bound_broker_id),
+                ("InvestorID", self._bound_user_id),
+            ):
                 if name in row and row[name] not in ("", expected):
                     raise ValueError("account")
             after, login_after = check()
-            if (before._issuer is not after._issuer or before._source_tags != after._source_tags
-                    or before.source_ref != after.source_ref or before.generation != after.generation
-                    or login_before is not login_after
-                    or login_before.request_id != login_after.request_id):
+            if (
+                before._issuer is not after._issuer
+                or before._source_tags != after._source_tags
+                or before.source_ref != after.source_ref
+                or before.generation != after.generation
+                or login_before is not login_after
+                or login_before.request_id != login_after.request_id
+            ):
                 raise ValueError("source")
-            buffer._append(kind=kind, row=row, source_ref=before.source_ref,
-                source_tags=before._source_tags, connection_generation=before.connection_generation,
-                reception_trading_day=before.trading_day, front_id=admission_scope[2],
-                session_id=admission_scope[3], request_id=request_id, is_last=is_last,
-                error_code=error_code, login_request_id=login_before.request_id)
+            buffer._append(
+                kind=kind,
+                row=row,
+                source_ref=before.source_ref,
+                source_tags=before._source_tags,
+                connection_generation=before.connection_generation,
+                reception_trading_day=before.trading_day,
+                front_id=admission_scope[2],
+                session_id=admission_scope[3],
+                request_id=request_id,
+                is_last=is_last,
+                error_code=error_code,
+                login_request_id=login_before.request_id,
+            )
         except Exception:
             buffer._mark_gap("source_failure")
 
     def _trade_callback_scope_locked(self) -> tuple[Any, ...]:
         """Session facts captured at callback admission and used under the lock."""
         return (
-            self._connection_generation, self._trading_day, self._front_id, self._session_id,
-            self._session_native_api, self._session_native_front,
+            self._connection_generation,
+            self._trading_day,
+            self._front_id,
+            self._session_id,
+            self._session_native_api,
+            self._session_native_front,
         )
 
     def _trade_callback_scope_matches_locked(self, captured: object) -> bool:
@@ -15043,7 +15426,12 @@ class TraderClient:
         )
 
     def _push_trade_event(
-        self, trade_field, *, origin_api=None, origin_spi=None, callback_scope=None,
+        self,
+        trade_field,
+        *,
+        origin_api=None,
+        origin_spi=None,
+        callback_scope=None,
         _spi_admission=None,
     ) -> None:
         """Capture a fenced SPI trade; origin-free use is a synthetic legacy helper."""
@@ -15108,7 +15496,8 @@ class TraderClient:
             else:
                 callback = (
                     self._capture_error_callback_locked(rsp_info, self.on_error)
-                    if rsp_info is not None else None
+                    if rsp_info is not None
+                    else None
                 )
         if legacy:
             try:
@@ -15146,9 +15535,7 @@ class TraderClient:
         return self._release_native_api_immediately(api, spi)
 
     def _join_observer_for_api_locked(self, api: Any) -> bool:
-        return _ctp_native_join_observer_policy(
-            self._join_observer_policy_by_api_id, api
-        )
+        return _ctp_native_join_observer_policy(self._join_observer_policy_by_api_id, api)
 
     def _release_native_api_immediately(self, api: Any, spi: Any) -> bool:
         released = _release_ctp_native_api_immediately(
@@ -15159,9 +15546,7 @@ class TraderClient:
         )
         if released or _ctp_native_api_release_confirmed(api):
             with self._query_state_lock:
-                _clear_ctp_native_join_observer_policy(
-                    self._join_observer_policy_by_api_id, api
-                )
+                _clear_ctp_native_join_observer_policy(self._join_observer_policy_by_api_id, api)
         return released
 
     def _claim_uninitialized_no_join_release_locked(self, api: Any) -> bool:
@@ -15246,9 +15631,7 @@ class TraderClient:
                 # reserved generation before start() can register it.
                 self._lifecycle_generation += 1
                 self._starting_generation = None
-                self._on_front_disconnected(
-                    "client_stop", query_completion_origin="client_stop"
-                )
+                self._on_front_disconnected("client_stop", query_completion_origin="client_stop")
                 spi = self._spi
                 join_thread = self._thread
                 native_may_be_live = self._native_init_started or self._join_active
@@ -15282,8 +15665,7 @@ class TraderClient:
                 ingress_state = self._callback_ingress
                 defer_ingress_cleanup = (
                     not join_observer
-                    or
-                    self._native_request_inflight_refs > 0
+                    or self._native_request_inflight_refs > 0
                     or self._callback_inflight_refs > 0
                     or (
                         ingress_state is not None
@@ -15516,8 +15898,7 @@ class TraderClient:
             and created_api is not None
             and current_api is not created_api
             and (
-                stopped_api is not created_api
-                or not _ctp_native_api_release_confirmed(created_api)
+                stopped_api is not created_api or not _ctp_native_api_release_confirmed(created_api)
             )
             and not no_join_release_pending
         ):
@@ -15545,12 +15926,8 @@ class TraderClient:
         with self._query_state_lock:
             current_generation = self._connection_generation
             stopped_api = self._last_stopped_native_api
-        if (
-            receipt.connection_generation != 0
-            and (
-                active_session_api is created_api
-                or current_generation != base_generation
-            )
+        if receipt.connection_generation != 0 and (
+            active_session_api is created_api or current_generation != base_generation
         ):
             return receipt
         released_exact_api = (

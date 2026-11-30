@@ -20,10 +20,9 @@ import time
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
-from typing import Optional
 
 from bt_api_base.account_protocol import AccountPosition, AccountResourceKey
 from bt_api_base.execution_correlation_protocol import SelectedExecutionRoute
@@ -54,12 +53,12 @@ from bt_api_ctp.execution_economics_registration import (
     CtpExecutionRulesSnapshotEvidence,
     CtpExecutionRulesSnapshotEvidenceIssuer,
 )
+from bt_api_ctp.execution_economics_source_issuer import (
+    CtpNativeExecutionEconomicsSourceMixin,
+)
 from bt_api_ctp.execution_rules_source_issuer import (
     CtpExecutionRulesSnapshotSourceDependenciesV1,
     CtpNativeExecutionRulesSnapshotEvidenceIssuer,
-)
-from bt_api_ctp.execution_economics_source_issuer import (
-    CtpNativeExecutionEconomicsSourceMixin,
 )
 from bt_api_ctp.order_provider import CtpOrderProviderRuntimeContext
 from bt_api_ctp.registered_sim_session import (
@@ -74,7 +73,7 @@ __all__ = (
 )
 
 _CTP_FUTURE_ROUTE = "CTP___FUTURE"
-_UTC = timezone.utc
+_UTC = UTC
 _MAX_ISSUED_POSITION_EVIDENCE = 128
 _MAX_POSITION_RECORDS = 2048
 _MAX_CACHED_RULES_EVIDENCE = 64
@@ -100,8 +99,7 @@ class _IssuedPositionEvidence:
 
 
 class CtpNativeOrderPositionEvidenceIssuer(
-    CtpNativeExecutionEconomicsSourceMixin,
-    CtpNativeExecutionRulesSnapshotEvidenceIssuer
+    CtpNativeExecutionEconomicsSourceMixin, CtpNativeExecutionRulesSnapshotEvidenceIssuer
 ):
     """Combined CTP rules, partial economics facts, and position issuer.
 
@@ -233,7 +231,7 @@ class CtpNativeOrderPositionEvidenceIssuer(
         hedge_class: str,
         route: object,
         runtime_context: object,
-    ) -> Optional[CtpExecutionRulesSnapshotEvidence]:
+    ) -> CtpExecutionRulesSnapshotEvidence | None:
         """Reuse a still-current rules receipt across the Store's two phases.
 
         Store first obtains and validates the instrument/rules snapshot, then
@@ -514,9 +512,7 @@ class CtpNativeOrderPositionEvidenceIssuer(
         # Bound the lease to the age of the source snapshot. A provider must
         # not turn an old cached position result into a fresh five-second
         # decision window merely because lease acquisition happened later.
-        expiry_limit = snapshot.observed_at + timedelta(
-            seconds=_POSITION_EVIDENCE_TTL_SECONDS
-        )
+        expiry_limit = snapshot.observed_at + timedelta(seconds=_POSITION_EVIDENCE_TTL_SECONDS)
         if datetime.now(_UTC) >= expiry_limit:
             return None
         try:
@@ -650,8 +646,7 @@ class CtpNativeOrderPositionEvidenceIssuer(
                 or issued.lease.expires_at != evidence.expires_at_utc
                 or issued.snapshot.observed_at is None
                 or issued.lease.expires_at
-                > issued.snapshot.observed_at
-                + timedelta(seconds=_POSITION_EVIDENCE_TTL_SECONDS)
+                > issued.snapshot.observed_at + timedelta(seconds=_POSITION_EVIDENCE_TTL_SECONDS)
             ):
                 return False
             snapshot = _complete_position_snapshot(
@@ -670,36 +665,42 @@ class CtpNativeOrderPositionEvidenceIssuer(
                 return False
             if issued.query_facade is not self.__position_query_facade:
                 return False
-            if issued.query_facade.snapshot(
-                issued.receipt,
-                issued.request.request_ref,
-            ) is not issued.snapshot:
+            if (
+                issued.query_facade.snapshot(
+                    issued.receipt,
+                    issued.request.request_ref,
+                )
+                is not issued.snapshot
+            ):
                 return False
-            if issued.query_facade.validate_lease(
-                issued.lease,
-                issued.receipt,
-                now=now,
-            ) is not True:
+            if (
+                issued.query_facade.validate_lease(
+                    issued.lease,
+                    issued.receipt,
+                    now=now,
+                )
+                is not True
+            ):
                 return False
         except Exception:
             return False
         final_now = datetime.now(_UTC)
-        return (
-            _is_current_evidence(evidence, final_now)
-            and validate_query_session(
-                self._client,
-                self._session_binding,
-                now_monotonic=time.monotonic(),
-            )
+        return _is_current_evidence(evidence, final_now) and validate_query_session(
+            self._client,
+            self._session_binding,
+            now_monotonic=time.monotonic(),
         )
 
     def _position_binding(
         self,
-    ) -> tuple[
-        SelectedExecutionRoute,
-        CtpOrderProviderRuntimeContext,
-        ProviderQueryFacadePort,
-    ] | None:
+    ) -> (
+        tuple[
+            SelectedExecutionRoute,
+            CtpOrderProviderRuntimeContext,
+            ProviderQueryFacadePort,
+        ]
+        | None
+    ):
         with self.__position_lock:
             route = self.__position_route
             runtime_context = self.__position_context
@@ -746,7 +747,7 @@ def register_ctp_order_position_evidence_provider(
 def _create_ctp_order_position_evidence_provider(
     route: SelectedExecutionRoute,
     query_facade: ProviderQueryFacadePort,
-) -> Optional[OrderPositionEvidenceProviderPort]:
+) -> OrderPositionEvidenceProviderPort | None:
     if (
         type(route) is not SelectedExecutionRoute
         or route.exchange_name != _CTP_FUTURE_ROUTE
@@ -879,11 +880,7 @@ def _project_position_quantities(
             if row_time > snapshot.observed_at:
                 return None
             quantity = Decimal(position.quantity)
-            if (
-                not quantity.is_finite()
-                or quantity < 0
-                or quantity != quantity.to_integral_value()
-            ):
+            if not quantity.is_finite() or quantity < 0 or quantity != quantity.to_integral_value():
                 return None
             key = (position.instrument, position.side)
             if key in seen:
@@ -1055,10 +1052,7 @@ def _is_utc(value: object) -> bool:
 
 
 def _is_current_evidence(evidence: OrderPositionEvidence, now: datetime) -> bool:
-    return bool(
-        _is_utc(now)
-        and evidence.observed_at_utc <= now < evidence.expires_at_utc
-    )
+    return bool(_is_utc(now) and evidence.observed_at_utc <= now < evidence.expires_at_utc)
 
 
 def _parse_utc(value: object) -> datetime:
@@ -1079,5 +1073,3 @@ def _decimal_text(value: Decimal) -> str:
     if len(result) > 128:
         raise ValueError("position quantity outside neutral bounds")
     return result
-
-

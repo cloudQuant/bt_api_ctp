@@ -16,10 +16,10 @@ import hashlib
 import threading
 import time
 import uuid
-from collections.abc import Mapping
 from collections import OrderedDict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from math import isfinite
 from typing import Any
 
@@ -41,10 +41,11 @@ from bt_api_base.query_protocol import (
     QueryBatchReceipt,
     QueryRequest,
 )
+
 from bt_api_ctp.ctp.client import (
+    _CTP_EXECUTION_AUTHORIZATION_SEAL,
     CTP_REQUEST_COUNT_KEYS,
     TraderClient,
-    _CTP_EXECUTION_AUTHORIZATION_SEAL,
     _CtpSettlementAuthorization,
     _is_ctp_core_execution_authority,
 )
@@ -52,9 +53,9 @@ from bt_api_ctp.query import (
     _QUERY_EVIDENCE_MAX_TTL_SECONDS,
     _QUERY_MONOTONIC_CLOCK_DOMAIN,
     _QUERY_SOURCE_SEAL,
-    _QuerySource,
     QueryResult,
     _query_records_digest,
+    _QuerySource,
 )
 from bt_api_ctp.query_service import CtpProviderQueryService
 from bt_api_ctp.registered_sim_session import (
@@ -63,7 +64,7 @@ from bt_api_ctp.registered_sim_session import (
     validate_query_session,
 )
 
-_UTC = timezone.utc
+_UTC = UTC
 _READBACK_WRITE_COUNTERS = ("settlement_confirm", "order_insert", "order_action")
 _WRITE_COUNTERS = frozenset(_READBACK_WRITE_COUNTERS)
 _MAX_PREFLIGHT_LEASE_SECONDS = 5.0
@@ -86,7 +87,11 @@ class CtpStoreAccountSessionError(RuntimeError):
     )
 
     def __init__(self, code: str) -> None:
-        self.code = code if type(code) is str and code in self._CODES else "account_session_binding_unavailable"
+        self.code = (
+            code
+            if type(code) is str and code in self._CODES
+            else "account_session_binding_unavailable"
+        )
         super().__init__(self.code)
 
 
@@ -116,9 +121,7 @@ class CtpStoreAccountSessionService(AccountSessionPort):
         ):
             raise CtpStoreAccountSessionError("account_session_exchange_invalid")
         if environment is not None and (
-            type(environment) is not str
-            or not environment
-            or environment != environment.strip()
+            type(environment) is not str or not environment or environment != environment.strip()
         ):
             raise CtpStoreAccountSessionError("account_session_environment_invalid")
         self._client = client
@@ -301,9 +304,7 @@ class CtpStoreAccountSessionService(AccountSessionPort):
             return _unavailable_preflight(request, "preflight_deadline_exceeded")
         if lease is not None and not (lease.issued_at <= observed_at < lease.expires_at):
             lease = None
-            unique_blockers = tuple(
-                dict.fromkeys((*unique_blockers, "query_lease_unavailable"))
-            )
+            unique_blockers = tuple(dict.fromkeys((*unique_blockers, "query_lease_unavailable")))
         return AccountPreflightSnapshot(
             request=request,
             source_ref=receipt.source_ref,
@@ -591,9 +592,9 @@ class CtpSettlementConfirmationService(SettlementConfirmationPort):
         self._lock = threading.RLock()
         self._claims: OrderedDict[str, _CtpSettlementClaim] = OrderedDict()
         self._claimed_authorizations: dict[int, object] = {}
-        self._receipts: OrderedDict[str, tuple[SettlementConfirmationReceipt, CtpQuerySessionBinding]] = (
-            OrderedDict()
-        )
+        self._receipts: OrderedDict[
+            str, tuple[SettlementConfirmationReceipt, CtpQuerySessionBinding]
+        ] = OrderedDict()
 
     def claim_settlement_confirmation(
         self,
@@ -788,9 +789,7 @@ class CtpSettlementConfirmationService(SettlementConfirmationPort):
 
     def _prune_claims(self, now: datetime) -> None:
         expired = [
-            claim_ref
-            for claim_ref, claim in self._claims.items()
-            if claim.request.deadline <= now
+            claim_ref for claim_ref, claim in self._claims.items() if claim.request.deadline <= now
         ]
         for claim_ref in expired:
             self._claims.pop(claim_ref, None)
@@ -835,9 +834,8 @@ def _create_ctp_settlement_confirmation_port(
     if environment not in {"production", "demo", "testnet"}:
         raise CtpStoreAccountSessionError("settlement_authorization_invalid")
     capability = getattr(client, "_execution_gate_capability", None)
-    if (
-        not _is_ctp_core_execution_authority(capability)
-        or capability is not getattr(client, "_execution_gate_capability", None)
+    if not _is_ctp_core_execution_authority(capability) or capability is not getattr(
+        client, "_execution_gate_capability", None
     ):
         raise CtpStoreAccountSessionError("settlement_authorization_invalid")
     environment_profile = getattr(client, "_execution_gate_environment_profile", None)
@@ -899,10 +897,7 @@ def _optional_day(value: Any) -> str | None:
 
 def _settlement_state(state: Mapping[str, Any]) -> str:
     value = state.get("settlement_state")
-    if (
-        value == "confirmed"
-        and state.get("settlement_readback_verified") is True
-    ):
+    if value == "confirmed" and state.get("settlement_readback_verified") is True:
         return "confirmed"
     if type(value) is not str:
         return "unknown"
@@ -958,7 +953,9 @@ def _receipt_blockers(receipt: QueryBatchReceipt) -> tuple[str, ...]:
     for snapshot in receipt.snapshots:
         blockers.extend(snapshot.blockers)
         if not snapshot.is_complete:
-            blockers.append(snapshot.blockers[0] if snapshot.blockers else "query_snapshot_incomplete")
+            blockers.append(
+                snapshot.blockers[0] if snapshot.blockers else "query_snapshot_incomplete"
+            )
     return tuple(dict.fromkeys(blockers)) or ("query_batch_incomplete",)
 
 
@@ -1084,23 +1081,18 @@ def _negative_settlement_readback(
     last_error = state.get("last_error")
     if (
         not isinstance(last_error, Mapping)
-        or last_error.get("error")
-        != "ctp_execution_gate_settlement_readback_identity_mismatch"
+        or last_error.get("error") != "ctp_execution_gate_settlement_readback_identity_mismatch"
     ):
         return False
     for record in result.records:
         if isinstance(record, Mapping):
             getter = record.get
         else:
-            getter = lambda name, default="", _record=record: getattr(
-                _record, name, default
-            )
+            getter = lambda name, default="", _record=record: getattr(_record, name, default)
         try:
             broker_id = str(getter("BrokerID", "") or "")
             investor_id = str(getter("InvestorID", "") or "")
-            trading_day = str(
-                getter("TradingDay", "") or getter("ConfirmDate", "") or ""
-            )
+            trading_day = str(getter("TradingDay", "") or getter("ConfirmDate", "") or "")
         except Exception:
             return False
         if (

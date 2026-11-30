@@ -33,7 +33,7 @@ import weakref
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Any, Optional
+from typing import Any
 from uuid import uuid4
 
 from bt_api_base.direct_cancel_protocol import PreparedCancelRequest
@@ -50,8 +50,8 @@ from bt_api_base.direct_write_protocol import (
     DirectWriteError,
     DirectWriteErrorPolicy,
     NativeOrderIdentity,
-    SettlementStatus,
     SettlementObservation,
+    SettlementStatus,
     SettlementWriteBinding,
     WriteGrant,
     WriteGrantVerifier,
@@ -60,13 +60,13 @@ from bt_api_base.direct_write_protocol import (
 
 from bt_api_ctp import trading_permission_projection as permission_projection
 from bt_api_ctp.instrument_position_facts import InstrumentPositionFacts
+from bt_api_ctp.native_session_id import is_ctp_session_id
 from bt_api_ctp.trading_permission_facts import UNKNOWN as PERMISSION_UNKNOWN
 from bt_api_ctp.trading_permission_facts import (
     InstrumentPermissionFacts,
     PermissionFact,
     TradingPermissionFacts,
 )
-from bt_api_ctp.native_session_id import is_ctp_session_id
 
 __all__ = (
     "CTP_DIRECT_WRITE_EXCHANGE",
@@ -156,6 +156,7 @@ class _PreparedPlaceTicket:
     owner_thread: threading.Thread
     pid: int
 
+
 _DIRECTION = {"0": "buy", "1": "sell"}
 _OFFSET = {
     "0": "open",
@@ -176,7 +177,7 @@ def _text(value: Any) -> str:
     return str(value).strip()
 
 
-def _number(value: Any) -> Optional[float]:
+def _number(value: Any) -> float | None:
     try:
         number = float(value)
     except (TypeError, ValueError):
@@ -189,7 +190,7 @@ def _number(value: Any) -> Optional[float]:
     return number
 
 
-def _int_or_none(value: Any) -> Optional[int]:
+def _int_or_none(value: Any) -> int | None:
     try:
         return int(value)
     except (TypeError, ValueError):
@@ -217,7 +218,6 @@ def _order_status(snapshot: dict[str, Any]) -> DirectOrderStatus:
     return DirectOrderStatus.UNKNOWN
 
 
-
 _ACTIVE_ORDER_STATUS = frozenset({"1", "3", "a", "b", "c"})
 
 
@@ -234,7 +234,7 @@ def _row_mapping(row: Any) -> dict[str, Any]:
     return {name: getattr(row, name, None) for name in names}
 
 
-def _float_or_none(value: Any) -> Optional[float]:
+def _float_or_none(value: Any) -> float | None:
     if value in (None, ""):
         return None
     try:
@@ -352,7 +352,7 @@ def _permission_venues(exchange_ids: Any, names: tuple[str, ...]) -> dict[str, s
     return venues
 
 
-def _query_blocker(result: Any, name: str, generation: Any) -> Optional[str]:
+def _query_blocker(result: Any, name: str, generation: Any) -> str | None:
     """``None`` when ``result`` is a complete query of the current session."""
     ok = (
         getattr(result, "complete", False) is True
@@ -372,8 +372,8 @@ def _query_blocker(result: Any, name: str, generation: Any) -> Optional[str]:
 
 
 def _native_filter_evidence(
-    result: Any, symbol: str, venue: Optional[str]
-) -> tuple[Optional[bool], Optional[str]]:
+    result: Any, symbol: str, venue: str | None
+) -> tuple[bool | None, str | None]:
     """Read the request-filter readback of a filtered query, if any.
 
     Returns ``(verified, blocker)``: evidence naming a *different* instrument or
@@ -398,9 +398,10 @@ def _native_filter_evidence(
             return None, "positions_filter_mismatch"
     return verified, None
 
+
 def project_ctp_execution_event(
     kind: str, snapshot: dict[str, Any], *, sequence: int
-) -> Optional[DirectExecutionEvent]:
+) -> DirectExecutionEvent | None:
     """Convert one native return snapshot into a neutral event (or ``None``)."""
 
     symbol = _text(snapshot.get("InstrumentID"))
@@ -549,7 +550,10 @@ class CtpDirectWriteProvider:
     settlement_required = True
 
     def __init__(
-        self, feed: Any, *, catalog_cache: Any = None,
+        self,
+        feed: Any,
+        *,
+        catalog_cache: Any = None,
         owner_thread_only: bool = False,
         background_settlement_readback: bool = True,
         allow_implicit_connect: bool = True,
@@ -558,9 +562,10 @@ class CtpDirectWriteProvider:
 
         if type(feed) is not CtpRequestDataFuture:
             raise DirectWriteError("ctp_direct_write_feed_invalid")
-        if any(type(value) is not bool for value in (
-            owner_thread_only, background_settlement_readback, allow_implicit_connect
-        )):
+        if any(
+            type(value) is not bool
+            for value in (owner_thread_only, background_settlement_readback, allow_implicit_connect)
+        ):
             raise DirectWriteError("ctp_direct_configuration_invalid")
         self._feed = feed
         self._settlement_owner_pid = os.getpid()
@@ -581,23 +586,23 @@ class CtpDirectWriteProvider:
         # default cache unless one is injected.
         self._catalog_cache: Any = catalog_cache
         self.catalog_queries = 0
-        self.last_catalog_error: Optional[str] = None
+        self.last_catalog_error: str | None = None
         self._sequence = 0
         # Returns lost before any poll (queue overflow, projection failure);
         # guarded by ``_events_lock`` like the time of the last WARNING line.
         self._dropped_events = 0
-        self._dropped_logged_at: Optional[float] = None
+        self._dropped_logged_at: float | None = None
         self._listening_trader: Any = None
         # Iteration 67.06: the same provider owns a read-only
         # OnRtnInstrumentStatus ledger for the exact current session scope.
         # It is fed only by the trader's native callback payloads and never
         # contacts a provider, reads a clock for ordering or sends an order.
         self._instrument_status_bridge: Any = None
-        self._instrument_status_scope: Optional[tuple[str, str, object]] = None
+        self._instrument_status_scope: tuple[str, str, object] | None = None
         self._instrument_status_listening_trader: Any = None
         self._instrument_status_listener: Any = None
         self._instrument_status_prior_pauses: dict[tuple[str, str], Any] = {}
-        self._instrument_status_recovery_scope: Optional[tuple[Any, str, str, Any, str]] = None
+        self._instrument_status_recovery_scope: tuple[Any, str, str, Any, str] | None = None
         self._instrument_status_recovery_fence: Any = None
         self._instrument_status_instance_tokens: weakref.WeakKeyDictionary[Any, str] = (
             weakref.WeakKeyDictionary()
@@ -619,25 +624,25 @@ class CtpDirectWriteProvider:
         self._gateway_settlement_inflight: object | None = None
         self._cycle_id = f"ctp-direct-{uuid4().hex}"
         self._strategy_identity_sha256 = hashlib.sha256(
-            f"ctp-direct-host|{self._cycle_id}".encode("utf-8")
+            f"ctp-direct-host|{self._cycle_id}".encode()
         ).hexdigest()
         self._capability: Any = None
         # Settlement readback state (guarded by ``_lock``): the (trading day,
         # account fingerprint) this provider saw trading-ready, the (trader,
         # generation) that observation came from, and the attempts, last end
         # and next background slot for one (trader, connection generation).
-        self._settled_day: Optional[tuple[str, str]] = None
-        self._ready_scope: Optional[tuple[Any, int]] = None
-        self._readback_scope: Optional[tuple[Any, int]] = None
+        self._settled_day: tuple[str, str] | None = None
+        self._ready_scope: tuple[Any, int] | None = None
+        self._readback_scope: tuple[Any, int] | None = None
         self._readback_attempts = 0
         self._readback_failures = 0
-        self._readback_last_at: Optional[float] = None
+        self._readback_last_at: float | None = None
         self._readback_next_at = 0.0
         # Background readback monitor (guarded by ``_monitor_lock``, a leaf
         # lock taken after ``_lock`` and never held while waiting).
         self._monitor_lock = threading.Lock()
-        self._monitor_thread: Optional[threading.Thread] = None
-        self._monitor_stop: Optional[threading.Event] = None
+        self._monitor_thread: threading.Thread | None = None
+        self._monitor_stop: threading.Event | None = None
         self._monitor_closed = False
 
     # ------------------------------------------------------------------
@@ -648,7 +653,11 @@ class CtpDirectWriteProvider:
             raise DirectWriteError("ctp_direct_wrong_owner")
         if self._owner_thread_only and threading.current_thread() is not self._owner_thread:
             raise DirectWriteError("ctp_direct_wrong_owner")
-        if self._owner_thread_only and (self._owner_closed or self._owner_closing) and not allow_closed:
+        if (
+            self._owner_thread_only
+            and (self._owner_closed or self._owner_closing)
+            and not allow_closed
+        ):
             raise DirectWriteError("ctp_direct_provider_closed")
 
     def _check_settlement_thread(self) -> None:
@@ -693,11 +702,19 @@ class CtpDirectWriteProvider:
         if not callable(add):
             return
 
-        def listener(payload: object, *, _source_generation: object = None,
-                     _source_trading_day: object = None, _source_spi: object = None) -> object:
+        def listener(
+            payload: object,
+            *,
+            _source_generation: object = None,
+            _source_trading_day: object = None,
+            _source_spi: object = None,
+        ) -> object:
             return self._on_instrument_status_payload(
-                payload, trader=trader, source_generation=_source_generation,
-                source_trading_day=_source_trading_day, source_spi=_source_spi,
+                payload,
+                trader=trader,
+                source_generation=_source_generation,
+                source_trading_day=_source_trading_day,
+                source_spi=_source_spi,
             )
 
         def source_failed(generation: int, trading_day: object, spi: object) -> None:
@@ -707,12 +724,16 @@ class CtpDirectWriteProvider:
 
             with self._instrument_status_lock:
                 scope = self._instrument_status_scope
-                if (not self._instrument_status_closed
-                        and self._instrument_status_listening_trader is trader
-                        and self._instrument_status_listener is listener
-                        and self._feed.trader_client is trader
-                        and scope is not None and scope[:2] == (str(generation), trading_day)
-                        and scope[2] is spi and self._instrument_status_bridge is not None):
+                if (
+                    not self._instrument_status_closed
+                    and self._instrument_status_listening_trader is trader
+                    and self._instrument_status_listener is listener
+                    and self._feed.trader_client is trader
+                    and scope is not None
+                    and scope[:2] == (str(generation), trading_day)
+                    and scope[2] is spi
+                    and self._instrument_status_bridge is not None
+                ):
                     # Invalidate previously issued gateway snapshots even if
                     # an exceptional bridge cannot record its stale state.
                     self._invalidate_prior_pauses_locked(CODE_SOURCE_UNAVAILABLE)
@@ -753,7 +774,7 @@ class CtpDirectWriteProvider:
     # ------------------------------------------------------------------
     # iteration 67.06: read-only instrument-status observation (D67-08 B)
     # ------------------------------------------------------------------
-    def _instrument_status_session_facts(self) -> Optional[tuple[str, str, object]]:
+    def _instrument_status_session_facts(self) -> tuple[str, str, object] | None:
         """Return trusted generation, day and original SPI identity or ``None``.
 
         Both values come from the accepted login session facts the provider
@@ -786,10 +807,17 @@ class CtpDirectWriteProvider:
             if not callable(health_reader):
                 return None
             health = health_reader(listener)
-            if (type(health) is not tuple or len(health) != 5
-                    or type(health[0]) is not int or health[0] != generation
-                    or type(health[1]) is not str or health[1] != day
-                    or health[2] is not True or health[3] is not True or health[4] is None):
+            if (
+                type(health) is not tuple
+                or len(health) != 5
+                or type(health[0]) is not int
+                or health[0] != generation
+                or type(health[1]) is not str
+                or health[1] != day
+                or health[2] is not True
+                or health[3] is not True
+                or health[4] is None
+            ):
                 return None
             return str(generation), day, health[4]
         except Exception:
@@ -797,10 +825,16 @@ class CtpDirectWriteProvider:
 
     @staticmethod
     def _same_instrument_status_scope(first: object, second: object) -> bool:
-        return (type(first) is tuple and len(first) == 3 and type(second) is tuple and len(second) == 3
-                and first[:2] == second[:2] and first[2] is second[2])
+        return (
+            type(first) is tuple
+            and len(first) == 3
+            and type(second) is tuple
+            and len(second) == 3
+            and first[:2] == second[:2]
+            and first[2] is second[2]
+        )
 
-    def _instrument_status_token_locked(self, prefix: str, obj: Any) -> Optional[str]:
+    def _instrument_status_token_locked(self, prefix: str, obj: Any) -> str | None:
         if obj is None:
             return None
         try:
@@ -921,15 +955,25 @@ class CtpDirectWriteProvider:
 
         try:
             record = _record_from_snapshot(_snapshot_payload(payload))
-            return (record.callback_name == "OnRtnInstrumentStatus" and record.capture_complete
-                    and ((check_generation and str(record.connection_generation) != generation)
-                         or record.source_phase is not CtpTraderCallbackPhase.ACTIVE))
+            return (
+                record.callback_name == "OnRtnInstrumentStatus"
+                and record.capture_complete
+                and (
+                    (check_generation and str(record.connection_generation) != generation)
+                    or record.source_phase is not CtpTraderCallbackPhase.ACTIVE
+                )
+            )
         except Exception:
             return False
 
     def _on_instrument_status_payload(
-        self, payload: object, *, trader: Any, source_generation: object = None,
-        source_trading_day: object = None, source_spi: object = None,
+        self,
+        payload: object,
+        *,
+        trader: Any,
+        source_generation: object = None,
+        source_trading_day: object = None,
+        source_spi: object = None,
     ) -> object:
         """Consume one native ingress payload; never raise into the callback."""
 
@@ -959,10 +1003,15 @@ class CtpDirectWriteProvider:
                         continue
                     bridge = self._instrument_status_bridge
                     if facts is None:
-                        if (source_generation is not None and self._instrument_status_scope is not None
-                                and ((str(source_generation), source_trading_day)
-                                     != self._instrument_status_scope[:2]
-                                     or source_spi is not self._instrument_status_scope[2])):
+                        if (
+                            source_generation is not None
+                            and self._instrument_status_scope is not None
+                            and (
+                                (str(source_generation), source_trading_day)
+                                != self._instrument_status_scope[:2]
+                                or source_spi is not self._instrument_status_scope[2]
+                            )
+                        ):
                             return
                         if bridge is not None:
                             self._invalidate_prior_pauses_locked(CODE_SOURCE_UNAVAILABLE)
@@ -980,9 +1029,13 @@ class CtpDirectWriteProvider:
                     result = bridge.observe_payload(payload)
                     if result.applied:
                         self._sync_prior_pauses_locked(bridge)
-                    if (not result.applied and result.action not in {"duplicate", "out_of_order"}
-                            and not self._instrument_status_old_payload(
-                                payload, facts[0], check_generation=source_generation is None)):
+                    if (
+                        not result.applied
+                        and result.action not in {"duplicate", "out_of_order"}
+                        and not self._instrument_status_old_payload(
+                            payload, facts[0], check_generation=source_generation is None
+                        )
+                    ):
                         self._invalidate_prior_pauses_locked(CODE_SOURCE_UNAVAILABLE)
                         bridge.mark_source_unavailable()
                     self._instrument_status_version += 1
@@ -1008,10 +1061,15 @@ class CtpDirectWriteProvider:
                     and not self._instrument_status_closed
                     and self._instrument_status_bridge is not None
                     and self._instrument_status_scope is not None
-                    and (source_generation is None or (
-                        type(source_generation) is int
-                        and (str(source_generation), source_trading_day) == self._instrument_status_scope[:2]
-                        and source_spi is self._instrument_status_scope[2]))
+                    and (
+                        source_generation is None
+                        or (
+                            type(source_generation) is int
+                            and (str(source_generation), source_trading_day)
+                            == self._instrument_status_scope[:2]
+                            and source_spi is self._instrument_status_scope[2]
+                        )
+                    )
                 ):
                     # Revalidate ordering against the current ledger. Only a
                     # newer candidate can have been lost during contention.
@@ -1023,10 +1081,14 @@ class CtpDirectWriteProvider:
                     result = bridge.observe_payload(payload)
                     if result.applied:
                         self._sync_prior_pauses_locked(bridge)
-                    if (result.applied or (result.action not in {"duplicate", "out_of_order"}
-                            and not self._instrument_status_old_payload(
-                                payload, self._instrument_status_scope[0],
-                                check_generation=source_generation is None))):
+                    if result.applied or (
+                        result.action not in {"duplicate", "out_of_order"}
+                        and not self._instrument_status_old_payload(
+                            payload,
+                            self._instrument_status_scope[0],
+                            check_generation=source_generation is None,
+                        )
+                    ):
                         self._invalidate_prior_pauses_locked(CODE_SOURCE_UNAVAILABLE)
                         bridge.mark_source_unavailable()
                         self._instrument_status_version += 1
@@ -1037,13 +1099,16 @@ class CtpDirectWriteProvider:
             try:
                 with self._instrument_status_lock:
                     scope = self._instrument_status_scope
-                    if (source_generation is None and scope is not None
-                            and version == self._instrument_status_version
-                            and (facts is None or self._same_instrument_status_scope(scope, facts))
-                            and trader is self._instrument_status_listening_trader
-                            and trader is self._feed.trader_client
-                            and not self._instrument_status_closed
-                            and self._instrument_status_bridge is not None):
+                    if (
+                        source_generation is None
+                        and scope is not None
+                        and version == self._instrument_status_version
+                        and (facts is None or self._same_instrument_status_scope(scope, facts))
+                        and trader is self._instrument_status_listening_trader
+                        and trader is self._feed.trader_client
+                        and not self._instrument_status_closed
+                        and self._instrument_status_bridge is not None
+                    ):
                         self._invalidate_prior_pauses_locked(CODE_SOURCE_UNAVAILABLE)
                         self._instrument_status_bridge.mark_source_unavailable()
                         self._instrument_status_version += 1
@@ -1115,7 +1180,7 @@ class CtpDirectWriteProvider:
             self._instrument_status_recovery_scope = None
             self._instrument_status_version += 1
 
-    def _sample_recovery_fence(self, facts: tuple[str, str, object]) -> tuple[bool, Optional[str]]:
+    def _sample_recovery_fence(self, facts: tuple[str, str, object]) -> tuple[bool, str | None]:
         from bt_api_ctp.instrument_status_observation import _identifier
 
         with self._instrument_status_lock:
@@ -1133,9 +1198,8 @@ class CtpDirectWriteProvider:
                 return True, outcome
             if type(outcome) is tuple and len(outcome) == 2:
                 gen_or_ok, fence_name = outcome
-                gen_ok = (
-                    gen_or_ok is True
-                    or (type(gen_or_ok) in (int, str) and str(gen_or_ok) == facts[0])
+                gen_ok = gen_or_ok is True or (
+                    type(gen_or_ok) in (int, str) and str(gen_or_ok) == facts[0]
                 )
                 if gen_ok and _identifier(fence_name, 128):
                     return True, fence_name
@@ -1157,12 +1221,12 @@ class CtpDirectWriteProvider:
         venue: object,
         native_symbol: object,
         *,
-        facts: Optional[tuple[str, str, object]],
+        facts: tuple[str, str, object] | None,
         prior: Any,
         recovered: bool,
-        fence_name: Optional[str],
+        fence_name: str | None,
         listener_healthy: bool,
-        reason_code: Optional[str] = None,
+        reason_code: str | None = None,
     ) -> Any:
         from bt_api_ctp.instrument_status_observation import (
             _MAX_EXCHANGE_ID_LENGTH,
@@ -1172,14 +1236,22 @@ class CtpDirectWriteProvider:
         )
 
         valid_venue = venue if _identifier(venue, _MAX_EXCHANGE_ID_LENGTH) else None
-        valid_symbol = native_symbol if _identifier(native_symbol, _MAX_INSTRUMENT_ID_LENGTH) else None
+        valid_symbol = (
+            native_symbol if _identifier(native_symbol, _MAX_INSTRUMENT_ID_LENGTH) else None
+        )
         trader = self._instrument_status_listening_trader
         listener = self._instrument_status_listener
-        trader_id = self._instrument_status_token_locked("trader", trader) if facts is not None else None
-        listener_id = (
-            self._instrument_status_token_locked("listener", listener) if facts is not None else None
+        trader_id = (
+            self._instrument_status_token_locked("trader", trader) if facts is not None else None
         )
-        spi_id = self._instrument_status_token_locked("spi", facts[2]) if facts is not None else None
+        listener_id = (
+            self._instrument_status_token_locked("listener", listener)
+            if facts is not None
+            else None
+        )
+        spi_id = (
+            self._instrument_status_token_locked("spi", facts[2]) if facts is not None else None
+        )
         return InstrumentStatusRecoveryState(
             venue=valid_venue,
             native_symbol=valid_symbol,
@@ -1195,7 +1267,9 @@ class CtpDirectWriteProvider:
             trader_id=trader_id,
             listener_id=listener_id,
             spi_id=spi_id,
-            recovery_fence=fence_name if (recovered and listener_healthy and facts is not None) else None,
+            recovery_fence=fence_name
+            if (recovered and listener_healthy and facts is not None)
+            else None,
             reason_code=reason_code,
         )
 
@@ -1220,7 +1294,12 @@ class CtpDirectWriteProvider:
             listening_trader = self._instrument_status_listening_trader
             listener = self._instrument_status_listener
             trader_bound = trader is not None and trader is listening_trader
-            if self._instrument_status_closed or facts is None or not trader_bound or listener is None:
+            if (
+                self._instrument_status_closed
+                or facts is None
+                or not trader_bound
+                or listener is None
+            ):
                 return InstrumentStatusListenerHealth(
                     healthy=False,
                     trader_bound=trader_bound,
@@ -1332,7 +1411,9 @@ class CtpDirectWriteProvider:
                     )
                 bridge = self._instrument_status_switch_scope(facts)
                 self._sync_prior_pauses_locked(bridge)
-                prior = bridge.prior_pause(venue, native_symbol) or self._instrument_status_prior_pauses.get(key)
+                prior = bridge.prior_pause(
+                    venue, native_symbol
+                ) or self._instrument_status_prior_pauses.get(key)
                 listener_healthy = bridge.source_available and (
                     self._feed.trader_client is self._instrument_status_listening_trader
                     and self._instrument_status_listener is not None
@@ -1536,7 +1617,7 @@ class CtpDirectWriteProvider:
         with self._lock:
             self._trader()
 
-    def session_generation(self) -> Optional[int]:
+    def session_generation(self) -> int | None:
         self._check_access()
         trader = self._feed.trader_client
         if trader is None:
@@ -1546,7 +1627,7 @@ class CtpDirectWriteProvider:
         except Exception:
             return None
 
-    def trading_day(self) -> Optional[str]:
+    def trading_day(self) -> str | None:
         self._check_access()
         trader = self._feed.trader_client
         if trader is None:
@@ -1555,7 +1636,7 @@ class CtpDirectWriteProvider:
         value = state.get("trading_day") if isinstance(state, dict) else None
         return str(value) if value else None
 
-    def login_clock_observation(self) -> Optional[dict[str, Any]]:
+    def login_clock_observation(self) -> dict[str, Any] | None:
         self._check_access()
         trader = self._feed.trader_client
         method = getattr(trader, "login_clock_observation", None)
@@ -1614,9 +1695,9 @@ class CtpDirectWriteProvider:
                 return
             trader.disarm_execution_gate(capability, "ctp_direct_instrument_switch")
         preflight = hashlib.sha256(
-            "|".join(("ctp-direct-preflight", self._cycle_id, instrument, str(time.time_ns()))).encode(
-                "utf-8"
-            )
+            "|".join(
+                ("ctp-direct-preflight", self._cycle_id, instrument, str(time.time_ns()))
+            ).encode("utf-8")
         ).hexdigest()
         trader.arm_execution_for_sdk_admission(
             capability=capability,
@@ -1664,7 +1745,7 @@ class CtpDirectWriteProvider:
             return
         self._note_trading_ready(trader)
 
-    def _readback_candidate(self, trader: Any) -> Optional[int]:
+    def _readback_candidate(self, trader: Any) -> int | None:
         """Generation whose settlement readback may run now, else None (lock held).
 
         Only the same-day re-login qualifies: logged in, not trading-ready,
@@ -1704,7 +1785,7 @@ class CtpDirectWriteProvider:
             self._readback_last_at = None
             self._readback_next_at = 0.0
 
-    def _run_settlement_readback(self, trader: Any, should_stop: Any = None) -> Optional[str]:
+    def _run_settlement_readback(self, trader: Any, should_stop: Any = None) -> str | None:
         """Run one bounded, read-only readback (lock held); None when ready.
 
         Settlement is never confirmed here (an explicit SDK step, D62-20/29).
@@ -1714,9 +1795,7 @@ class CtpDirectWriteProvider:
         self._readback_attempts += 1
         try:
             if should_stop is None:
-                result = trader.verify_settlement_confirmation(
-                    timeout=_SETTLEMENT_READBACK_TIMEOUT
-                )
+                result = trader.verify_settlement_confirmation(timeout=_SETTLEMENT_READBACK_TIMEOUT)
             else:
                 result = trader.verify_settlement_confirmation(
                     timeout=_SETTLEMENT_READBACK_TIMEOUT, should_stop=should_stop
@@ -1866,7 +1945,9 @@ class CtpDirectWriteProvider:
             map_order_request(request)
         except Exception as exc:
             detail = getattr(exc, "detail", None) or str(exc)
-            raise DirectWriteError("ctp_direct_request_unrepresentable", str(detail)[:200]) from None
+            raise DirectWriteError(
+                "ctp_direct_request_unrepresentable", str(detail)[:200]
+            ) from None
         with self._lock:
             trader = self._trader()
             session = self._session_fields(trader)
@@ -2121,7 +2202,8 @@ class CtpDirectWriteProvider:
                         "prepare_order failed at step=%s type=%s code=%s",
                         _step,
                         type(_exc).__name__,
-                        getattr(_exc, "code", None) or (str(_exc)[:80] if isinstance(_exc, ValueError) else None),
+                        getattr(_exc, "code", None)
+                        or (str(_exc)[:80] if isinstance(_exc, ValueError) else None),
                     )
                     raise DirectWriteError("ctp_prepared_place_session_unavailable") from None
                 broker, investor, _, day, generation, front, session = scope[:7]
@@ -2209,8 +2291,12 @@ class CtpDirectWriteProvider:
             del self._place_reservations[prepared.reservation_id]
 
     def submit_prepared_order(
-        self, prepared: PreparedPlaceRequest, grant: WriteGrant, verifier: WriteGrantVerifier,
-        *, native_market_recheck=None,
+        self,
+        prepared: PreparedPlaceRequest,
+        grant: WriteGrant,
+        verifier: WriteGrantVerifier,
+        *,
+        native_market_recheck=None,
     ) -> DirectSubmitResult:
         self._prepared_cancel_access()
         from bt_api_ctp.ctp import client as ctp_client
@@ -2358,7 +2444,10 @@ class CtpDirectWriteProvider:
                     scope = self._cancel_session_locked(trader)
                     if self._owner_closing or self._owner_closed or self._monitor_closed:
                         raise DirectWriteError("ctp_direct_provider_closed")
-                    if expected_account_binding is not None and scope[2] != expected_account_binding:
+                    if (
+                        expected_account_binding is not None
+                        and scope[2] != expected_account_binding
+                    ):
                         raise DirectWriteError("ctp_prepared_cancel_session_unavailable")
             except DirectWriteError:
                 raise
@@ -2437,7 +2526,10 @@ class CtpDirectWriteProvider:
         from bt_api_base.gateway_direct_protocol import validate_gateway_native_identity
 
         from bt_api_ctp.ctp.client import canonical_ctp_instrument
-        from bt_api_ctp.gateway_cancel_source import cancel_attempt_key, capture_cancel_source_locked
+        from bt_api_ctp.gateway_cancel_source import (
+            cancel_attempt_key,
+            capture_cancel_source_locked,
+        )
 
         try:
             validate_gateway_native_identity(target)
@@ -2477,10 +2569,7 @@ class CtpDirectWriteProvider:
             ):
                 raise ValueError
             ref_target = bool(
-                ref
-                and type(front) is int
-                and 0 < front < 2**31
-                and is_ctp_session_id(session)
+                ref and type(front) is int and 0 < front < 2**31 and is_ctp_session_id(session)
             )
             venue_target = bool(
                 type(native_id) is str and native_id and native_id == native_id.strip()
@@ -2517,8 +2606,11 @@ class CtpDirectWriteProvider:
                     source_binding = capture_cancel_source_locked(
                         trader, environment=trader._gateway_return_environment
                     )
-                    if (self._cancel_session_locked(trader) != scope
-                            or trader._api is not original_api or trader._spi is not original_spi):
+                    if (
+                        self._cancel_session_locked(trader) != scope
+                        or trader._api is not original_api
+                        or trader._spi is not original_spi
+                    ):
                         raise ValueError
                 except Exception:
                     raise DirectWriteError("ctp_prepared_cancel_source_unavailable") from None
@@ -2550,12 +2642,23 @@ class CtpDirectWriteProvider:
                     "DispatchSessionID": dispatch_session,
                 }
                 request_key = cancel_attempt_key(
-                    broker=broker, investor=investor, day=day, front=dispatch_front,
-                    session=dispatch_session, request_id=request_id, action_ref=request_id,
+                    broker=broker,
+                    investor=investor,
+                    day=day,
+                    front=dispatch_front,
+                    session=dispatch_session,
+                    request_id=request_id,
+                    action_ref=request_id,
                     source_binding=source_binding,
                 )
                 prepared = PreparedCancelRequest(
-                    uuid4().hex, target, symbol, day, generation, action, (request_key,),
+                    uuid4().hex,
+                    target,
+                    symbol,
+                    day,
+                    generation,
+                    action,
+                    (request_key,),
                     source_binding=source_binding,
                 )
                 ticket = _PreparedCancelTicket(
@@ -2641,7 +2744,8 @@ class CtpDirectWriteProvider:
                         or prepared.digest() != ticket.digest
                         or capture_cancel_source_locked(
                             trader, environment=trader._gateway_return_environment
-                        ) != dict(prepared.source_binding or {})
+                        )
+                        != dict(prepared.source_binding or {})
                     ):
                         raise DirectWriteError("ctp_prepared_cancel_session_changed")
                     for name, expected in native_fields.items():
@@ -2708,7 +2812,7 @@ class CtpDirectWriteProvider:
             front_id = _int_or_none(fields.get("front_id"))
             session_id = _int_or_none(fields.get("session_id"))
             kwargs: dict[str, Any] = {"exchange_id": exchange_id}
-            order_id: Optional[str] = None
+            order_id: str | None = None
             if order_ref and front_id is not None and session_id is not None:
                 # Original session identity (FrontID + SessionID + OrderRef):
                 # valid from any session of this investor for the trading day.
@@ -2785,12 +2889,16 @@ class CtpDirectWriteProvider:
             after = trader.get_session_state()
             with self._lock:
                 identity_fields = (
-                    "connection_generation", "account_fingerprint", "trading_day",
-                    "front_id", "session_id",
+                    "connection_generation",
+                    "account_fingerprint",
+                    "trading_day",
+                    "front_id",
+                    "session_id",
                 )
                 if (
                     self._gateway_settlement_inflight is not token
-                    or self._owner_closing or self._owner_closed
+                    or self._owner_closing
+                    or self._owner_closed
                     or self._feed.trader_client is not trader
                     or not isinstance(after, dict)
                     or after.get("read_only_ready") is not True
@@ -2805,8 +2913,10 @@ class CtpDirectWriteProvider:
                     and after.get("settlement_readback_verified") is True
                     and after.get("settlement_proof_source") == "confirmation_query"
                     and after.get("settlement_proof_query_request_id") is not None
-                    and after.get("settlement_connection_generation") == after.get("connection_generation")
-                    and after.get("settlement_account_fingerprint") == after.get("account_fingerprint")
+                    and after.get("settlement_connection_generation")
+                    == after.get("connection_generation")
+                    and after.get("settlement_account_fingerprint")
+                    == after.get("account_fingerprint")
                     and after.get("settlement_trading_day") == after.get("trading_day")
                 ):
                     self._note_trading_ready(trader)
@@ -2821,12 +2931,22 @@ class CtpDirectWriteProvider:
                     account_binding=binding.account_fingerprint,
                     trading_day=binding.trading_day,
                     session_generation=binding.connection_generation,
-                    status=SettlementStatus.CONFIRMED if status == "confirmed" else SettlementStatus.UNCONFIRMED,
+                    status=SettlementStatus.CONFIRMED
+                    if status == "confirmed"
+                    else SettlementStatus.UNCONFIRMED,
                     observation_id=uuid4().hex,
                 )
                 self._settlement_ticket = _SettlementObservationTicket(
-                    observation, observation.status, observation.observation_id,
-                    trader, binding, result, api, spi, epoch, os.getpid(),
+                    observation,
+                    observation.status,
+                    observation.observation_id,
+                    trader,
+                    binding,
+                    result,
+                    api,
+                    spi,
+                    epoch,
+                    os.getpid(),
                     min(source.trusted_expires_monotonic, time.monotonic() + 30.0),
                 )
                 if not self.validate_settlement_observation(observation):
@@ -2859,8 +2979,11 @@ class CtpDirectWriteProvider:
                 if not isinstance(before, dict) or before.get("read_only_ready") is not True:
                     return None
                 identity_fields = (
-                    "connection_generation", "account_fingerprint", "trading_day",
-                    "front_id", "session_id",
+                    "connection_generation",
+                    "account_fingerprint",
+                    "trading_day",
+                    "front_id",
+                    "session_id",
                 )
                 status, evidence = TraderClient._read_direct_settlement_status(
                     trader, timeout=_SETTLEMENT_READBACK_TIMEOUT, _include_evidence=True
@@ -2881,8 +3004,10 @@ class CtpDirectWriteProvider:
                     and after.get("settlement_readback_verified") is True
                     and after.get("settlement_proof_source") == "confirmation_query"
                     and after.get("settlement_proof_query_request_id") is not None
-                    and after.get("settlement_connection_generation") == after.get("connection_generation")
-                    and after.get("settlement_account_fingerprint") == after.get("account_fingerprint")
+                    and after.get("settlement_connection_generation")
+                    == after.get("connection_generation")
+                    and after.get("settlement_account_fingerprint")
+                    == after.get("account_fingerprint")
                     and after.get("settlement_trading_day") == after.get("trading_day")
                 ):
                     self._note_trading_ready(trader)
@@ -2897,12 +3022,22 @@ class CtpDirectWriteProvider:
                     account_binding=binding.account_fingerprint,
                     trading_day=binding.trading_day,
                     session_generation=binding.connection_generation,
-                    status=SettlementStatus.CONFIRMED if status == "confirmed" else SettlementStatus.UNCONFIRMED,
+                    status=SettlementStatus.CONFIRMED
+                    if status == "confirmed"
+                    else SettlementStatus.UNCONFIRMED,
                     observation_id=uuid4().hex,
                 )
                 self._settlement_ticket = _SettlementObservationTicket(
-                    observation, observation.status, observation.observation_id,
-                    trader, binding, result, api, spi, epoch, os.getpid(),
+                    observation,
+                    observation.status,
+                    observation.observation_id,
+                    trader,
+                    binding,
+                    result,
+                    api,
+                    spi,
+                    epoch,
+                    os.getpid(),
                     min(source.trusted_expires_monotonic, time.monotonic() + 30.0),
                 )
                 if not self.validate_settlement_observation(observation):
@@ -2948,7 +3083,9 @@ class CtpDirectWriteProvider:
                         and trader._session_native_api is ticket.api
                         and trader._settlement_observation_epoch == ticket.epoch
                         and trader.auto_settlement_confirm is False
-                        and validate_query_session(trader, ticket.binding, now_monotonic=time.monotonic())
+                        and validate_query_session(
+                            trader, ticket.binding, now_monotonic=time.monotonic()
+                        )
                         and _valid_settlement_result(ticket.result, ticket.binding)
                     )
             except Exception:
@@ -2968,8 +3105,7 @@ class CtpDirectWriteProvider:
             binding = getattr(grant, "settlement_binding", None)
             if (
                 type(observation) is not SettlementObservation
-                or
-                type(binding) is not SettlementWriteBinding
+                or type(binding) is not SettlementWriteBinding
                 or binding.observation is not observation
                 or observation.status is not SettlementStatus.UNCONFIRMED
                 or type(binding.marker_id) is not str
@@ -3059,7 +3195,8 @@ class CtpDirectWriteProvider:
             binding = getattr(grant, "settlement_binding", None)
             if (
                 self._gateway_settlement_inflight is not None
-                or self._owner_closing or self._owner_closed
+                or self._owner_closing
+                or self._owner_closed
                 or type(observation) is not SettlementObservation
                 or type(binding) is not SettlementWriteBinding
                 or binding.observation is not observation
@@ -3110,7 +3247,8 @@ class CtpDirectWriteProvider:
                 or binding.observation is not observation
                 or binding.marker_id != marker_id
                 or self._gateway_settlement_inflight is not token
-                or self._owner_closing or self._owner_closed
+                or self._owner_closing
+                or self._owner_closed
                 or self._settlement_ticket is not ticket
                 or ticket.consumed
                 or ticket.observation is not observation
@@ -3127,8 +3265,9 @@ class CtpDirectWriteProvider:
                     and native._session_native_api is ticket.api
                     and native._settlement_observation_epoch == ticket.epoch
                     and native.auto_settlement_confirm is False
-                    and validate_query_session(native, ticket.binding,
-                                               now_monotonic=time.monotonic())
+                    and validate_query_session(
+                        native, ticket.binding, now_monotonic=time.monotonic()
+                    )
                     and _valid_settlement_result(ticket.result, ticket.binding)
                 ):
                     raise ctp_client.CtpExecutionGateError("ctp_settlement_observation_invalid")
@@ -3182,7 +3321,7 @@ class CtpDirectWriteProvider:
             self._note_dropped("queue_overflow", kind, None, counted=True)
 
     def _note_dropped(
-        self, cause: str, kind: str, error: Optional[str], *, counted: bool = False
+        self, cause: str, kind: str, error: str | None, *, counted: bool = False
     ) -> None:
         """Count one lost return (unless ``counted``) and log at most once per interval.
 
@@ -3254,7 +3393,7 @@ class CtpDirectWriteProvider:
             self.last_catalog_error = None
         return ready
 
-    def resolve_exchange_id(self, symbol: str) -> Optional[str]:
+    def resolve_exchange_id(self, symbol: str) -> str | None:
         """Venue (``ExchangeID``) of ``symbol`` for an order (latency-bound).
 
         Uses the current trading day's catalog when it is already in memory
@@ -3292,7 +3431,7 @@ class CtpDirectWriteProvider:
             self.last_catalog_error = code
         return self._resolve_exchange_id_uncached(symbol)
 
-    def _resolve_exchange_id_uncached(self, symbol: str) -> Optional[str]:
+    def _resolve_exchange_id_uncached(self, symbol: str) -> str | None:
         """Single-instrument native query used when the catalog is not ready."""
         try:
             result = self._feed.query_instruments_result(instrument_id=symbol, timeout=10)
@@ -3345,7 +3484,7 @@ class CtpDirectWriteProvider:
                 blockers.append(blocker)
             return blocker is None
 
-        position_facts: Optional[tuple[DirectPositionFact, ...]] = None
+        position_facts: tuple[DirectPositionFact, ...] | None = None
         if positions:
             # Unfiltered whole-account read: the only position result that may
             # prove the whole account flat (D62-11a).
@@ -3358,8 +3497,8 @@ class CtpDirectWriteProvider:
                     # (in particular not a flat account for a first init).
                     blockers.extend(f"positions_{name}" for name in anomalies)
                     position_facts = None
-        order_facts: Optional[tuple[DirectExecutionEvent, ...]] = None
-        every_order: Optional[tuple[DirectExecutionEvent, ...]] = None
+        order_facts: tuple[DirectExecutionEvent, ...] | None = None
+        every_order: tuple[DirectExecutionEvent, ...] | None = None
         if active_orders or all_orders:
             result = self._feed.query_orders_result(timeout=timeout)
             if _complete(result, "orders"):
@@ -3377,7 +3516,7 @@ class CtpDirectWriteProvider:
                     order_facts = tuple(working)
                 if all_orders:
                     every_order = tuple(everything)
-        trade_facts: Optional[tuple[DirectExecutionEvent, ...]] = None
+        trade_facts: tuple[DirectExecutionEvent, ...] | None = None
         if trades:
             result = self._feed.query_trades_result(timeout=timeout)
             if _complete(result, "trades"):
@@ -3389,7 +3528,7 @@ class CtpDirectWriteProvider:
                     if event is not None:
                         projected.append(event)
                 trade_facts = tuple(projected)
-        balance_fact: Optional[DirectBalanceFact] = None
+        balance_fact: DirectBalanceFact | None = None
         if balance:
             result = self._feed.query_account_result(timeout=timeout)
             if _complete(result, "account") and result.records:
@@ -3438,7 +3577,7 @@ class CtpDirectWriteProvider:
     def instrument_positions(
         self,
         symbol: str,
-        exchange_id: Optional[str] = None,
+        exchange_id: str | None = None,
         *,
         timeout: float = 5.0,
     ) -> InstrumentPositionFacts:
@@ -3454,7 +3593,7 @@ class CtpDirectWriteProvider:
         self._check_access()
         if not _valid_instrument_filter(symbol):
             raise DirectWriteError("ctp_instrument_positions_symbol_invalid")
-        venue: Optional[str] = None
+        venue: str | None = None
         if exchange_id not in (None, ""):
             if not _valid_exchange_filter(exchange_id):
                 raise DirectWriteError("ctp_instrument_positions_exchange_invalid")
@@ -3463,10 +3602,10 @@ class CtpDirectWriteProvider:
         session = self._session_fields(trader)
         observed = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         blockers: list[str] = []
-        verified: Optional[bool] = None
+        verified: bool | None = None
         dropped = 0
         dropped_names: set[str] = set()
-        facts: Optional[tuple[DirectPositionFact, ...]] = None
+        facts: tuple[DirectPositionFact, ...] | None = None
         try:
             result = self._feed.query_positions_result(
                 timeout=timeout, instrument_id=symbol, exchange_id=venue or ""
@@ -3535,10 +3674,10 @@ class CtpDirectWriteProvider:
         self,
         symbols: Any,
         *,
-        exchange_ids: Optional[Mapping[str, Any]] = None,
+        exchange_ids: Mapping[str, Any] | None = None,
         include_rates: bool = True,
         timeout: float = 5.0,
-        max_duration: Optional[float] = None,
+        max_duration: float | None = None,
     ) -> TradingPermissionFacts:
         """Trading-permission inputs of ``symbols`` in the current session (D62-25).
 
@@ -3561,7 +3700,7 @@ class CtpDirectWriteProvider:
         venues_given = _permission_venues(exchange_ids, names)
         if type(include_rates) is not bool:
             raise DirectWriteError("ctp_trading_permissions_option_invalid")
-        deadline: Optional[float] = None
+        deadline: float | None = None
         if max_duration is not None:
             limit = _float_or_none(max_duration)
             if type(max_duration) is bool or limit is None or limit <= 0:
@@ -3688,7 +3827,7 @@ class CtpDirectWriteProvider:
             native_queries=queries,
         )
 
-    def account_reference(self) -> Optional[str]:
+    def account_reference(self) -> str | None:
         """Hash-only fingerprint of the bound broker/investor (never the raw id)."""
         self._check_access()
         trader = self._trader()

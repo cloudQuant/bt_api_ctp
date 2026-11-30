@@ -22,16 +22,18 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from math import isfinite
-from typing import Dict, Mapping, Optional, Tuple, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 from bt_api_base.execution_rules_protocol import (
     InstrumentExecutionFacts,
 )
 from bt_api_base.market_protocol import MarketInstrumentKey
+
 from bt_api_ctp.containers.ctp.ctp_native_query_certificate import (
     CtpNativeQueryCertificate,
     CtpNativeQueryCertificateBuilder,
@@ -105,11 +107,14 @@ class CtpExecutionRulesSnapshotSourceDependenciesV1:
         client = self.request_feed.trader_client
         if type(client) is not TraderClient:
             raise TypeError("request_feed must own an exact TraderClient")
-        if validate_query_session(
-            client,
-            self.query_session_binding,
-            now_monotonic=time.monotonic(),
-        ) is not True:
+        if (
+            validate_query_session(
+                client,
+                self.query_session_binding,
+                now_monotonic=time.monotonic(),
+            )
+            is not True
+        ):
             raise ValueError("query_session_binding is not current for request_feed")
 
     def __repr__(self) -> str:
@@ -155,7 +160,7 @@ class CtpNativeExecutionRulesSnapshotEvidenceIssuer:
         self._client = dependencies.request_feed.trader_client
         self._session_binding = dependencies.query_session_binding
         self._owner_thread_id = threading.get_ident()
-        self._issued: Dict[int, _IssuedEvidence] = {}
+        self._issued: dict[int, _IssuedEvidence] = {}
         self._lock = threading.RLock()
 
     def is_bound_to(self, *, route: object, runtime_context: object) -> bool:
@@ -163,6 +168,7 @@ class CtpNativeExecutionRulesSnapshotEvidenceIssuer:
 
         try:
             from bt_api_base.execution_correlation_protocol import SelectedExecutionRoute
+
             from bt_api_ctp.ctp.client import TraderClient
             from bt_api_ctp.feeds.live_ctp_feed import (
                 CtpRequestDataFuture,
@@ -193,7 +199,8 @@ class CtpNativeExecutionRulesSnapshotEvidenceIssuer:
                     exchange_name=_CTP_FUTURE_ROUTE,
                     selected_feed=self._request_feed,
                     trader_client=self._client,
-                ) is not True
+                )
+                is not True
             ):
                 return False
             return (
@@ -214,7 +221,7 @@ class CtpNativeExecutionRulesSnapshotEvidenceIssuer:
         hedge_class: str,
         route: object,
         runtime_context: object,
-    ) -> Optional[CtpExecutionRulesSnapshotEvidence]:
+    ) -> CtpExecutionRulesSnapshotEvidence | None:
         """Read and certify the exact instrument/hedge source bundle."""
 
         if (
@@ -229,7 +236,7 @@ class CtpNativeExecutionRulesSnapshotEvidenceIssuer:
             return None
 
         with self._lock:
-            _purge_expired_evidence(self._issued, datetime.now(timezone.utc))
+            _purge_expired_evidence(self._issued, datetime.now(UTC))
             if len(self._issued) >= _MAX_RETAINED_EVIDENCE:
                 return None
 
@@ -241,7 +248,7 @@ class CtpNativeExecutionRulesSnapshotEvidenceIssuer:
             )
             if not self._query_session_is_current():
                 return None
-            observed = datetime.now(timezone.utc)
+            observed = datetime.now(UTC)
             facts = _facts_from_certified_results(
                 instrument,
                 hedge_class,
@@ -260,7 +267,7 @@ class CtpNativeExecutionRulesSnapshotEvidenceIssuer:
             return None
 
         with self._lock:
-            _purge_expired_evidence(self._issued, datetime.now(timezone.utc))
+            _purge_expired_evidence(self._issued, datetime.now(UTC))
             if len(self._issued) >= _MAX_RETAINED_EVIDENCE:
                 return None
             self._issued[id(evidence)] = _IssuedEvidence(
@@ -285,12 +292,12 @@ class CtpNativeExecutionRulesSnapshotEvidenceIssuer:
         if (
             type(now_utc) is not datetime
             or now_utc.tzinfo is None
-            or now_utc.utcoffset() != timezone.utc.utcoffset(now_utc)
+            or now_utc.utcoffset() != UTC.utcoffset(now_utc)
             or type(evidence) is not CtpExecutionRulesSnapshotEvidence
             or not self.is_bound_to(route=route, runtime_context=runtime_context)
         ):
             return False
-        trusted_now = datetime.now(timezone.utc)
+        trusted_now = datetime.now(UTC)
         with self._lock:
             _purge_expired_evidence(self._issued, trusted_now)
             issued = self._issued.get(id(evidence))
@@ -338,7 +345,7 @@ class CtpNativeExecutionRulesSnapshotEvidenceIssuer:
         instrument: MarketInstrumentKey,
         hedge_flag: str,
         runtime_context: object,
-    ) -> Tuple[CtpNativeQueryCertificate, Mapping[str, QueryResult[object]]]:
+    ) -> tuple[CtpNativeQueryCertificate, Mapping[str, QueryResult[object]]]:
         if not self._query_session_is_current():
             raise CtpExecutionRulesSourceError("QUERY_SESSION_UNAVAILABLE")
         timeout = getattr(runtime_context, "owner_call_timeout_seconds", None)
@@ -366,7 +373,7 @@ class CtpNativeExecutionRulesSnapshotEvidenceIssuer:
             exchange_id=instrument.venue,
             hedge_flag=hedge_flag,
         )
-        results: Dict[str, QueryResult[object]] = {}
+        results: dict[str, QueryResult[object]] = {}
 
         def record(name: str, call: object) -> None:
             remaining = deadline - time.monotonic()
@@ -422,6 +429,7 @@ class CtpNativeExecutionRulesSnapshotEvidenceIssuer:
                 deadline_monotonic=deadline,
             ),
         )
+
         def query_margin_rate(remaining: float) -> QueryResult[object]:
             return self._client.query_instrument_margin_rate_result(
                 instrument.native_symbol,
@@ -459,7 +467,7 @@ class CtpNativeExecutionRulesSnapshotEvidenceIssuer:
         certificate: CtpNativeQueryCertificate,
         instrument: MarketInstrumentKey,
         hedge_class: str,
-    ) -> Optional[Mapping[str, QueryResult[object]]]:
+    ) -> Mapping[str, QueryResult[object]] | None:
         if (
             type(certificate) is not CtpNativeQueryCertificate
             or not self._query_session_is_current()
@@ -479,7 +487,7 @@ class CtpNativeExecutionRulesSnapshotEvidenceIssuer:
                 exchange_id=instrument.venue,
                 hedge_flag=hedge_flag,
             )
-            current: Dict[str, QueryResult[object]] = {}
+            current: dict[str, QueryResult[object]] = {}
             for expected_type, row in zip(_REQUIRED_QUERY_TYPES, query_rows):
                 if (
                     type(row) is not dict
@@ -543,7 +551,7 @@ def _instrument_matches_route(instrument: object, route: object) -> bool:
         return False
 
 
-def _native_hedge_flag(hedge_class: str) -> Optional[str]:
+def _native_hedge_flag(hedge_class: str) -> str | None:
     name = _HEDGE_FLAG_NAMES.get(hedge_class)
     if name is None:
         return None
@@ -556,7 +564,7 @@ def _native_hedge_flag(hedge_class: str) -> Optional[str]:
     return value if type(value) is str and value and value == value.strip() else None
 
 
-def _query_rate_state(client: object) -> Tuple[float, float]:
+def _query_rate_state(client: object) -> tuple[float, float]:
     """Read only the client's finite request-spacing state, without logging it."""
 
     interval = getattr(client, "_query_interval", None)
@@ -590,8 +598,8 @@ def _facts_from_certified_results(
     results: Mapping[str, QueryResult[object]],
     *,
     observed_at_utc: datetime,
-    expires_at_utc: Optional[datetime] = None,
-) -> Optional[InstrumentExecutionFacts]:
+    expires_at_utc: datetime | None = None,
+) -> InstrumentExecutionFacts | None:
     if (
         type(certificate) is not CtpNativeQueryCertificate
         or type(results) not in (dict,)
@@ -602,7 +610,7 @@ def _facts_from_certified_results(
         or not session_generation
         or type(observed_at_utc) is not datetime
         or observed_at_utc.tzinfo is None
-        or observed_at_utc.utcoffset() != timezone.utc.utcoffset(observed_at_utc)
+        or observed_at_utc.utcoffset() != UTC.utcoffset(observed_at_utc)
     ):
         return None
     try:
@@ -627,7 +635,7 @@ def _facts_from_certified_results(
         if (
             type(expiry) is not datetime
             or expiry.tzinfo is None
-            or expiry.utcoffset() != timezone.utc.utcoffset(expiry)
+            or expiry.utcoffset() != UTC.utcoffset(expiry)
             or observed_at_utc < latest_completion
             or expiry > earliest_expiry
             or expiry <= observed_at_utc
@@ -670,19 +678,16 @@ def _facts_from_certified_results(
             session_generation=session_generation,
             source_ref=commission_source_ref,
         )
-        if (
-            not commission_rules
-            or any(
-                rule.by_money_rate is None
-                or rule.by_volume_amount is None
-                or rule.currency_status != "unavailable"
-                or rule.currency is not None
-                for rule in commission_rules
-            )
+        if not commission_rules or any(
+            rule.by_money_rate is None
+            or rule.by_volume_amount is None
+            or rule.currency_status != "unavailable"
+            or rule.currency is not None
+            for rule in commission_rules
         ):
             return None
 
-        option_fields: Dict[str, object] = {}
+        option_fields: dict[str, object] = {}
         if asset_kind == "option":
             # CTP option instrument prices are premium quotes by the provider's
             # native contract semantics; this does not establish any currency.
@@ -779,7 +784,7 @@ def _parse_utc(value: object) -> datetime:
     if type(value) is not str or not value:
         raise ValueError("query timestamp missing")
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if parsed.tzinfo is None or parsed.utcoffset() != timezone.utc.utcoffset(parsed):
+    if parsed.tzinfo is None or parsed.utcoffset() != UTC.utcoffset(parsed):
         raise ValueError("query timestamp is not UTC")
     return parsed
 
@@ -793,7 +798,7 @@ def _is_sha256(value: object) -> bool:
 
 
 def _purge_expired_evidence(
-    issued: Dict[int, _IssuedEvidence],
+    issued: dict[int, _IssuedEvidence],
     now_utc: datetime,
 ) -> None:
     for key, entry in tuple(issued.items()):

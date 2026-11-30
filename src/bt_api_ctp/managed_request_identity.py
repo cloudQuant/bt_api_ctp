@@ -1,17 +1,15 @@
 """CTP managed request identity values; these never grant dispatch authority."""
+
 from __future__ import annotations
 
 import re
-import sys
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import date
 from typing import Any
 
-_DATACLASS_SLOT_OPTIONS = {"slots": True} if sys.version_info >= (3, 10) else {}
 
-
-@dataclass(frozen=True, **_DATACLASS_SLOT_OPTIONS)
+@dataclass(frozen=True, slots=True)
 class CtpOrderIdentityBinding:
     """Non-authorizing I9 identity labels attached to a managed CTP order.
 
@@ -93,7 +91,7 @@ class CtpOrderIdentityBinding:
         return cls(**dict(value))
 
 
-@dataclass(frozen=True, **_DATACLASS_SLOT_OPTIONS)
+@dataclass(frozen=True, slots=True)
 class CtpCancelIdentityBinding:
     """Versioned, non-authorizing echo of one I9 CTP cancel command.
 
@@ -306,5 +304,3 @@ class CtpCancelIdentityBinding:
         if set(value) != expected_fields:
             raise ValueError("CTP cancel identity mapping has missing or unknown fields")
         return cls(**dict(value))
-
-

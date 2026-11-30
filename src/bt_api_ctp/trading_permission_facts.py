@@ -36,7 +36,6 @@ this step and can move to the Base direct-write protocol additively.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 __all__ = (
     "DENIAL_FACTS",
@@ -120,7 +119,7 @@ class InstrumentPermissionFacts:
     """Permission inputs of exactly one instrument (never a permission proof)."""
 
     symbol: str
-    venue: Optional[str]
+    venue: str | None
     facts: tuple[PermissionFact, ...]
     trading_code_kinds: tuple[str, ...] = ()
 
@@ -143,7 +142,7 @@ class InstrumentPermissionFacts:
         ):
             raise ValueError("invalid trading code kind")
 
-    def fact(self, name: str) -> Optional[PermissionFact]:
+    def fact(self, name: str) -> PermissionFact | None:
         return next((fact for fact in self.facts if fact.name == name), None)
 
     @property
@@ -172,8 +171,8 @@ class TradingPermissionFacts:
     """Permission inputs of the requested instruments in one session."""
 
     exchange_name: str
-    trading_day: Optional[str]
-    session_generation: Optional[int]
+    trading_day: str | None
+    session_generation: int | None
     observed_at_utc: str
     instruments: tuple[InstrumentPermissionFacts, ...]
     session_consistent: bool
@@ -189,8 +188,10 @@ class TradingPermissionFacts:
             raise ValueError("trading permission facts never prove a permission")
         if type(self.session_consistent) is not bool:
             raise ValueError("session_consistent must be a bool")
-        if type(self.instruments) is not tuple or not self.instruments or any(
-            type(entry) is not InstrumentPermissionFacts for entry in self.instruments
+        if (
+            type(self.instruments) is not tuple
+            or not self.instruments
+            or any(type(entry) is not InstrumentPermissionFacts for entry in self.instruments)
         ):
             raise ValueError("instruments must be a non-empty tuple of InstrumentPermissionFacts")
         symbols = [entry.symbol for entry in self.instruments]
@@ -219,5 +220,5 @@ class TradingPermissionFacts:
             and all(entry.complete for entry in self.instruments)
         )
 
-    def for_symbol(self, symbol: str) -> Optional[InstrumentPermissionFacts]:
+    def for_symbol(self, symbol: str) -> InstrumentPermissionFacts | None:
         return next((entry for entry in self.instruments if entry.symbol == symbol), None)

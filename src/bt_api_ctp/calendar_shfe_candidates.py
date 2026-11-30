@@ -1,4 +1,3 @@
-# ruff: noqa: UP045
 """Unverified, offline SHFE holiday-to-supplement conversion.
 
 Only explicit holiday ranges and separately listed weekend dates become closed
@@ -15,7 +14,6 @@ import html
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Optional
 
 from bt_api_ctp.calendar_shfe_holiday import HolidayCandidate, HolidayRow, parse_shfe_holiday
 from bt_api_ctp.calendar_supplement import SupplementCandidate, SupplementError, _validate
@@ -38,7 +36,7 @@ class UnresolvedNight:
 @dataclass(frozen=True)
 class ShfeHolidayConversion:
     status: str
-    supplement: Optional[SupplementCandidate] = None
+    supplement: SupplementCandidate | None = None
     unresolved_nights: tuple[UnresolvedNight, ...] = ()
     verification: str = "UNVERIFIED"
     coverage: str = "NOT_PROVEN"

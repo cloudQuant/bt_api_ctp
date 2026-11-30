@@ -10,9 +10,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 
-def ctp_recovery_action_plan_matches(
-    approval: Any, plan: Mapping[str, Any]
-) -> bool:
+def ctp_recovery_action_plan_matches(approval: Any, plan: Mapping[str, Any]) -> bool:
     """Match every signed recovery action to the current plan allowance."""
 
     payload = approval.payload
@@ -70,6 +68,7 @@ def ctp_recovery_action_plan_matches(
         if action.get("expires_at") != payload.get("expires_at"):
             return False
     return True
+
 
 def ctp_recovery_remaining_plan_matches(
     current: Mapping[str, Any], expected: Mapping[str, Any]

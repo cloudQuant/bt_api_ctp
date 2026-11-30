@@ -1,4 +1,3 @@
-# ruff: noqa: UP045
 """Unverified SHFE/INE day-session candidates from an already parsed page.
 
 Only caller-specified identities and explicit page day phases are projected.
@@ -15,7 +14,6 @@ import html
 import re
 from dataclasses import dataclass
 from datetime import date
-from typing import Optional
 
 from bt_api_ctp.calendar_shfe_page import (
     MAX_ROWS,
@@ -60,7 +58,7 @@ class NightReview:
 @dataclass(frozen=True)
 class HoursCandidateResult:
     status: str
-    supplement: Optional[SupplementCandidate] = None
+    supplement: SupplementCandidate | None = None
     unresolved_nights: tuple[NightReview, ...] = ()
     page_notes: tuple[str, ...] = ()
     page_review_reasons: tuple[str, ...] = ()

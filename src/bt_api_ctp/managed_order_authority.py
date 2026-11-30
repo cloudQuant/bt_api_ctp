@@ -31,13 +31,13 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import MappingProxyType
-from typing import Any, Iterator
-from bt_api_ctp.native_session_id import is_ctp_session_id, parse_ctp_session_id
+from typing import Any
 
+from bt_api_ctp.native_session_id import is_ctp_session_id, parse_ctp_session_id
 
 _HASH_RE = re.compile(r"^[0-9a-f]{64}$", re.ASCII)
 _TRADING_DAY_RE = re.compile(r"^[0-9]{8}$", re.ASCII)
@@ -139,7 +139,7 @@ class _CtpNativeDispatchTicket:
 
     def __init__(
         self,
-        authority: "CtpRegisteredSimNativeAuthority",
+        authority: CtpRegisteredSimNativeAuthority,
         identity: Mapping[str, Any],
         key: str,
         sequence: int,
@@ -274,9 +274,7 @@ class CtpRegisteredSimNativeAuthority:
         if trader_type is None or type(client) is not trader_type:
             raise CtpNativeOrderAuthorityError("ctp_native_client_unavailable")
         getter = getattr(client, "get_session_state", None)
-        if getattr(getter, "__func__", None) is not getattr(
-            trader_type, "get_session_state", None
-        ):
+        if getattr(getter, "__func__", None) is not getattr(trader_type, "get_session_state", None):
             raise CtpNativeOrderAuthorityError("ctp_native_session_getter_unavailable")
         lock = getattr(client, "_query_state_lock", None)
         if lock is None:
@@ -382,9 +380,7 @@ class CtpRegisteredSimNativeAuthority:
         instrument_id = _exact_text(instrument_id, "InstrumentID")
         exchange_id = _exact_text(exchange_id, "ExchangeID")
         md_front = _exact_text(md_front, "md_front")
-        strategy_identity_sha256 = _exact_hash(
-            strategy_identity_sha256, "strategy_identity_sha256"
-        )
+        strategy_identity_sha256 = _exact_hash(strategy_identity_sha256, "strategy_identity_sha256")
         execution_cycle_id = _exact_text(execution_cycle_id, "execution_cycle_id")
         preflight_sha256 = _exact_hash(preflight_sha256, "preflight_sha256")
         key = (instrument_id, exchange_id)
@@ -412,9 +408,7 @@ class CtpRegisteredSimNativeAuthority:
                 self._freeze("native_admission_outcome_unknown")
                 if not isinstance(exc, Exception):
                     raise
-                raise CtpNativeOrderAuthorityError(
-                    "ctp_native_sim_admission_failed"
-                ) from None
+                raise CtpNativeOrderAuthorityError("ctp_native_sim_admission_failed") from None
             if not isinstance(admitted, tuple) or len(admitted) != 2 or admitted[0] is None:
                 self._freeze("native_admission_result_unobserved")
                 raise CtpNativeOrderAuthorityError("ctp_native_sim_admission_unobserved")
@@ -463,9 +457,7 @@ class CtpRegisteredSimNativeAuthority:
         with self._lock:
             self._require_armable()
             current = self._current_session()
-            self._require_session_match(
-                current, self._expected_session, require_trading_ready=True
-            )
+            self._require_session_match(current, self._expected_session, require_trading_ready=True)
             template = self._arm_templates.get(key)
             if self._arm_templates_configured and template is None:
                 raise CtpNativeOrderAuthorityError("ctp_native_arm_template_missing")
@@ -593,9 +585,7 @@ class CtpRegisteredSimNativeAuthority:
         state_ref = _exact_text(order_ref, "OrderRef") if order_ref is not None else ""
         with self._lock:
             if operation is None:
-                raise CtpNativeOrderAuthorityError(
-                    "ctp_native_dispatch_identity_required"
-                )
+                raise CtpNativeOrderAuthorityError("ctp_native_dispatch_identity_required")
             self.require_write(instrument_id, exchange_id)
             ticket: _CtpNativeDispatchTicket | None = None
             target_id: int | None = None
@@ -621,21 +611,15 @@ class CtpRegisteredSimNativeAuthority:
                         request_id=request_id,
                     )
                 elif operation == "cancel" and self._active_cancel_target_id is not None:
-                    raise CtpNativeOrderAuthorityError(
-                        "ctp_native_cancel_target_dispatch_conflict"
-                    )
+                    raise CtpNativeOrderAuthorityError("ctp_native_cancel_target_dispatch_conflict")
                 state_ref = (
-                    state_ref
-                    or identity["order_ref"]
-                    or "UNKNOWN-{}-{}".format(operation, request_id)
+                    state_ref or identity["order_ref"] or f"UNKNOWN-{operation}-{request_id}"
                 )
             with self._observation_lock:
                 if self._callback_unknown_projection.unresolved:
                     if target_id is not None:
                         self._discard_cancel_target_locked(target_id, cancel_target)
-                    raise CtpNativeOrderAuthorityError(
-                        "ctp_native_callback_unknown_unresolved"
-                    )
+                    raise CtpNativeOrderAuthorityError("ctp_native_callback_unknown_unresolved")
                 if state_ref and state_ref in self._dispatching_order_refs:
                     if target_id is not None:
                         self._discard_cancel_target_locked(target_id, cancel_target)
@@ -794,9 +778,7 @@ class CtpRegisteredSimNativeAuthority:
             unknown_ids = tuple(
                 key for key, state in self._order_state.items() if state == "unknown"
             )
-            active_ids = tuple(
-                key for key, state in self._order_state.items() if state == "active"
-            )
+            active_ids = tuple(key for key, state in self._order_state.items() if state == "active")
             terminal_ids = tuple(
                 key for key, state in self._order_state.items() if state == "terminal"
             )
@@ -953,9 +935,7 @@ class CtpRegisteredSimNativeAuthority:
                 unknown_ids = [
                     key for key, value in self._order_state.items() if value == "unknown"
                 ]
-                active_ids = [
-                    key for key, value in self._order_state.items() if value == "active"
-                ]
+                active_ids = [key for key, value in self._order_state.items() if value == "active"]
                 terminal_ids = [
                     key for key, value in self._order_state.items() if value == "terminal"
                 ]
@@ -1017,10 +997,10 @@ class CtpRegisteredSimNativeAuthority:
             user_id=identity["user_id"],
             native_return_code=native_return_code,
             error_type=_bounded_reason(error_type) if error_type is not None else None,
-            observed_at_utc=datetime.now(timezone.utc).isoformat(),
+            observed_at_utc=datetime.now(UTC).isoformat(),
         )
         self._dispatch_history.append(evidence)
-        del self._dispatch_history[:-self._history_limit]
+        del self._dispatch_history[: -self._history_limit]
         if known:
             if identity["operation"] == "insert" and identity["order_ref"]:
                 self._remember_order_state(identity["order_ref"], "active")
@@ -1224,9 +1204,7 @@ class CtpRegisteredSimNativeAuthority:
                 ):
                     return
             try:
-                next_state = (
-                    "terminal" if status in _terminal_order_statuses() else "active"
-                )
+                next_state = "terminal" if status in _terminal_order_statuses() else "active"
             except Exception:
                 return
             with self._lock:
@@ -1431,9 +1409,8 @@ class CtpRegisteredSimNativeAuthority:
         *,
         require_trading_ready: bool,
     ) -> None:
-        if (
-            current.read_only_ready is not True
-            or (require_trading_ready and current.trading_ready is not True)
+        if current.read_only_ready is not True or (
+            require_trading_ready and current.trading_ready is not True
         ):
             raise CtpNativeOrderAuthorityError("ctp_native_session_not_ready")
         if expected is None:
@@ -1456,9 +1433,7 @@ class CtpRegisteredSimNativeAuthority:
             return None
         return getter()
 
-    def _gate_snapshot(
-        self, state: Any, key: tuple[str, str]
-    ) -> Mapping[str, Any] | None:
+    def _gate_snapshot(self, state: Any, key: tuple[str, str]) -> Mapping[str, Any] | None:
         if not isinstance(state, Mapping):
             return None
         trader_type = _canonical_trader_client_type()
@@ -1548,7 +1523,7 @@ class CtpRegisteredSimNativeAuthority:
         self._arm_history.append(
             {"instrument": instrument, "exchange_id": exchange, "at_epoch": time.time()}
         )
-        del self._arm_history[:-self._history_limit]
+        del self._arm_history[: -self._history_limit]
 
     def _disarm_locked(self, reason: str) -> dict[str, Any]:
         client = self._client
@@ -1589,15 +1564,12 @@ class CtpRegisteredSimNativeAuthority:
                 except Exception:
                     pass
 
-    def _latch_callback_unknown(
-        self, order_ref: str | None, *, identity_incomplete: bool
-    ) -> None:
+    def _latch_callback_unknown(self, order_ref: str | None, *, identity_incomplete: bool) -> None:
         with self._observation_lock:
             changed = False
             if (
-                (order_ref is None or identity_incomplete)
-                and not self._callback_unknown_identity_incomplete
-            ):
+                order_ref is None or identity_incomplete
+            ) and not self._callback_unknown_identity_incomplete:
                 self._callback_unknown_identity_incomplete = True
                 changed = True
             if order_ref is None and not self._callback_unknown_missing_order_ref:
@@ -1616,12 +1588,9 @@ class CtpRegisteredSimNativeAuthority:
             if not changed:
                 return
             complete = (
-                not self._callback_unknown_overflow
-                and not self._callback_unknown_missing_order_ref
+                not self._callback_unknown_overflow and not self._callback_unknown_missing_order_ref
             )
-            entries = tuple(
-                value for value in self._callback_unknown_orders if type(value) is str
-            )
+            entries = tuple(value for value in self._callback_unknown_orders if type(value) is str)
             self._callback_unknown_projection = CtpCallbackUnknownFacts(
                 entries if complete else None,
                 len(self._callback_unknown_orders) if complete else None,
@@ -1670,8 +1639,7 @@ def _bounded_reason(value: Any) -> str:
     if type(value) is not str or not value or value != value.strip():
         return "ctp_native_gate_revoked"
     safe = "".join(
-        char if char.isascii() and (char.isalnum() or char in "._:-") else "_"
-        for char in value
+        char if char.isascii() and (char.isalnum() or char in "._:-") else "_" for char in value
     )
     return safe[:128] or "ctp_native_gate_revoked"
 
@@ -1695,8 +1663,11 @@ def _callback_text(payload: Any, name: str) -> str:
 def _callback_session_id(payload: Any) -> int | None:
     """CTP SessionID is signed; accept any nonzero 32-bit value."""
     try:
-        value = payload.get("SessionID") if isinstance(payload, Mapping) else getattr(
-            payload, "SessionID")
+        value = (
+            payload.get("SessionID")
+            if isinstance(payload, Mapping)
+            else getattr(payload, "SessionID")
+        )
     except Exception:
         return None
     return parse_ctp_session_id(value)
@@ -1851,9 +1822,7 @@ def _normalize_dispatch_identity(
         raw = value.get(name)
         if raw is not None:
             if type(raw) is not int or raw <= 0:
-                raise CtpNativeOrderAuthorityError(
-                    "ctp_native_dispatch_identity_field_invalid"
-                )
+                raise CtpNativeOrderAuthorityError("ctp_native_dispatch_identity_field_invalid")
             normalized[name] = raw
     if operation == "cancel":
         action_ref = value.get("order_action_ref")

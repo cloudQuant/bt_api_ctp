@@ -1,4 +1,3 @@
-# ruff: noqa: UP045
 """Experimental partial merge of an unverified supplement and SHFE closures.
 
 SupplementCandidate has no coverage or publication fields, so the caller must
@@ -16,7 +15,6 @@ import re
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import date
-from typing import Optional
 
 from bt_api_ctp.calendar_shfe_candidates import (
     ShfeHolidayConversion,
@@ -41,7 +39,7 @@ _REQUIRED_REVIEW = (
 @dataclass(frozen=True)
 class PartialMergeResult:
     status: str
-    supplement: Optional[SupplementCandidate] = None
+    supplement: SupplementCandidate | None = None
     unresolved_nights: tuple[UnresolvedNight, ...] = ()
     reason: str = ""
     verification: str = "UNVERIFIED"

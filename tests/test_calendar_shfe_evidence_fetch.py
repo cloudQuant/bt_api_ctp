@@ -31,7 +31,7 @@ def holiday_html():
         return f"{str(day.year) + '年' if year else ''}{day.month}月{day.day}日（星期{weekdays[day.weekday()]}）"
 
     rows = []
-    for index, (name, month) in enumerate(zip(names, months)):  # noqa: B905 - Python 3.9
+    for index, (name, month) in enumerate(zip(names, months, strict=True)):
         start = date(2026, month, 1 if index == 0 else 15)
         end = date(2026, month, 3 if index == 0 else 16)
         opened = date(2026, month, 5 if index == 0 else 17)

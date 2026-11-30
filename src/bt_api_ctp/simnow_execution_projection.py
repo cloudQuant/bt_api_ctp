@@ -4,6 +4,7 @@ This module has no SDK, account session or execution-authority dependency.
 The caller supplies the unified cancel request constructor; these projections
 do not establish provider provenance or authorize a native write.
 """
+
 from __future__ import annotations
 
 import re
@@ -545,9 +546,11 @@ def project_ctp_simnow_open_orders(result, identity):
     rows = tuple(
         _native_order_identity(row, trading_day=identity.trading_day) for row in native_rows
     )
-    # ``rows`` is built one-for-one from this concrete tuple.  Avoid requiring
-    # the Python 3.10-only ``zip(strict=...)`` in the Python 3.9 provider.
-    open_rows = tuple(row for row, raw in zip(rows, native_rows) if _is_open_native_order(raw))
+    # ``rows`` is built one-for-one from this concrete tuple; ``strict`` turns
+    # any future length divergence into a loud failure instead of truncation.
+    open_rows = tuple(
+        row for row, raw in zip(rows, native_rows, strict=True) if _is_open_native_order(raw)
+    )
     return CtpSimNowQueryResult(False, identity, open_rows)
 
 
