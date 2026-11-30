@@ -870,6 +870,13 @@ def register_ctp_account_session_provider(registry: object) -> None:
     )
 
 
+def _require_utc(value: datetime, name: str) -> None:
+    if type(value) is not datetime:
+        raise TypeError(f"{name} must be a datetime")
+    if value.tzinfo is None or value.utcoffset() != timedelta(0):
+        raise ValueError(f"{name} must be timezone-aware UTC")
+
+
 def _optional_bool(value: Any) -> bool | None:
     return value if type(value) is bool else None
 
