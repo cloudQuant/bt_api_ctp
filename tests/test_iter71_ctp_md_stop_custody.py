@@ -607,17 +607,29 @@ def test_real_callback_wrapper_reentry_defers_stop_until_external_close():
 
 
 def test_trade_stream_still_detaches_borrowed_trader_without_stopping_it():
+    # Model the real borrow path: callbacks are installed through
+    # ``_install_borrowed_trade_callbacks`` (which records the exact binding and
+    # takes the feed -> trader lock order), so ``disconnect`` detaches exactly
+    # what was installed instead of relying on hand-set attributes.
     stream = CtpTradeStream(None)
     stop_calls = []
     trader = SimpleNamespace(
-        on_order=stream._on_order,
-        on_trade=stream._on_trade,
-        on_login=stream._on_login,
-        on_error=stream._on_error,
+        on_order=None,
+        on_trade=None,
+        on_login=None,
+        on_error=None,
+        _query_state_lock=threading.RLock(),
         stop=lambda: stop_calls.append(True),
     )
+    feed = SimpleNamespace(_connect_lock=threading.RLock(), trader_client=trader)
+    stream._request_feed = feed
     stream._trader = trader
     stream._owns_trader = False
+    stream._install_borrowed_trade_callbacks(trader)
+    # Bound methods compare equal (``==``) but are not the same object on each
+    # attribute access; the install path records the exact callback objects.
+    assert trader.on_order == stream._on_order
+    assert trader.on_login == stream._on_login
 
     stream.disconnect()
 

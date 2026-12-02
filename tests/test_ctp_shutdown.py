@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -292,8 +293,11 @@ def _patch_native_factory(
 
 def _startup_spi_fake(spi_factory_name: str) -> object:
     if spi_factory_name == "_TraderSpi":
+        # The real ``_TraderSpi.__init__`` stamps a uuid4 hex source id, and
+        # ``CtpTraderCallbackSourceTagsV2`` validates the id shape at startup;
+        # the fake must model that contract (a bare ``object()`` is rejected).
         return SimpleNamespace(
-            _native_spi_source_id=object(),
+            _native_spi_source_id=uuid4().hex,
             _native_api_generation=None,
             _native_client_epoch=None,
             _native_api_source_id=None,

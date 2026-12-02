@@ -257,6 +257,13 @@ def test_invalid_calendar_day_rejected_by_attempt_key(attempt):
 
 
 def test_zero_registration_generation_remains_unavailable(monkeypatch):
+    """Initial SPI registration generation 0 is a legitimate source (ff01872).
+
+    The generation is captured before the first front connection, so a sealed
+    source whose ``connection_generation`` is 0 must still prepare a cancel;
+    what must be rejected is a *mismatch* between the login identity and the
+    captured query session, not the value 0 itself.
+    """
     from types import SimpleNamespace
 
     provider, trader, native = make_system(monkeypatch)
@@ -269,9 +276,9 @@ def test_zero_registration_generation_remains_unavailable(monkeypatch):
         native_api_generation=tags[4],
         connection_generation=0,
     )
-    with pytest.raises(Exception, match="ctp_prepared_cancel_source_unavailable"):
-        provider.prepare_cancel_order(target(), "SA2701")
-    assert not native.calls
+    prepared = provider.prepare_cancel_order(target(), "SA2701")
+    assert prepared is not None
+    assert native.calls == []  # preparation never writes
 
 
 def test_venue_target_requires_exact_padded_native_id(monkeypatch):
