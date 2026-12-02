@@ -2,10 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    # CTP-Q01-12: development-branch merges get the same gates as releases.
+    branches: [main, master, dev]
     tags: [v*]
   pull_request:
-    branches: [main, master]
+    branches: [main, master, dev]
   workflow_dispatch:
 
 concurrency:
@@ -32,10 +33,12 @@ jobs:
           # runs; collector/cleaner tests need their declared extras.
           pip install "ruff==0.17.6" "mypy==2.3.1" "pytest==9.2.0"
           pip install -e ".[collector,cleaner]"
+      # CTP-Q01-12: tests/ is held to the same read-only lint/format baseline as
+      # src/ (the historical test-lint backlog was cleared in the same change).
       - name: Ruff lint
-        run: ruff check src/ --no-fix --output-format=github
+        run: ruff check src/ tests/ --no-fix --output-format=github
       - name: Ruff format
-        run: ruff format --check src/
+        run: ruff format --check src/ tests/
       # CTP-Q02-10: mypy is reported but NOT yet a hard gate (existing baseline
       # tracked under Q01-12). ``continue-on-error`` keeps the real result visible
       # instead of ``|| true`` turning a failure into a green step.
