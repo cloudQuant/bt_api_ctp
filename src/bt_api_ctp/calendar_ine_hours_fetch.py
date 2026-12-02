@@ -24,14 +24,35 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 if __name__ != "__main__":
-    from bt_api_ctp._calendar_child_supervisor import supervise
+    from bt_api_ctp._calendar_child_supervisor import supervise  # noqa: F401  (re-exported)
+    from bt_api_ctp.calendar_ine_transport import (  # noqa: F401  (re-exported)
+        _CHILD_LIMIT,
+        _CHILD_STATUSES,
+        _PARENT_STATUSES,
+        _decode,
+        _unique_pairs,
+    )
+    from bt_api_ctp.calendar_ine_transport import _run_child as _transport_run_child
     from bt_api_ctp.calendar_shfe_page import MAX_BYTES, PageCandidate, parse_shfe_page
 else:
+    # The child runs this file by path under ``__main__`` and must not import
+    # the package; it only needs the vocabulary used by ``_encode``.
     MAX_BYTES = 1024 * 1024
+    _CHILD_STATUSES = frozenset(
+        {
+            "HTTP_OK",
+            "HTTP_ERROR",
+            "REDIRECT",
+            "TLS_ERROR",
+            "NETWORK_TIMEOUT",
+            "NETWORK_ERROR",
+            "RESPONSE_TOO_LARGE",
+            "EMPTY_RESPONSE",
+        }
+    )
 
 SOURCE = "https://www.ine.cn/services/calenderandholidays/tradinghours/"
 _HOST = "www.ine.cn"
@@ -39,25 +60,6 @@ _PATH = "/services/calenderandholidays/tradinghours/"
 _HOLIDAY_PATH = "/services/calenderandholidays/holiday/"
 _SCHEMA = "bt_api_ctp.ine-hours-raw/1"
 _HOLIDAY_SCHEMA = "bt_api_ctp.ine-holiday-raw/1"
-_CHILD_LIMIT = 2 * 1024 * 1024
-_CHILD_STATUSES = frozenset(
-    {
-        "HTTP_OK",
-        "HTTP_ERROR",
-        "REDIRECT",
-        "TLS_ERROR",
-        "NETWORK_TIMEOUT",
-        "NETWORK_ERROR",
-        "RESPONSE_TOO_LARGE",
-        "EMPTY_RESPONSE",
-    }
-)
-_PARENT_STATUSES = _CHILD_STATUSES | {
-    "CHILD_ERROR",
-    "CHILD_TIMEOUT",
-    "CHILD_CLEANUP_UNCERTAIN",
-    "SUPERVISOR_UNSUPPORTED",
-}
 
 
 @dataclass(frozen=True)
@@ -158,63 +160,18 @@ def _encode(status: str, raw: bytes | None, *, _holiday: bool = False) -> bytes:
     ).encode("ascii")
 
 
-def _unique_pairs(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate field")
-        result[key] = value
-    return result
-
-
-def _decode(data: bytes, max_bytes: int, *, _holiday: bool = False) -> tuple[str, bytes | None]:
-    """Reject child attempts to claim supervisor-only statuses or forge bytes."""
-    try:
-        if type(data) is not bytes or len(data) > _CHILD_LIMIT:
-            raise ValueError("invalid protocol size")
-        item = json.loads(data, object_pairs_hook=_unique_pairs)
-        if type(item) is not dict or set(item) != {"schema", "transport", "sha256", "raw_base64"}:
-            raise ValueError("invalid protocol")
-        status = item["transport"]
-        schema = _HOLIDAY_SCHEMA if _holiday else _SCHEMA
-        if item["schema"] != schema or type(status) is not str or status not in _CHILD_STATUSES:
-            raise ValueError("invalid status")
-        if status != "HTTP_OK":
-            if item["sha256"] is not None or item["raw_base64"] is not None:
-                raise ValueError("invalid failed response")
-            return status, None
-        encoded, digest = item["raw_base64"], item["sha256"]
-        if type(encoded) is not str or len(encoded) > 4 * ((max_bytes + 2) // 3):
-            raise ValueError("invalid encoded bytes")
-        raw = base64.b64decode(encoded, validate=True)
-        if (
-            not raw
-            or len(raw) > max_bytes
-            or base64.b64encode(raw).decode("ascii") != encoded
-            or type(digest) is not str
-            or hashlib.sha256(raw).hexdigest() != digest
-        ):
-            raise ValueError("invalid raw digest")
-        return status, raw
-    except Exception:
-        return "CHILD_ERROR", None
-
-
 def _run_child(connect_timeout, read_timeout, total_timeout, max_bytes, *, _holiday=False):
-    command = [
-        sys.executable,
-        str(Path(__file__).absolute()),
-        "--child-holiday" if _holiday else "--child",
-        str(connect_timeout),
-        str(read_timeout),
-        str(max_bytes),
-    ]
-    return supervise(
-        command,
+    # Kept in this module on purpose: ``collect_ine_hours`` and
+    # ``collect_ine_holiday`` decide the transport assurance by *identity*
+    # (``runner is _run_child`` / ``runner is _run_holiday_child``), and the
+    # launched script must be this file (its ``__main__`` branch is the child).
+    return _transport_run_child(
+        connect_timeout,
+        read_timeout,
         total_timeout,
-        _CHILD_LIMIT,
-        lambda output: _decode(output, max_bytes, _holiday=_holiday),
-        oversize="CHILD_ERROR",
+        max_bytes,
+        _holiday=_holiday,
+        _script=__file__,
     )
 
 
