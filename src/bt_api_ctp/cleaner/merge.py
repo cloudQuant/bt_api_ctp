@@ -2,8 +2,10 @@
 
 The dedup rule is deliberately the collector's own: same key
 ``(action_day, update_time, update_millisec)``, newest ``local_receive_time``
-wins.  Reusing ``collector.sink``'s primitives keeps one definition of
-"duplicate" across collection and cleaning instead of two that slowly diverge.
+wins.  Both this module and ``collector.sink`` take that rule from the shared
+``bt_api_ctp._tick_storage`` layer, so there is one definition of "duplicate"
+across collection and cleaning instead of two that slowly diverge -- and the
+cleaning pipeline no longer reaches into the collector's private helpers.
 
 A remote file can in principle carry a different schema (an older collector
 build); rows are aligned to the fixed tick schema by column *name* so a missing
@@ -20,7 +22,7 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from bt_api_ctp.collector.sink import TICK_ARROW_SCHEMA, _dedup_sort, _write_atomically
+from bt_api_ctp._tick_storage import TICK_ARROW_SCHEMA, _dedup_sort, _write_atomically
 
 _logger = logging.getLogger(__name__)
 

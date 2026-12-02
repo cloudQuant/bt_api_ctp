@@ -28,6 +28,20 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+# CTP-Q02-06: schema, dedup and atomic-write primitives now live in the shared
+# ``bt_api_ctp._tick_storage`` module.  ``_BOOK_COLUMNS`` and ``_time_key`` are
+# re-exported (``as`` form) purely for backward compatibility with the old
+# ``collector.sink`` import path; every name below is the *same object* as in
+# ``bt_api_ctp._tick_storage``.
+from bt_api_ctp._tick_storage import _BOOK_COLUMNS as _BOOK_COLUMNS
+from bt_api_ctp._tick_storage import (
+    _LEVEL_COUNT,
+    _QUOTE_COLUMNS,
+    TICK_ARROW_SCHEMA,
+    _dedup_sort,
+    _write_atomically,
+)
+from bt_api_ctp._tick_storage import _time_key as _time_key
 from bt_api_ctp.collector.protocols import TickRecord
 from bt_api_ctp.collector.schedule import (
     TradingCalendar,
@@ -47,8 +61,6 @@ except ImportError:  # pragma: no cover
     msvcrt = None  # type: ignore[assignment]
 
 _logger = logging.getLogger(__name__)
-
-_LEVEL_COUNT = 5
 
 #: Staging tree, deliberately outside the trading-day directories so the data
 #: tree only ever contains final files.
@@ -77,57 +89,6 @@ _MIN_INTERVALS_FOR_ADAPTIVE_GAP = 5
 #: instruments do not produce noise from small numbers.
 _VOLUME_JUMP_FACTOR = 10.0
 _MIN_VOLUME_JUMP = 50.0
-
-_QUOTE_COLUMNS: tuple[tuple[str, pa.DataType], ...] = (
-    ("last_price", pa.float64()),
-    ("pre_settlement", pa.float64()),
-    ("pre_close", pa.float64()),
-    ("pre_open_interest", pa.float64()),
-    ("open_price", pa.float64()),
-    ("highest_price", pa.float64()),
-    ("lowest_price", pa.float64()),
-    ("volume", pa.int64()),
-    ("turnover", pa.float64()),
-    ("open_interest", pa.float64()),
-    ("close_price", pa.float64()),
-    ("settlement_price", pa.float64()),
-    ("upper_limit", pa.float64()),
-    ("lower_limit", pa.float64()),
-    ("pre_delta", pa.float64()),
-    ("curr_delta", pa.float64()),
-    ("average_price", pa.float64()),
-    ("banding_upper_price", pa.float64()),
-    ("banding_lower_price", pa.float64()),
-)
-
-_BOOK_COLUMNS: tuple[tuple[str, pa.DataType], ...] = (
-    ("bid_price", pa.float64()),
-    ("bid_volume", pa.int64()),
-    ("ask_price", pa.float64()),
-    ("ask_volume", pa.int64()),
-)
-
-
-def _build_schema() -> pa.Schema:
-    fields = [
-        pa.field("trading_day", pa.string()),
-        pa.field("action_day", pa.string()),
-        pa.field("update_time", pa.string()),
-        pa.field("update_millisec", pa.int32()),
-        pa.field("local_receive_time", pa.int64()),
-        pa.field("exchange_id", pa.string()),
-        pa.field("instrument_id", pa.string()),
-        pa.field("exchange_inst_id", pa.string()),
-    ]
-    fields.extend(pa.field(name, dtype) for name, dtype in _QUOTE_COLUMNS)
-    for prefix, dtype in _BOOK_COLUMNS:
-        for level in range(1, _LEVEL_COUNT + 1):
-            fields.append(pa.field(f"{prefix}_{level}", dtype))
-    return pa.schema(fields)
-
-
-#: Fixed on-disk schema (NFR-5).  Column order never changes across runs.
-TICK_ARROW_SCHEMA = _build_schema()
 
 
 @dataclass
@@ -183,10 +144,6 @@ class SinkReport:
 
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
-
-
-def _time_key(row: dict[str, Any]) -> tuple[str, str, int]:
-    return (row["action_day"] or "", row["update_time"] or "", int(row["update_millisec"] or 0))
 
 
 def _stamp(row: dict[str, Any]) -> str:
@@ -265,41 +222,10 @@ def _to_row(tick: TickRecord) -> dict[str, Any]:
     return row
 
 
-def _dedup_sort(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Collapse duplicate (action_day, update_time, update_millisec) keys.
-
-    CTP may re-push a snapshot after a reconnect, so the newest local
-    receive wins for an identical time key.
-    """
-    latest: dict[tuple[str, str, int], dict[str, Any]] = {}
-    for row in rows:
-        key = _time_key(row)
-        current = latest.get(key)
-        if current is None or int(row["local_receive_time"] or 0) >= int(
-            current["local_receive_time"] or 0
-        ):
-            latest[key] = row
-    return sorted(latest.values(), key=_time_key)
-
-
 def _read_existing(path: Path) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     return pq.read_table(path).to_pylist()
-
-
-def _write_atomically(path: Path, rows: list[dict[str, Any]]) -> None:
-    table = pa.Table.from_pylist(rows, schema=TICK_ARROW_SCHEMA)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Unique temp name: two processes writing the same instrument must never
-    # fight over one scratch file.
-    tmp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-    try:
-        pq.write_table(table, tmp_path)
-        os.replace(tmp_path, path)
-    finally:
-        if tmp_path.exists():
-            tmp_path.unlink(missing_ok=True)
 
 
 def _quarantine(path: Path) -> None:
