@@ -118,7 +118,12 @@ include-package-data = false
 [tool.cibuildwheel]
 build = "cp311-* cp312-* cp313-* cp314-*"
 skip = "*-musllinux_* *-manylinux_i686 *-win32 *-win_arm64 pp* cp3??t-*"
-test-command = "python -c \"from bt_api_ctp.ctp._ctp_base import is_ctp_native_loaded, get_ctp_import_error; assert is_ctp_native_loaded(), get_ctp_import_error()\""
+# CTP-Q01-13 / Q02-09: every built wheel is installed into a fresh environment and
+# verified against the frozen contract (import location, version, all entry
+# points, resources, native extension from the distribution, offline smoke).
+# The verifier runs with ``-s`` from the project dir but imports only the
+# installed package; it never touches src/ or tests/.
+test-command = "python -s \"{project}/tools/verify_installed_package.py\" --contract \"{project}/tools/installed_package_contract.json\""
 
 [tool.ruff]
 src = ["src"]

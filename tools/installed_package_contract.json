@@ -1,0 +1,128 @@
+{
+  "__doc__": "Frozen entry-point expectations for bt_api_ctp (CTP-Q01-13 / Q02-09). Hand-maintained from pyproject.toml; the installed-package verifier compares the candidate wheel's metadata against THIS file, never against itself. Edit only together with a deliberate pyproject change.",
+  "distribution": "bt_api_ctp",
+  "entry_points": {
+    "bt_api.account_risk_source_policies": {
+      "CTP": "bt_api_ctp.account_risk_source_policy:account_risk_source_policy"
+    },
+    "bt_api.account_session_providers": {
+      "CTP___FUTURE": "bt_api_ctp.store_account_session:register_ctp_account_session_provider"
+    },
+    "bt_api.direct_write_providers": {
+      "CTP___FUTURE": "bt_api_ctp.direct_write_provider:create_ctp_direct_write_provider"
+    },
+    "bt_api.execution_configuration_policies": {
+      "CTP___FUTURE": "bt_api_base.execution_configuration_policy:legacy_execution_configuration_policy"
+    },
+    "bt_api.execution_economics_providers": {
+      "CTP___FUTURE": "bt_api_ctp.execution_economics_registration:register_ctp_execution_economics_provider"
+    },
+    "bt_api.execution_ledger_identity_policies": {
+      "CTP": "bt_api_base.execution_ledger_identity_policy:legacy_ledger_policy"
+    },
+    "bt_api.execution_rules_providers": {
+      "CTP___FUTURE": "bt_api_ctp.order_rules_provider:register_ctp_order_rules_provider"
+    },
+    "bt_api.execution_rules_snapshot_providers": {
+      "CTP___FUTURE": "bt_api_ctp.execution_rules_registration:register_ctp_execution_rules_snapshot_provider"
+    },
+    "bt_api.fee_projections": {
+      "CTP___FUTURE": "bt_api_base.fee_projection:legacy_fee_projection"
+    },
+    "bt_api.futures_eod_ranking_providers": {
+      "CTP___FUTURE": "bt_api_ctp.futures_eod_ranking_registration:register_ctp_eod_ranking_provider"
+    },
+    "bt_api.futures_expected_calendar_providers": {
+      "CTP___FUTURE": "bt_api_ctp.futures_expected_calendar_provider:register_ctp_futures_expected_calendar_provider"
+    },
+    "bt_api.instrument_rules_projections": {
+      "CTP___FUTURE": "bt_api_ctp.instrument_rules_projection:project_instrument_rules"
+    },
+    "bt_api.legacy_quote_v2_projectors": {
+      "CTP___FUTURE": "bt_api_ctp.quote_v2_projection:build_quote_v2_projector"
+    },
+    "bt_api.market_session_providers": {
+      "CTP___FUTURE": "bt_api_ctp.market_session_registration:register_ctp_market_session_provider"
+    },
+    "bt_api.market_stream_providers": {
+      "CTP___FUTURE": "bt_api_ctp.market_stream_provider:register_ctp_market_stream_provider"
+    },
+    "bt_api.market_tick_providers": {
+      "CTP___FUTURE": "bt_api_ctp.market_tick_registration:register_ctp_market_tick_provider"
+    },
+    "bt_api.normalization_policies": {
+      "CTP___FUTURE": "bt_api_ctp.normalization_policy:normalization_policy"
+    },
+    "bt_api.order_identity_projections": {
+      "CTP___FUTURE": "bt_api_ctp.order_identity_projection:project_order_identity"
+    },
+    "bt_api.order_position_evidence_providers": {
+      "CTP___FUTURE": "bt_api_ctp.order_position_evidence_provider:register_ctp_order_position_evidence_provider"
+    },
+    "bt_api.order_quantity_unit_validators": {
+      "CTP___FUTURE": "bt_api_ctp.order_quantity_units:validate_order_quantity_units"
+    },
+    "bt_api.order_request_projections": {
+      "CTP___FUTURE": "bt_api_ctp.order_request_mapping:map_order_request"
+    },
+    "bt_api.order_side_projections": {
+      "CTP___FUTURE": "bt_api_ctp.order_side_projection:order_side_candidates"
+    },
+    "bt_api.plugins": {
+      "ctp": "bt_api_ctp.plugin:register_plugin"
+    },
+    "bt_api.provider_configurations": {
+      "CTP___FUTURE": "bt_api_ctp.simnow_route_configuration:register_ctp_provider_configuration"
+    },
+    "bt_api.query_providers": {
+      "CTP___FUTURE": "bt_api_ctp.query_registration:register_ctp_query_provider"
+    },
+    "bt_api.risk_dispatch_evidence": {
+      "ctp": "bt_api_ctp.risk_dispatch_binding:ctp_risk_dispatch_evidence_profile"
+    },
+    "bt_api.service_instrument_metadata_parsers": {
+      "CTP___FUTURE": "bt_api_ctp.service_instrument_metadata:build_service_instrument_metadata_parser"
+    },
+    "bt_api.service_observation_instrument_resolvers": {
+      "CTP___FUTURE": "bt_api_ctp.service_observation_instrument:resolve_service_observation_instrument"
+    },
+    "bt_api.trading_session_providers": {
+      "CTP___FUTURE": "bt_api_ctp.trading_session_schedule:create_ctp_trading_session_schedule"
+    },
+    "bt_api.typed_order_providers": {
+      "CTP___FUTURE": "bt_api_ctp.order_provider:register_ctp_typed_order_provider"
+    }
+  },
+  "public_all": [
+    "COMMISSION_REQUEST_FILTER_FIELDS",
+    "CtpNativeQueryCertificate",
+    "CtpNativeQueryCertificateBuilder",
+    "CtpNativeQueryCertificateError",
+    "CtpOrderActionEvidence",
+    "QUERY_METHODS",
+    "QUERY_REQUEST_TYPES",
+    "REQUIRED_QUERY_FAMILIES",
+    "RegisteredSimCancelTarget",
+    "RegisteredSimDispatchEvidence",
+    "RegisteredSimOrderIdentityQueryReceipt",
+    "RegisteredSimRouteEligibility",
+    "RegisteredSimSessionIdentityError",
+    "RegisteredSimUnknownRetirement",
+    "TERMINAL_ORDER_STATUSES",
+    "QueryResult",
+    "expected_session",
+    "gate_state_snapshot",
+    "get_ctp_native_diagnostics",
+    "is_ctp_native_loaded",
+    "normalize_ctp_instrument",
+    "session_identity",
+    "session_matches"
+  ],
+  "resources": ["configs/ctp.yaml"],
+  "extras": {
+    "collector": ["pyarrow", "PyYAML"],
+    "cleaner": ["pyarrow", "PyYAML", "paramiko"],
+    "calendar-akshare": ["akshare", "pandas", "html5lib"],
+    "managed_execution": ["bt_api_execution"]
+  }
+}
