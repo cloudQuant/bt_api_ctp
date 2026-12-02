@@ -29,6 +29,16 @@ from bt_api_base.market_protocol import (
 )
 from bt_api_base.market_recovery_observation import RecoveryObservationMember
 
+# CTP-Q02-04: the immutable-snapshot signatures moved to
+# ``bt_api_ctp._market_recovery_checks``; the same objects (and the member
+# bound) are bound here under the old names.  The recovery state machine,
+# owner thread and handle custody remain in this module.
+from bt_api_ctp._market_recovery_checks import (
+    _MAX_RECOVERY_SNAPSHOT_MEMBERS,
+    _md_identity_signature,
+    _recovery_member_signature,
+    _recovery_scope_signature,
+)
 from bt_api_ctp.ctp.client import CtpNativeStopReceipt
 from bt_api_ctp.feeds.live_ctp_feed import (
     ConnectionState,
@@ -52,7 +62,6 @@ MAX_CTP_PARKED_SYMBOLS = 1_024
 MAX_CTP_QUOTE_EVENT_BYTES = 256 * 1024
 MAX_CTP_CONNECT_TIMEOUT_SECONDS = 300.0
 MAX_CTP_STOP_TIMEOUT_SECONDS = 30.0
-_MAX_RECOVERY_SNAPSHOT_MEMBERS = 1024
 _RECOVERY_MEMBER_SNAPSHOT_SEAL = object()
 
 _logger = logging.getLogger(__name__)
@@ -312,72 +321,6 @@ class _RecoveryMemberIssuance:
     scope_values: tuple
     revision: int
     states: tuple
-
-
-def _md_identity_signature(identity: MdIdentityObservation) -> tuple:
-    """Freeze all native login observation fields independently of its object."""
-    if type(identity) is not MdIdentityObservation:
-        raise ValueError("invalid MD identity")
-    values = (
-        identity.front,
-        identity.broker_id,
-        identity.user_id,
-        identity.connection_generation,
-        identity.request_id,
-        identity.trading_day,
-        identity.authenticated,
-    )
-    MdIdentityObservation(*values)
-    return tuple((type(value), value) for value in values)
-
-
-def _recovery_scope_signature(scope: CtpQuoteClockSourceScope) -> tuple:
-    """Freeze the public source identity without copying private capabilities."""
-    if type(scope) is not CtpQuoteClockSourceScope:
-        raise ValueError("invalid MD source scope")
-    values = (
-        scope.source,
-        scope.clock_domain_id,
-        scope.clock_source_session_id,
-        scope.clock_source,
-        scope.connection_generation,
-    )
-    if any(type(value) is not str for value in values[:4]) or type(values[4]) is not int:
-        raise ValueError("invalid MD source scope")
-    return values
-
-
-def _recovery_member_signature(members: tuple) -> tuple:
-    """Copy and validate every member dimension into immutable builtins."""
-    if type(members) is not tuple or not 1 <= len(members) <= _MAX_RECOVERY_SNAPSHOT_MEMBERS:
-        raise ValueError("invalid recovery members")
-    result = []
-    for member in members:
-        if (
-            type(member) is not RecoveryObservationMember
-            or type(member.key) is not MarketSubscriptionKey
-        ):
-            raise ValueError("invalid recovery member")
-        key = MarketSubscriptionKey.from_dict(member.key.to_dict())
-        RecoveryObservationMember(key, member.generation)
-        instrument = key.instrument
-        result.append(
-            (
-                key.source_ref,
-                key.entitlement_ref,
-                instrument.provider,
-                instrument.venue,
-                instrument.environment,
-                instrument.product_type,
-                instrument.instrument_id,
-                instrument.native_symbol,
-                key.channel,
-                key.depth,
-                key.timeframe,
-                member.generation,
-            )
-        )
-    return tuple(result)
 
 
 @dataclass
