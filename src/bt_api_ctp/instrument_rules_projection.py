@@ -6,8 +6,12 @@ def project_instrument_rules(row, *, pick, normalized_error):
     filters = {
         item.get("filterType"): item for item in row.get("filters", []) if isinstance(item, dict)
     }
-    lot = filters.get("LOT_SIZE") or filters.get("MARKET_LOT_SIZE") or {}
-    price_filter = filters.get("PRICE_FILTER") or {}
+    # CTP-Q02: ``LOT_SIZE``/``PRICE_FILTER`` were once parsed here (``lot`` /
+    # ``price_filter``) but never read; the rule fields below come from the row
+    # itself.  Only ``MIN_NOTIONAL``/``NOTIONAL`` is consulted, as the fallback
+    # for ``min_notional``.  Mapping the lot/price filters onto
+    # ``quantity_step``/``min_quantity``/``price_tick`` would be a behaviour
+    # change and is tracked separately (Q01), not a cleanup.
     notional_filter = filters.get("MIN_NOTIONAL") or filters.get("NOTIONAL") or {}
     if row.get("metadata_complete") is not True or row.get("evidence_complete") is not True:
         raise NormalizedApiError("get_instrument_spec", "ctp_metadata_incomplete")

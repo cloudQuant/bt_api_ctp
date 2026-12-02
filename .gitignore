@@ -208,5 +208,8 @@ marimo/_static/
 marimo/_lsp/
 __marimo__/
 
+# macOS Finder metadata (CTP-Q02: three tracked copies were removed from the index)
+.DS_Store
+
 # Codex scratch
 .codex-tmp/
