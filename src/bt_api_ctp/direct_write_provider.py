@@ -215,9 +215,14 @@ def _project_position_rows(
     """Aggregate native position rows into neutral facts per symbol/venue/side.
 
     Zero rows are skipped.  The second value names rows that could not be
-    projected although they may hold a position (unknown ``PosiDirection`` or
-    unreadable ``Position``); both readers block on them, so such a row can
-    never make an account or instrument look flat.
+    projected although they may hold a position: unknown ``PosiDirection``,
+    unreadable ``Position``, a negative ``Position`` (CTP never reports one,
+    so the row cannot be trusted), or a missing ``InstrumentID`` together
+    with a non-zero or unreadable quantity (the row could be the account's or
+    the target's position).  Both readers block on these, so such a row can
+    never make an account or instrument look flat (CTP-Q01-02).  A row with
+    no instrument *and* a readable zero quantity cannot hide a position and
+    is skipped.
     """
     totals: dict[tuple[str, str, str], list[float]] = {}
     anomalies: list[str] = []
@@ -227,10 +232,17 @@ def _project_position_rows(
         side = _POSI_DIRECTION.get(_text(_row_value(row, "PosiDirection")))
         raw_quantity = _float_or_none(_row_value(row, "Position"))
         quantity = raw_quantity or 0.0
-        if not symbol or side is None or quantity <= 0:
-            if symbol and raw_quantity is None:
+        if not symbol:
+            if raw_quantity is None or quantity != 0:
+                anomalies.append("position_row_instrument_missing")
+            continue
+        if raw_quantity is not None and quantity < 0:
+            anomalies.append("position_row_quantity_negative")
+            continue
+        if side is None or quantity <= 0:
+            if raw_quantity is None:
                 anomalies.append("position_row_quantity_unreadable")
-            elif symbol and side is None and quantity > 0:
+            elif side is None and quantity > 0:
                 anomalies.append("position_row_direction_unknown")
             continue
         today = _float_or_none(_row_value(row, "TodayPosition"))
@@ -3453,9 +3465,20 @@ class CtpDirectWriteProvider:
                 for row in result.records:
                     row_symbol = _text(_row_value(row, "InstrumentID"))
                     row_venue = _text(_row_value(row, "ExchangeID"))
+                    if not row_symbol:
+                        # A row without an instrument cannot be attributed to
+                        # another instrument either: if it carries a quantity
+                        # (or an unreadable one) it may be the target's
+                        # position and must block (CTP-Q01-02) instead of being
+                        # dropped as foreign.  A readable zero cannot hide a
+                        # position and is skipped.
+                        quantity = _float_or_none(_row_value(row, "Position"))
+                        if quantity is None or quantity != 0:
+                            blockers.append("position_row_instrument_missing")
+                        continue
                     if row_symbol != symbol:
                         dropped += 1
-                        dropped_names.add(row_symbol or "<missing>")
+                        dropped_names.add(row_symbol)
                         continue
                     if venue is not None and row_venue != venue:
                         if not row_venue:
