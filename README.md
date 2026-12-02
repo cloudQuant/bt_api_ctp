@@ -179,9 +179,13 @@ The working-tree isolated SimNow trader probe resides in `bt_api_ctp.simnow_prob
 pip install bt_api_ctp
 ```
 
-For explicit AKShare calendar capture, install `bt_api_ctp[calendar-akshare]`.
-The current collector requires AKShare 1.18.64. Mock calendars do not need this
-extra, and installing it does not verify real data or its source.
+Optional extras match the package's direct imports: `pip install 'bt_api_ctp[collector]'`
+for tick collection (pyarrow, PyYAML), `pip install 'bt_api_ctp[cleaner]'` for the
+cleaner (adds paramiko for the SFTP pull backend), and
+`pip install 'bt_api_ctp[calendar-akshare]'` for explicit AKShare calendar capture
+(AKShare 1.18.64). The collector itself reads calendars from a local file or the
+built-in rules and does not need AKShare; installing an extra does not verify real
+data or its source.
 
 Or install from source:
 
@@ -293,7 +297,8 @@ Live order execution is managed through `ServiceExecutionSession` / service-v2 a
 ### Requirements
 
 - Python 3.11+
-- bt_api_base >= 0.15
+- bt_api_base >= 0.16.0.dev63, < 1.0 (declared in `pyproject.toml`)
+- Optional extras: `collector` (pyarrow, PyYAML), `cleaner` (adds paramiko for the SFTP backend), `calendar-akshare`, `managed_execution`
 
 ### Architecture
 
@@ -312,7 +317,10 @@ bt_api_ctp/
 
 ### License
 
-MIT License - see [LICENSE](LICENSE) for details.
+The package metadata declares the MIT license (`license = {text = "MIT"}` in
+`pyproject.toml`). A repository-level `LICENSE` file and the third-party notice
+for the vendored CTP runtime are not yet included in the repository; their
+addition is tracked under the release-gate work (CTP-Q01-14).
 
 ### Support
 
@@ -376,6 +384,8 @@ git clone https://github.com/cloudQuant/bt_api_ctp
 cd bt_api_ctp
 pip install -e .
 ```
+
+可选安装组与包的直接导入一致：`pip install 'bt_api_ctp[collector]'` 用于行情采集（pyarrow、PyYAML），`pip install 'bt_api_ctp[cleaner]'` 用于清洗（在采集依赖之上增加 paramiko 以支持 SFTP 拉取后端），`pip install 'bt_api_ctp[calendar-akshare]'` 用于显式 AKShare 日历抓取（AKShare 1.18.64）。采集器本身从本地文件或内置规则读取日历，不需要 AKShare；安装某个 extra 不代表已验证真实数据或其来源。
 
 ### 快速开始
 
@@ -477,7 +487,8 @@ df = pq.read_table("20260916/SHFE/rb2701.parquet").to_pandas()
 ### 系统要求
 
 - Python 3.11+
-- bt_api_base >= 0.15
+- bt_api_base >= 0.16.0.dev63, < 1.0（以 `pyproject.toml` 声明为准）
+- 可选安装组：`collector`（pyarrow、PyYAML）、`cleaner`（在 collector 基础上增加 paramiko 以支持 SFTP 后端）、`calendar-akshare`、`managed_execution`
 
 ### 架构
 
@@ -496,7 +507,9 @@ bt_api_ctp/
 
 ### 许可证
 
-MIT 许可证 - 详见 [LICENSE](LICENSE)。
+包元数据声明为 MIT 许可证（`pyproject.toml` 中 `license = {text = "MIT"}`）。仓库目前尚未包含
+仓库级 `LICENSE` 文件，也未包含所内置 CTP 运行库的第三方声明；补全工作归入发布门禁
+（CTP-Q01-14）跟踪。
 
 ### 技术支持
 

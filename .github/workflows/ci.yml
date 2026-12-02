@@ -28,13 +28,20 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e .
-          pip install ruff mypy pytest
+          # CTP-Q02-10: pin the quality tools so a baseline is comparable across
+          # runs; collector/cleaner tests need their declared extras.
+          pip install "ruff==0.17.6" "mypy==2.3.1" "pytest==9.2.0"
+          pip install -e ".[collector,cleaner]"
       - name: Ruff lint
-        run: ruff check src/ --output-format=github
+        run: ruff check src/ --no-fix --output-format=github
       - name: Ruff format
         run: ruff format --check src/
-      - name: MyPy
-        run: mypy src/ --ignore-missing-imports || true
+      # CTP-Q02-10: mypy is reported but NOT yet a hard gate (existing baseline
+      # tracked under Q01-12). ``continue-on-error`` keeps the real result visible
+      # instead of ``|| true`` turning a failure into a green step.
+      - name: MyPy (advisory, not a gate)
+        continue-on-error: true
+        run: mypy src/ --ignore-missing-imports
 
   test:
     name: Test (${{ matrix.os }}, Python ${{ matrix.python-version }})
@@ -55,10 +62,10 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -e .
-          pip install pytest
+          pip install -e ".[collector,cleaner]"
+          pip install "pytest==9.2.0"
       - name: Run tests
-        run: python -m pytest tests/ -v --tb=short
+        run: python -m pytest tests/ -v --tb=short -p no:cacheprovider
 
   build:
     name: Build

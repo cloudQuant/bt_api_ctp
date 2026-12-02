@@ -42,6 +42,11 @@ from bt_api_base.query_protocol import (
     QuerySnapshotLease,
 )
 
+# ``_scope_for_client`` lives in the native query certificate module (it was
+# re-exported through ``bt_api_ctp.query`` until that re-export was dropped,
+# which made the ``bt_api.order_position_evidence_providers`` entry point fail
+# to import; CTP-Q02-01 baseline fix, no behaviour change).
+from bt_api_ctp.containers.ctp.ctp_native_query_certificate import _scope_for_client
 from bt_api_ctp.execution_economics_registration import (
     CtpExecutionEconomicsEvidence,
     CtpExecutionRulesSnapshotEvidence,
@@ -58,7 +63,6 @@ from bt_api_ctp.query import (
     QueryResult,
     _query_records_digest,
     _QuerySource,
-    _scope_for_client,
 )
 from bt_api_ctp.registered_sim_session import (
     CtpQuerySessionBinding,
