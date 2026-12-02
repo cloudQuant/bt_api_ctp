@@ -179,6 +179,10 @@ class _PreparedPlaceTicket:
 
 
 _ACTIVE_ORDER_STATUS = frozenset({"1", "3", "a", "b", "c"})
+#: Every OrderStatus value CTP defines (THOST_FTDC_OST_*): the active
+#: set above plus the four terminal states (0/2/4/5).  Anything else is a row
+#: whose state cannot be interpreted (CTP-Q01-03).
+_KNOWN_ORDER_STATUS = _ACTIVE_ORDER_STATUS | frozenset({"0", "2", "4", "5"})
 
 
 def _row_value(row: Any, name: str) -> Any:
@@ -3343,19 +3347,38 @@ class CtpDirectWriteProvider:
             result = self._feed.query_orders_result(timeout=timeout)
             if _complete(result, "orders"):
                 working, everything = [], []
+                # Both sections are complete until a row proves otherwise
+                # (CTP-Q01-03).  A row that cannot be projected, or whose
+                # CTP status is not one of the eight known values, may be an
+                # active order; it must never be skipped as "not active".
+                active_complete = True
+                all_complete = True
                 for index, row in enumerate(result.records):
                     event = project_ctp_execution_event(
                         "order", _row_mapping(row), sequence=index + 1
                     )
+                    status = _text(_row_value(row, "OrderStatus"))
+                    status_known = status in _KNOWN_ORDER_STATUS
                     if event is None:
+                        if not _text(_row_value(row, "InstrumentID")):
+                            blockers.append("orders_order_row_instrument_missing")
+                        else:
+                            blockers.append("orders_order_row_unprojectable")
+                        all_complete = False
+                        active_complete = False
                         continue
                     everything.append(event)
-                    if _text(_row_value(row, "OrderStatus")) in _ACTIVE_ORDER_STATUS:
+                    if not status_known:
+                        blockers.append("orders_order_row_status_unknown")
+                        # The row projects, so the all-orders list stays
+                        # complete, but "no active orders" cannot be claimed.
+                        active_complete = False
+                    if status in _ACTIVE_ORDER_STATUS:
                         working.append(event)
                 if active_orders:
-                    order_facts = tuple(working)
+                    order_facts = tuple(working) if active_complete else None
                 if all_orders:
-                    every_order = tuple(everything)
+                    every_order = tuple(everything) if all_complete else None
         trade_facts: tuple[DirectExecutionEvent, ...] | None = None
         if trades:
             result = self._feed.query_trades_result(timeout=timeout)
