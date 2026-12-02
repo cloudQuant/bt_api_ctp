@@ -142,6 +142,9 @@ def test_close_settles_stopping_without_worker_and_after_stop_timeout(
     monkeypatch.setattr(live_ctp_feed.ctp_client, "MdClient", make_client)
 
     # Case 1: _begin_source_recovery ran, close() called before _drive_source_recovery launched stop_worker.
+    # CTP-Q01-04: the owner no longer calls stop_and_wait itself; it hands the
+    # bounded observation to a worker and returns "not closed" at once. The
+    # worker's confirmed receipt lets the next close() finish.
     provider = CtpQuoteV2MarketProvider(
         stream_factory=_stream_factory,
         source_ref=_SOURCE_REF,
@@ -156,8 +159,11 @@ def test_close_settles_stopping_without_worker_and_after_stop_timeout(
     provider._begin_source_recovery(provider._stream)
     recovery = provider._source_recovery
     assert recovery is not None and recovery.state == "stopping" and recovery.stop_worker is None
+    assert provider.close() is False
+    assert recovery.stop_worker is not None
+    assert recovery.stop_done.wait(timeout=2.0) is True
+    assert old_client.stop_wait_calls >= 1 and old_client.native_stop_requests == 1
     assert provider.close() is True
-    assert old_client.stop_wait_calls == 1
     assert len(created) == 1
 
     # Case 2: stop_worker timed out -> incomplete close stays False, later confirmed receipt closes True.
@@ -171,9 +177,7 @@ def test_close_settles_stopping_without_worker_and_after_stop_timeout(
     handle2 = provider2.subscribe(_key(), generation="hub-g2")
     old_client2 = created[-1]
     gen2 = old_client2.connection_generation
-    old_client2.stop_receipts.extend(
-        [_incomplete_receipt(gen2)] * 20
-    )
+    old_client2.stop_receipts.extend([_incomplete_receipt(gen2)] * 20)
     old_client2.emit_disconnect()
     assert provider2.poll(handle2, limit=1) == ()
     recovery2 = provider2._source_recovery
@@ -191,8 +195,12 @@ def test_close_settles_stopping_without_worker_and_after_stop_timeout(
     old_client2.stop_receipts.append(_complete_receipt(gen2))
     assert provider2.close() is False
 
-    # Clear injected contract error: now confirmed receipt closes cleanly.
+    # Clear injected contract error: a confirmed receipt is picked up by a
+    # fresh close()-driven worker, and the following close() finishes.
     recovery2.stop_error = None
+    assert provider2.close() is False
+    assert recovery2.stop_done.wait(timeout=2.0) is True
+    assert recovery2.stop_receipt.complete is True
     assert provider2.close() is True
     assert len(created) == 2
 

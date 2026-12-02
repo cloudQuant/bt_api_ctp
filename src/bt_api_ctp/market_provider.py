@@ -391,6 +391,9 @@ class _SourceRecovery:
     stop_receipt: CtpNativeStopReceipt | None = None
     stop_error: BaseException | None = None
     stop_timed_out: bool = False
+    # Budget (seconds) a close()-driven stop observation may run for; set by
+    # the owner from ``stop_timeout_seconds`` right before it starts one.
+    close_stop_budget: float = 0.0
     reconnect_worker: threading.Thread | None = None
     reconnect_done: threading.Event = dataclass_field(default_factory=threading.Event)
     reconnect_succeeded: bool | None = None
@@ -1067,6 +1070,7 @@ class CtpQuoteV2MarketProvider:
         """
         if recovery.stream is not self._stream:
             return False
+        recovery.close_stop_budget = self._stop_timeout_seconds
         worker = recovery.stop_worker
         reconnect_worker = recovery.reconnect_worker
         if reconnect_worker is not None:
@@ -1094,31 +1098,101 @@ class CtpQuoteV2MarketProvider:
         stop_and_wait = getattr(recovery.old_client, "stop_and_wait", None)
         if not callable(stop_and_wait):
             return False
+        # CTP-Q01-04: the owner never calls ``stop_and_wait`` with a blocking
+        # budget itself.  When no stop worker has ever run (or a prior one
+        # timed out), hand the bounded observation to a worker and return
+        # "not closed" right away; the recovery keeps the exact old client
+        # and generation, and a later close() consumes the worker's receipt.
+        self._start_recovery_stop_worker_for_close(recovery)
+        return False
+
+    @staticmethod
+    def _start_recovery_stop_worker_for_close(recovery: _SourceRecovery) -> bool:
+        """Start (or reuse) a worker that observes the old client's stop within
+        the provider's stop budget.  The worker only records a receipt or an
+        error; the owner validates it on a later ``close()``."""
+
+        worker = recovery.stop_worker
+        if worker is not None and recovery.stop_done.is_set() and not worker.is_alive():
+            # A previous close()-driven observation ended (timed out or
+            # incomplete) without a usable receipt: let this close() start a
+            # fresh bounded observation of the same exact client.
+            if recovery.stop_error is not None and not isinstance(
+                recovery.stop_error, _SourceRecoveryRetryableError
+            ):
+                return False
+            recovery.stop_error = None
+            recovery.stop_timed_out = False
+            recovery.stop_done = threading.Event()
+            worker = None
+            recovery.stop_worker = None
+        if worker is None and not recovery.stop_done.is_set():
+            worker = threading.Thread(
+                target=CtpQuoteV2MarketProvider._observe_source_recovery_stop_for_close,
+                args=(recovery,),
+                name="ctp-md-source-stop-observer",
+                daemon=True,
+            )
+            recovery.stop_worker = worker
+            try:
+                worker.start()
+            except BaseException as exc:
+                recovery.stop_error = exc
+                recovery.stop_done.set()
+                return False
+        return worker is not None
+
+    @staticmethod
+    def _observe_source_recovery_stop_for_close(recovery: _SourceRecovery) -> None:
+        """Bounded off-thread observation of the old client's stop for close().
+
+        Same receipt validation as :meth:`_observe_source_recovery_stop`, but
+        the loop is bounded by ``recovery.close_stop_budget`` (the provider's
+        ``stop_timeout_seconds`` at close time) instead of the recovery
+        attempt deadline, which may already have elapsed.
+        """
+
+        budget = recovery.close_stop_budget
+        deadline = time.monotonic() + budget
         try:
-            receipt = stop_and_wait(timeout=self._stop_timeout_seconds)
-        except Exception:
-            return False
-        if (
-            type(receipt) is not CtpNativeStopReceipt
-            or receipt.complete is not True
-            or receipt.native_released is not True
-            or receipt.thread_alive is not False
-            or receipt.timed_out is not False
-            or (receipt.join_required and receipt.join_completed is not True)
-            or type(receipt.connection_generation) is not int
-            or receipt.connection_generation < 0
-        ):
-            return False
-        expected_generation = recovery.old_client_generation
-        if expected_generation is None:
-            recovery.old_client_generation = receipt.connection_generation
-        elif receipt.connection_generation != expected_generation:
-            return False
-        recovery.stop_receipt = receipt
-        recovery.stop_timed_out = False
-        recovery.stop_error = None
-        recovery.stop_done.set()
-        return self._normalize_recovery_stream_for_close(recovery)
+            stop_and_wait = getattr(recovery.old_client, "stop_and_wait", None)
+            if not callable(stop_and_wait):
+                recovery.stop_error = _SourceRecoveryContractError("stop_unavailable")
+                return
+            while True:
+                receipt = stop_and_wait(timeout=0.0)
+                if (
+                    type(receipt) is not CtpNativeStopReceipt
+                    or type(receipt.connection_generation) is not int
+                    or receipt.connection_generation < 0
+                ):
+                    recovery.stop_error = _SourceRecoveryContractError("stop_receipt_invalid")
+                    return
+                expected_generation = recovery.old_client_generation
+                if expected_generation is None:
+                    if receipt.complete is True:
+                        recovery.old_client_generation = receipt.connection_generation
+                        recovery.stop_receipt = receipt
+                        return
+                elif receipt.connection_generation != expected_generation:
+                    recovery.stop_error = _SourceRecoveryRetryableError("stop_generation_changed")
+                    return
+                else:
+                    recovery.stop_receipt = receipt
+                    if receipt.complete is True:
+                        return
+                if receipt.complete is not False:
+                    recovery.stop_error = _SourceRecoveryContractError("stop_receipt_invalid")
+                    return
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    recovery.stop_timed_out = True
+                    return
+                time.sleep(min(0.01, remaining))
+        except BaseException as exc:
+            recovery.stop_error = exc
+        finally:
+            recovery.stop_done.set()
 
     def _recovery_old_stop_settled(self, recovery: _SourceRecovery) -> bool:
         """The lost client's stop is confirmed and no recovery worker runs.
