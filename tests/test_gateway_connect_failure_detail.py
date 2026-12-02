@@ -1,47 +1,64 @@
 """Synthetic, finite connect diagnostics on the retained Gateway session."""
 
 import pytest
-from bt_api_ctp.ctp.client import TraderClient
-from bt_api_ctp.account_provider import CtpAccountSessionProviderError, CtpReadOnlyAccountSessionProvider
-from bt_api_ctp.feeds.live_ctp_feed import CtpRequestDataFuture
 from test_account_provider import _ACCOUNT_KEY, _Feed, _provider
+
+from bt_api_ctp.account_provider import (
+    CtpAccountSessionProviderError,
+    CtpReadOnlyAccountSessionProvider,
+)
+from bt_api_ctp.ctp.client import TraderClient
+from bt_api_ctp.feeds.live_ctp_feed import CtpRequestDataFuture
 
 pytest_plugins = ("test_iter63_gateway_session",)
 
 
-@pytest.mark.parametrize("fault,expected", [
-    ("factory", "FEED_FACTORY_FAILED"),
-    ("preflight", "FEED_PREFLIGHT_FAILED"),
-    ("native_start", "NATIVE_START_FAILED"),
-    ("wait_exception", "NATIVE_WAIT_FAILED"),
-    ("wait_missing", "NATIVE_WAIT_FAILED"),
-    ("wait_false", "READINESS_FALSE"),
-    ("scope", "SCOPE_UNTRUSTED"),
-    ("binding", "SESSION_BINDING_CHANGED"),
-])
+@pytest.mark.parametrize(
+    "fault,expected",
+    [
+        ("factory", "FEED_FACTORY_FAILED"),
+        ("preflight", "FEED_PREFLIGHT_FAILED"),
+        ("native_start", "NATIVE_START_FAILED"),
+        ("wait_exception", "NATIVE_WAIT_FAILED"),
+        ("wait_missing", "NATIVE_WAIT_FAILED"),
+        ("wait_false", "READINESS_FALSE"),
+        ("scope", "SCOPE_UNTRUSTED"),
+        ("binding", "SESSION_BINDING_CHANGED"),
+    ],
+)
 def test_connect_detail_is_from_exact_observation(prepared, monkeypatch, fault, expected):
     create, _, _, feeds, natives, _, _, _ = prepared
     if fault == "factory":
+
         def fail_factory():
             raise ValueError("secret /private/path")
+
         session = create(feed=fail_factory)
     else:
         session = create()
     if fault == "preflight":
+
         def fail_preflight(_self):
             raise ValueError("secret /private/path")
-        monkeypatch.setattr(CtpRequestDataFuture, "_ensure_read_only_connection_safe", fail_preflight)
+
+        monkeypatch.setattr(
+            CtpRequestDataFuture, "_ensure_read_only_connection_safe", fail_preflight
+        )
     elif fault == "native_start":
+
         def fail_start(_self, **_kwargs):
             raise ValueError("secret /private/path")
+
         monkeypatch.setattr(TraderClient, "start", fail_start)
     elif fault.startswith("wait_"):
         monkeypatch.setattr(TraderClient, "start", lambda *_args, **_kwargs: None)
         if fault == "wait_missing":
             monkeypatch.setattr(TraderClient, "wait_ready", None)
         elif fault == "wait_exception":
+
             def fail_wait(*_args, **_kwargs):
                 raise ValueError("secret /private/path")
+
             monkeypatch.setattr(TraderClient, "wait_ready", fail_wait)
         else:
             monkeypatch.setattr(TraderClient, "wait_ready", lambda *_args, **_kwargs: False)
@@ -51,6 +68,7 @@ def test_connect_detail_is_from_exact_observation(prepared, monkeypatch, fault, 
         # The binding check reads this before comparing feed identity.
         class Borrowed:
             trader_client = object()
+
         monkeypatch.setattr(session._reader, "borrow_request_feed", lambda: Borrowed())
 
     with pytest.raises(Exception):
@@ -74,8 +92,11 @@ def test_connect_detail_is_from_exact_observation(prepared, monkeypatch, fault, 
 def test_unknown_exception_does_not_turn_into_a_claimed_category(prepared, monkeypatch):
     create, _, _, _, _, _, _, _ = prepared
     session = create()
-    monkeypatch.setattr(TraderClient, "__init__", lambda *_a, **_k: (_ for _ in ()).throw(
-        ValueError("secret /private/path")))
+    monkeypatch.setattr(
+        TraderClient,
+        "__init__",
+        lambda *_a, **_k: (_ for _ in ()).throw(ValueError("secret /private/path")),
+    )
     with pytest.raises(Exception):
         session.connect(generation="g1", timeout=1)
     assert session._gateway_connect_failure_detail == "UNKNOWN"
@@ -88,12 +109,19 @@ def test_unproven_readiness_and_scope_failures_remain_unknown(monkeypatch, failu
     if failure == "state_shape":
         monkeypatch.setattr(feed, "get_session_state", lambda: None)
     elif failure == "settlement":
-        monkeypatch.setattr(feed, "get_session_state", lambda: {
-            "read_only_ready": True, "auto_settlement_confirm": True,
-        })
+        monkeypatch.setattr(
+            feed,
+            "get_session_state",
+            lambda: {
+                "read_only_ready": True,
+                "auto_settlement_confirm": True,
+            },
+        )
     else:
+
         def scope_exception():
             raise ValueError("secret /private/path")
+
         monkeypatch.setattr(feed, "get_query_session_scope", scope_exception)
     provider = _provider(feed)
     with pytest.raises(Exception):

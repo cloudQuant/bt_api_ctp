@@ -7,22 +7,22 @@ import time
 from dataclasses import replace
 
 import pytest
-
 from bt_api_base.exceptions import ExchangeConnectionError
+from test_iter63_gateway_session import prepared  # noqa: F401
+from test_market_provider import (
+    _ENTITLEMENT_REF,
+    _SOURCE_REF,
+    _key,
+    _stream_factory,
+    _SyntheticMdClient,
+)
+
 from bt_api_ctp.ctp.client import CtpNativeStopReceipt
 from bt_api_ctp.feeds import live_ctp_feed
 from bt_api_ctp.gateway_session import CtpGatewaySessionError
 from bt_api_ctp.market_provider import (
     CtpQuoteV2MarketProvider,
     _SourceRecoveryContractError,
-)
-from test_iter63_gateway_session import prepared  # noqa: F401
-from test_market_provider import (
-    _ENTITLEMENT_REF,
-    _SOURCE_REF,
-    _SyntheticMdClient,
-    _key,
-    _stream_factory,
 )
 
 

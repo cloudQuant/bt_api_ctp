@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -15,18 +15,18 @@ def test_native_ticker_resolves_exchange_action_day_to_utc() -> None:
             "UpdateTime": "08:22:00",
             "UpdateMillisec": 500,
         },
-        recv_time_utc=datetime(2026, 6, 23, 0, 22, 1, tzinfo=timezone.utc),
+        recv_time_utc=datetime(2026, 6, 23, 0, 22, 1, tzinfo=UTC),
     )
 
     event_time = row.resolve_event_time()
 
-    assert event_time == datetime(2026, 6, 23, 0, 22, 0, 500000, tzinfo=timezone.utc)
+    assert event_time == datetime(2026, 6, 23, 0, 22, 0, 500000, tzinfo=UTC)
     assert row.get_server_time() == pytest.approx(1782174120.5)
     assert row.event_time_source == "action_day"
 
 
 def test_native_ticker_uses_explicit_receive_time_when_action_day_is_missing() -> None:
-    received = datetime(2026, 6, 23, 0, 22, 0, 500000, tzinfo=timezone.utc)
+    received = datetime(2026, 6, 23, 0, 22, 0, 500000, tzinfo=UTC)
     row = CtpTickerData(
         {
             "InstrumentID": "rb2610",

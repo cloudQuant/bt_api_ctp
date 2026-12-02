@@ -58,7 +58,9 @@ def native_source(request, monkeypatch):
         monkeypatch.setattr(client_module, "_flow_dir", lambda _name: "fake-flow")
         monkeypatch.setattr(client_module, "_register_ctp_native_api", lambda _api: None)
         monkeypatch.setattr(client_module, "CThostFtdcTraderApi", _FakeTraderApiFactory)
-        client = TraderClient("tcp://fake", "9999", "investor-1", "synthetic", auto_settlement_confirm=False)
+        client = TraderClient(
+            "tcp://fake", "9999", "investor-1", "synthetic", auto_settlement_confirm=False
+        )
         client.start()
         api = _FakeTraderApiFactory.instances[-1]
     provider = CtpDirectWriteProvider(_feed_with(client))
@@ -78,8 +80,10 @@ def test_real_native_capture_failure_stales_prior_status(native_source, monkeypa
         del broken.InstrumentID
     else:
         broken = native("6")
+
         def fail_capture(*_args, **_kwargs):
             raise ValueError("secret /private/native")
+
         monkeypatch.setattr(ingress, "build_callback_ingress_record_v2", fail_capture)
     api.spi.OnRtnInstrumentStatus(broken)
     view = provider.instrument_status_view(VENUE, SYMBOL)
@@ -87,12 +91,16 @@ def test_real_native_capture_failure_stales_prior_status(native_source, monkeypa
     assert view.reason_code == "ctp_instrument_status_source_unavailable"
 
 
-def test_native_listener_exception_revokes_prior_status_without_exception_text(native_source, caplog):
+def test_native_listener_exception_revokes_prior_status_without_exception_text(
+    native_source, caplog
+):
     client, api, provider = native_source
     api.spi.OnRtnInstrumentStatus(native("2"))
     assert provider.instrument_status_view(VENUE, SYMBOL).usable
+
     def broken_listener(_payload):
         raise ValueError("secret /private/native")
+
     client.add_instrument_status_listener(broken_listener)
     api.spi.OnRtnInstrumentStatus(native("6"))
     assert provider.instrument_status_view(VENUE, SYMBOL).usable is False
@@ -139,8 +147,11 @@ def test_projection_exception_stales_current_scope(monkeypatch):
     listener = trader.status_listeners[0]
     listener(_payload(status="2"))
     bridge = provider._instrument_status_bridge
-    monkeypatch.setattr(bridge, "observe_payload", lambda _payload: (_ for _ in ()).throw(
-        ValueError("secret /private/native")))
+    monkeypatch.setattr(
+        bridge,
+        "observe_payload",
+        lambda _payload: (_ for _ in ()).throw(ValueError("secret /private/native")),
+    )
     listener(_payload(status="6", sequence=2))
     assert provider.instrument_status_view(VENUE, SYMBOL).usable is False
     provider.close()
@@ -174,7 +185,9 @@ def test_delayed_old_native_capture_failure_cannot_stale_new_generation(native_s
         return original(*args, **kwargs)
 
     monkeypatch.setattr(ingress, "build_callback_ingress_record_v2", delayed_capture)
-    worker = threading.Thread(target=api.spi.OnRtnInstrumentStatus, args=(native("2"),), name="old-status")
+    worker = threading.Thread(
+        target=api.spi.OnRtnInstrumentStatus, args=(native("2"),), name="old-status"
+    )
     worker.start()
     try:
         assert entered.wait(2)
@@ -190,7 +203,9 @@ def test_delayed_old_native_capture_failure_cannot_stale_new_generation(native_s
 
 
 @pytest.mark.parametrize("advance_generation", [False, True])
-def test_delayed_listener_failure_invalidates_same_scope_only(native_source, monkeypatch, advance_generation):
+def test_delayed_listener_failure_invalidates_same_scope_only(
+    native_source, monkeypatch, advance_generation
+):
     client, api, provider = native_source
     if client._callback_ingress is not None:
         pytest.skip("managed callbacks hold the query lock during listener dispatch")
@@ -206,7 +221,9 @@ def test_delayed_listener_failure_invalidates_same_scope_only(native_source, mon
         return original()
 
     monkeypatch.setattr(provider, "_instrument_status_session_facts", delayed_failure)
-    worker = threading.Thread(target=api.spi.OnRtnInstrumentStatus, args=(native("2"),), name="old-status")
+    worker = threading.Thread(
+        target=api.spi.OnRtnInstrumentStatus, args=(native("2"),), name="old-status"
+    )
     worker.start()
     try:
         assert entered.wait(2)
@@ -226,7 +243,9 @@ def test_delayed_listener_failure_invalidates_same_scope_only(native_source, mon
 
 
 @pytest.mark.parametrize("old_failure", [False, True])
-def test_same_generation_new_spi_fences_delayed_old_callback(native_source, monkeypatch, old_failure):
+def test_same_generation_new_spi_fences_delayed_old_callback(
+    native_source, monkeypatch, old_failure
+):
     client, api, provider = native_source
     if client._callback_ingress is not None:
         pytest.skip("managed callbacks hold the query lock during listener dispatch")
@@ -244,7 +263,9 @@ def test_same_generation_new_spi_fences_delayed_old_callback(native_source, monk
         return original()
 
     monkeypatch.setattr(provider, "_instrument_status_session_facts", delayed_sample)
-    worker = threading.Thread(target=old_spi.OnRtnInstrumentStatus, args=(native("2"),), name="old-spi")
+    worker = threading.Thread(
+        target=old_spi.OnRtnInstrumentStatus, args=(native("2"),), name="old-spi"
+    )
     worker.start()
     try:
         assert entered.wait(2)
@@ -265,7 +286,9 @@ def test_same_generation_new_spi_fences_delayed_old_callback(native_source, monk
 
 
 @pytest.mark.parametrize("failure", ["missing_getter", "capture_exception", "hook_exception"])
-def test_native_capture_failure_immediately_revokes_gateway_snapshot(status_prepared, monkeypatch, failure):
+def test_native_capture_failure_immediately_revokes_gateway_snapshot(
+    status_prepared, monkeypatch, failure
+):
     session, _, trader, _ = _open(status_prepared)
     trader._spi.OnRtnInstrumentStatus(native("2"))
     snapshot = session.capture_instrument_status(VENUE, SYMBOL)
@@ -274,14 +297,18 @@ def test_native_capture_failure_immediately_revokes_gateway_snapshot(status_prep
     if failure in {"missing_getter", "hook_exception"}:
         del field.InstrumentID
     if failure == "capture_exception":
+
         def fail_capture(*_args, **_kwargs):
             raise RuntimeError("secret /private/native")
+
         monkeypatch.setattr(ingress, "build_callback_ingress_record_v2", fail_capture)
     if failure == "hook_exception":
         bridge = session._direct._instrument_status_bridge
         original_mark = bridge.mark_source_unavailable
+
         def fail_bridge():
             raise RuntimeError("secret /private/native")
+
         monkeypatch.setattr(bridge, "mark_source_unavailable", fail_bridge)
     trader._spi.OnRtnInstrumentStatus(field)
     # No subsequent view or native callback is needed to invalidate the cut.

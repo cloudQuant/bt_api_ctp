@@ -8,7 +8,6 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-
 from bt_api_base.direct_write_protocol import (
     DirectExecutionEventKind,
     DirectOrderStatus,
@@ -16,6 +15,7 @@ from bt_api_base.direct_write_protocol import (
     NativeOrderIdentity,
 )
 from bt_api_base.trading_session_protocol import TradingPhase
+
 from bt_api_ctp import direct_write_provider as dwp
 from bt_api_ctp.direct_write_provider import (
     CtpDirectWriteProvider,
@@ -322,9 +322,7 @@ def test_provider_declares_trading_day_scoped_execution_ids():
         ("order_insert_error", _insert_error_snapshot("OnErrRtnOrderInsert")),
     ],
 )
-def test_projected_returns_name_their_trading_day_with_the_login_day_as_fallback(
-    kind, snapshot
-):
+def test_projected_returns_name_their_trading_day_with_the_login_day_as_fallback(kind, snapshot):
     """The day the SDK scopes de-duplication by: native ``TradingDay`` first,
     else the receiving session's login day, in the identity and the event."""
     native = dict(snapshot, TradingDay="20261109", _trading_day="20261106")
@@ -429,9 +427,7 @@ def test_a_return_without_an_instrument_is_not_a_drop():
 
 
 def _state(instrument, *args):
-    return CtpTradingSessionSchedule().session_state(
-        instrument, datetime(*args, tzinfo=CHINA_TIME)
-    )
+    return CtpTradingSessionSchedule().session_state(instrument, datetime(*args, tzinfo=CHINA_TIME))
 
 
 def test_night_session_and_closed_and_auction():

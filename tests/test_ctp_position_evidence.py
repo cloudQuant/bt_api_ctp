@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 from dataclasses import FrozenInstanceError, replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -24,7 +24,7 @@ from bt_api_ctp.ctp.client import (
 from bt_api_ctp.feeds.live_ctp_feed import CtpRequestDataFuture
 from bt_api_ctp.query import QueryResult
 
-UTC = timezone.utc
+UTC = UTC
 NOW = datetime(2026, 9, 10, 6, 0, tzinfo=UTC)
 BROKER_ID = "fixture-broker"
 INVESTOR_ID = "fixture-investor"

@@ -32,6 +32,7 @@ def test_native_disconnect_cannot_split_last_ack_from_completion(monkeypatch):
     def concurrent_scope_read(stream_arg):
         scope = original(stream_arg)
         if not threads:
+
             def callback():
                 callback_attempting.set()
                 with stream._md_callback_lock:
@@ -111,9 +112,7 @@ def test_all_members_acknowledge_before_completion(monkeypatch):
 
 @pytest.mark.parametrize("max_parked_symbols", [0, 2])
 def test_release_unacknowledged_member_completes_remaining_set(monkeypatch, max_parked_symbols):
-    provider, _, first, second = _reset_pending(
-        monkeypatch, max_parked_symbols=max_parked_symbols
-    )
+    provider, _, first, second = _reset_pending(monkeypatch, max_parked_symbols=max_parked_symbols)
     recovery = provider._source_recovery
     assert provider.acknowledge_source_epoch_reset(first, epoch="epoch-2")
     assert provider.unsubscribe(second)

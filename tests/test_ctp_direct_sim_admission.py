@@ -250,9 +250,7 @@ def test_direct_insert_rejects_same_api_reconnect_before_native_dispatch():
         CtpExecutionGateError,
         match="ctp_execution_gate_direct_write_session_mismatch",
     ):
-        client.submit_order_insert(
-            _insert_field(), 11, execution_capability=capability
-        )
+        client.submit_order_insert(_insert_field(), 11, execution_capability=capability)
 
     assert client._api is native
     assert client._session_native_api is native
@@ -276,9 +274,7 @@ def test_direct_cancel_rejects_same_api_reconnect_before_native_dispatch():
         CtpExecutionGateError,
         match="ctp_execution_gate_direct_write_session_mismatch",
     ):
-        client.submit_order_action(
-            _cancel_field(), 12, execution_capability=capability
-        )
+        client.submit_order_action(_cancel_field(), 12, execution_capability=capability)
 
     assert client._api is native
     assert client._session_native_api is native
@@ -443,9 +439,7 @@ def test_concurrent_direct_insert_same_key_cleans_only_its_own_predispatch_attem
         assert len(errors) == 1
         assert isinstance(errors[0], CtpExecutionGateError)
         assert errors[0].code == "ctp_execution_gate_order_insert_request_id_reused"
-        assert client.get_order_insert_evidence(
-            11, order_ref="000000000101"
-        ) is not None
+        assert client.get_order_insert_evidence(11, order_ref="000000000101") is not None
         assert client.get_request_counts()["order_insert"] == requests_before + 1
     finally:
         native.allow_insert.set()
@@ -593,9 +587,8 @@ def test_direct_cancel_deadline_expiring_during_sdk_lock_wait_blocks_native_acti
     assert client._order_action_history == {}
     assert client._order_action_identities == {}
     assert client._native_request_inflight_refs == 0
-    assert (
-        client.get_request_counts()["order_action"]
-        == requests_before + int(record_concurrent_request)
+    assert client.get_request_counts()["order_action"] == requests_before + int(
+        record_concurrent_request
     )
 
 

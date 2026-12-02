@@ -1,20 +1,29 @@
 """Offline CTP Gateway return-source composition and callback fences."""
+
 import threading
 from types import SimpleNamespace
 
 import pytest
+from test_iter62_settlement_readback_on_write import _login
+from test_iter63_gateway_session import prepared as prepared
 
 from bt_api_ctp.ctp.client import TraderClient
 from bt_api_ctp.gateway_return_query import CtpGatewayReturnQueryError
 from bt_api_ctp.registered_sim_session import capture_query_session
-from test_iter62_settlement_readback_on_write import _login
-from test_iter63_gateway_session import prepared as prepared
 
 
 def row(**changes):
-    fields = dict(BrokerID="9999", InvestorID="account", TradingDay="20261105",
-                  InstrumentID="IF2612", OrderRef="1", FrontID=11, SessionID=12,
-                  TradeID="T1", Volume=1)
+    fields = dict(
+        BrokerID="9999",
+        InvestorID="account",
+        TradingDay="20261105",
+        InstrumentID="IF2612",
+        OrderRef="1",
+        FrontID=11,
+        SessionID=12,
+        TradeID="T1",
+        Volume=1,
+    )
     fields.update(changes)
     return SimpleNamespace(**fields)
 
@@ -22,10 +31,12 @@ def row(**changes):
 def test_same_trader_captures_during_start_and_reader_matches_source(prepared, monkeypatch):
     create, _, _, feeds, natives, _, _, _ = prepared
     start = TraderClient.start
+
     def early(trader, **kwargs):
         start(trader, **kwargs)
         assert trader._gateway_return_buffer is not None
         trader._spi.OnRtnTrade(row())
+
     monkeypatch.setattr(TraderClient, "start", early)
     session = create()
     session.connect(generation="service", timeout=1)
@@ -59,9 +70,20 @@ def test_callback_rows_and_error_metadata(prepared):
     spi.OnRspOrderInsert(native, SimpleNamespace(ErrorID=0), 125, True)
     spi.OnRspOrderInsert(None, None, 126, True)
     records = session.return_buffer.offer().records
-    assert [r.kind for r in records] == ["order", "trade", "insert_response", "insert_error", "action_response", "action_error"]
+    assert [r.kind for r in records] == [
+        "order",
+        "trade",
+        "insert_response",
+        "insert_error",
+        "action_response",
+        "action_error",
+    ]
     assert [(r.request_id, r.is_last, r.error_code) for r in records[2:]] == [
-        (123, True, 42), (None, None, 42), (124, False, 42), (None, None, 42)]
+        (123, True, 42),
+        (None, None, 42),
+        (124, False, 42),
+        (None, None, 42),
+    ]
     assert records[4].row["FrontID"] == 11 and records[4].front_id == 7
     assert all(r.row["TradingDay"] == "20261105" for r in records)
     assert not session.return_buffer.status().gap
@@ -79,16 +101,20 @@ def test_source_failures_leave_sticky_gap(prepared, change):
         _login(trader, natives[0], session_id=20)
     elif change == "same_spi":
         original = trader._capture_gateway_return_locked
+
         def reenter(current_spi, kind, args, scope, current):
             trader._connection_generation += 1
             return original(current_spi, kind, args, scope, current)
+
         trader._capture_gateway_return_locked = reenter
     elif change == "getter":
+
         class Reenter:
             @property
             def InstrumentID(self):
                 trader._connection_generation += 1
                 return "IF2612"
+
         spi.OnRtnOrder(Reenter())
     if change != "getter":
         spi.OnRtnTrade(row(Volume=[] if change == "invalid" else 1))
@@ -106,14 +132,17 @@ def test_reader_reconnect_and_owner_checks(prepared):
     session.connect(generation="service", timeout=1)
     reader = session.create_return_query_reader()
     errors = []
+
     def outsider():
         for fn in (lambda: session.return_buffer, session.create_return_query_reader):
             try:
                 fn()
             except Exception:
                 errors.append(True)
+
     t = threading.Thread(target=outsider)
-    t.start(); t.join(2)
+    t.start()
+    t.join(2)
     assert errors == [True, True]
     _login(feeds[0].trader_client, natives[0], session_id=20)
     with pytest.raises(CtpGatewayReturnQueryError):
@@ -125,7 +154,9 @@ def test_reader_reconnect_and_owner_checks(prepared):
 
 def test_offered_record_identity_and_relogin_fence(prepared):
     from dataclasses import replace
+
     from bt_api_ctp.gateway_session import CtpGatewaySessionError
+
     create, _, _, feeds, natives, _, _, _ = prepared
     session = create()
     session.connect(generation="service", timeout=1)
@@ -148,6 +179,7 @@ def test_offered_record_identity_and_relogin_fence(prepared):
 
 def test_actual_provider_order_struct_is_captured(prepared):
     from bt_api_ctp.ctp.ctp_structs_order import CThostFtdcOrderField
+
     create, _, _, feeds, _, _, _, _ = prepared
     session = create()
     session.connect(generation="service", timeout=1)
@@ -166,10 +198,12 @@ def test_actual_provider_order_struct_is_captured(prepared):
 def test_failed_start_keeps_early_unacked_record(prepared, monkeypatch):
     create, _, _, _, _, _, _, _ = prepared
     start = TraderClient.start
+
     def fail_after_return(trader, **kwargs):
         start(trader, **kwargs)
         trader._spi.OnRtnTrade(row())
         raise RuntimeError("synthetic failure after callback")
+
     monkeypatch.setattr(TraderClient, "start", fail_after_return)
     session = create()
     with pytest.raises(Exception):
@@ -204,19 +238,37 @@ def test_successful_response_with_no_error_does_not_create_gap(prepared, callbac
     assert session.close() is True
 
 
-@pytest.mark.parametrize("callback,kind,args,kwargs", [
-    ("OnRtnOrder", "order", (), {"pOrder": row()}),
-    ("OnRtnTrade", "trade", (), {"pTrade": row()}),
-    ("OnRspOrderInsert", "insert_response", (row(),),
-     {"pRspInfo": SimpleNamespace(ErrorID=9), "nRequestID": 101, "bIsLast": True}),
-    ("OnErrRtnOrderInsert", "insert_error", (row(),),
-     {"pRspInfo": SimpleNamespace(ErrorID=9)}),
-    ("OnRspOrderAction", "action_response", (),
-     {"pInputOrderAction": row(), "pRspInfo": SimpleNamespace(ErrorID=9),
-      "nRequestID": 102, "bIsLast": False}),
-    ("OnErrRtnOrderAction", "action_error", (),
-     {"pOrderAction": row(), "pRspInfo": SimpleNamespace(ErrorID=9)}),
-])
+@pytest.mark.parametrize(
+    "callback,kind,args,kwargs",
+    [
+        ("OnRtnOrder", "order", (), {"pOrder": row()}),
+        ("OnRtnTrade", "trade", (), {"pTrade": row()}),
+        (
+            "OnRspOrderInsert",
+            "insert_response",
+            (row(),),
+            {"pRspInfo": SimpleNamespace(ErrorID=9), "nRequestID": 101, "bIsLast": True},
+        ),
+        ("OnErrRtnOrderInsert", "insert_error", (row(),), {"pRspInfo": SimpleNamespace(ErrorID=9)}),
+        (
+            "OnRspOrderAction",
+            "action_response",
+            (),
+            {
+                "pInputOrderAction": row(),
+                "pRspInfo": SimpleNamespace(ErrorID=9),
+                "nRequestID": 102,
+                "bIsLast": False,
+            },
+        ),
+        (
+            "OnErrRtnOrderAction",
+            "action_error",
+            (),
+            {"pOrderAction": row(), "pRspInfo": SimpleNamespace(ErrorID=9)},
+        ),
+    ],
+)
 def test_capture_accepts_native_keyword_and_mixed_arguments(prepared, callback, kind, args, kwargs):
     create, _, _, feeds, _, _, _, _ = prepared
     session = create()
@@ -246,7 +298,9 @@ def test_invalid_callback_arguments_mark_gap_and_retain_python_error(prepared, a
 
 def test_action_capture_binds_sealed_login_and_rejects_login_replacement(prepared):
     from dataclasses import replace
+
     from bt_api_ctp.gateway_session import CtpGatewaySessionError
+
     create, _, _, feeds, _, _, _, _ = prepared
     session = create()
     session.connect(generation="service", timeout=1)
@@ -266,17 +320,21 @@ def test_action_capture_binds_sealed_login_and_rejects_login_replacement(prepare
 
 def test_action_capture_rejects_login_mutation_during_native_field_read(prepared):
     from dataclasses import replace
+
     create, _, _, feeds, _, _, _, _ = prepared
     session = create()
     session.connect(generation="service", timeout=1)
     trader = feeds[0].trader_client
+
     class ChangedLogin:
         @property
         def BrokerID(self):
             login = trader._login_identity_observation
             trader._login_identity_observation = replace(login, request_id=login.request_id + 1)
             return "9999"
+
         InvestorID = "account"
+
     trader._spi.OnRspOrderAction(ChangedLogin(), SimpleNamespace(ErrorID=42), 124, True)
     assert session.return_buffer.status().gap
     assert session.return_buffer.status().record_count == 0

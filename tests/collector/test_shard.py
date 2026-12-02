@@ -50,12 +50,9 @@ class TestSelectInstruments:
         }
 
     def test_hash_mod_is_a_stable_partition(self):
-        instruments = [
-            InstrumentSpec(f"i{index}", "SHFE", "future") for index in range(100)
-        ]
+        instruments = [InstrumentSpec(f"i{index}", "SHFE", "future") for index in range(100)]
         configs = [
-            ShardConfig(strategy="hash_mod", shard_id=shard, total_shards=4)
-            for shard in range(4)
+            ShardConfig(strategy="hash_mod", shard_id=shard, total_shards=4) for shard in range(4)
         ]
         parts = [
             {spec.instrument_id for spec in select_instruments(instruments, config)}

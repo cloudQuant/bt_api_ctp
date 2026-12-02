@@ -146,9 +146,7 @@ class TestStagedWriting:
 
         assert list((tmp_path / ".locks").rglob("*.lock"))
 
-    def test_windows_lock_releases_its_byte_when_compaction_raises(
-        self, tmp_path, monkeypatch
-    ):
+    def test_windows_lock_releases_its_byte_when_compaction_raises(self, tmp_path, monkeypatch):
         """Windows fallback must unlock on errors and keep its permanent lock file."""
 
         class FakeMsvcrt:
@@ -233,9 +231,7 @@ class TestStagingRecovery:
         rows = pq.read_table(tmp_path / "20260916" / "SHFE" / "rb2510.parquet").to_pylist()
         assert [row["update_millisec"] for row in rows] == [0], "可读段必须照常落盘"
         assert list((tmp_path / ".staging").rglob("*.bad")), "损坏段必须保留现场"
-        payload = json.loads(
-            (tmp_path / "20260916" / "report.json").read_text(encoding="utf-8")
-        )
+        payload = json.loads((tmp_path / "20260916" / "report.json").read_text(encoding="utf-8"))
         assert payload["compaction_failures"] == 1
 
     def test_segments_from_a_dead_run_are_merged(self, tmp_path):
@@ -294,9 +290,7 @@ class TestStagingRecovery:
         sink._segments = [segment]
         sink.finalize("20260916")
 
-        payload = json.loads(
-            (tmp_path / "20260916" / "report.json").read_text(encoding="utf-8")
-        )
+        payload = json.loads((tmp_path / "20260916" / "report.json").read_text(encoding="utf-8"))
         assert payload["compactions"] == 0, "没有写出任何最终文件就不算一次压缩"
         assert payload["compaction_failures"] == 1
         assert payload["compaction_last_error"]
@@ -311,9 +305,7 @@ class TestStagingRecovery:
         monkeypatch.setattr(ParquetSink, "_compact", failing_compact)
         report = ParquetSink(tmp_path).finalize("20260916")
 
-        payload = json.loads(
-            (tmp_path / "20260916" / "report.json").read_text(encoding="utf-8")
-        )
+        payload = json.loads((tmp_path / "20260916" / "report.json").read_text(encoding="utf-8"))
         assert payload["compaction_failures"] == 1
         assert report.compaction_failures == 1
         assert payload["pending_segments"] == 1
@@ -369,9 +361,7 @@ class TestBackgroundCompaction:
 
         rows = pq.read_table(tmp_path / "20260916" / "SHFE" / "rb2510.parquet").to_pylist()
         assert len(rows) == 2, "失败的段不得丢失，收盘必须重试成功"
-        payload = json.loads(
-            (tmp_path / "20260916" / "report.json").read_text(encoding="utf-8")
-        )
+        payload = json.loads((tmp_path / "20260916" / "report.json").read_text(encoding="utf-8"))
         assert payload["compaction_failures"] == 1
 
     def test_report_exposes_compaction_stats(self, tmp_path):
@@ -382,9 +372,7 @@ class TestBackgroundCompaction:
 
         sink.finalize("20260916")
 
-        payload = json.loads(
-            (tmp_path / "20260916" / "report.json").read_text(encoding="utf-8")
-        )
+        payload = json.loads((tmp_path / "20260916" / "report.json").read_text(encoding="utf-8"))
         assert payload["compactions"] >= 1
         assert payload["compaction_failures"] == 0
         assert payload["pending_segments"] == 0
@@ -554,9 +542,7 @@ class TestDataQualityMetrics:
 
     def test_healthy_volume_progression_has_no_jumps(self, tmp_path):
         sink = ParquetSink(tmp_path)
-        ticks = [
-            _tick(update_time=f"09:00:{second:02d}", volume=second * 3) for second in range(6)
-        ]
+        ticks = [_tick(update_time=f"09:00:{second:02d}", volume=second * 3) for second in range(6)]
         sink.write({"rb2510": ticks})
 
         report = sink.finalize("20260916")
@@ -806,9 +792,7 @@ class TestParquetSinkReport:
             connection_generations=generations,
         )
 
-        payload = json.loads(
-            (tmp_path / "20260916" / "report.json").read_text(encoding="utf-8")
-        )
+        payload = json.loads((tmp_path / "20260916" / "report.json").read_text(encoding="utf-8"))
         assert payload["disconnects"] == disconnects
         assert payload["callback_errors"] == 2
         assert payload["connection_generations"] == generations
@@ -819,9 +803,7 @@ class TestParquetSinkReport:
         sink = ParquetSink(tmp_path)
         report = sink.finalize("20260916")
 
-        payload = json.loads(
-            (tmp_path / "20260916" / "report.json").read_text(encoding="utf-8")
-        )
+        payload = json.loads((tmp_path / "20260916" / "report.json").read_text(encoding="utf-8"))
         assert payload["disconnects"] == []
         assert payload["callback_errors"] == 0
         assert payload["connection_generations"] == []
@@ -839,9 +821,7 @@ class TestParquetSinkReport:
             resubscribes=resubscribes,
         )
 
-        payload = json.loads(
-            (tmp_path / "20260916" / "report.json").read_text(encoding="utf-8")
-        )
+        payload = json.loads((tmp_path / "20260916" / "report.json").read_text(encoding="utf-8"))
         assert payload["failed_instruments"] == {"nope": 42}
         assert payload["resubscribes"] == resubscribes
         assert report.failed_instruments == {"nope": 42}
@@ -1004,26 +984,45 @@ class TestConcurrentWriteProtection:
             args=(str(tmp_path), second_acquired),
         )
 
+        # CTP-Q01-12: record the phase, exit code and stderr of each child so a
+        # failure in a combined run distinguishes "child started slowly" from
+        # "lock acquisition failed" instead of only reporting a wait timeout.
+        phases: list[str] = []
+
+        def _describe(process, name: str) -> str:
+            alive = process.is_alive() if process.pid is not None else False
+            return f"{name}: pid={process.pid} alive={alive} exitcode={process.exitcode}"
+
         first.start()
+        phases.append(f"first started ({_describe(first, 'first')})")
         try:
-            assert first_acquired.wait(timeout=10), "first process did not acquire the lock"
-            second.start()
-            assert not second_acquired.wait(timeout=0.3), (
-                "second process entered while the first still held the instrument lock"
+            assert first_acquired.wait(timeout=10), (
+                "first process did not acquire the lock; phases: " + " | ".join(phases)
             )
+            phases.append("first acquired")
+            second.start()
+            phases.append(f"second started ({_describe(second, 'second')})")
+            assert not second_acquired.wait(timeout=0.3), (
+                "second process entered while the first still held the instrument lock; phases: "
+                + " | ".join(phases)
+            )
+            phases.append("second correctly blocked")
         finally:
             release_first.set()
-            for process in (first, second):
+            for name, process in (("first", first), ("second", second)):
                 if process.pid is None:
+                    phases.append(f"{name} never started")
                     continue
                 process.join(timeout=10)
                 if process.is_alive():
+                    phases.append(f"{name} still alive after join; terminating")
                     process.terminate()
                     process.join(timeout=5)
+                phases.append(f"{name} joined ({_describe(process, name)})")
 
-        assert first.exitcode == 0
-        assert second.exitcode == 0
-        assert second_acquired.is_set()
+        assert first.exitcode == 0, " | ".join(phases)
+        assert second.exitcode == 0, " | ".join(phases)
+        assert second_acquired.is_set(), " | ".join(phases)
 
     def test_lock_files_do_not_pollute_parquet_scan(self, tmp_path):
         sink = ParquetSink(tmp_path)

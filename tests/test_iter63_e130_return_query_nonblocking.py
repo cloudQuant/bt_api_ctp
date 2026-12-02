@@ -48,7 +48,9 @@ class HeldNative(FakeNative):
 
 def _setup(interval=0):
     native = HeldNative()
-    client = TraderClient(TD_FRONT, "9999", "account", "synthetic-only", auto_settlement_confirm=False)
+    client = TraderClient(
+        TD_FRONT, "9999", "account", "synthetic-only", auto_settlement_confirm=False
+    )
     native.client = client
     client._api = native
     _login(client, native, session_id=19)
@@ -245,9 +247,11 @@ def test_new_methods_are_owner_thread_only():
     errors = []
 
     def outsider():
-        for call in (lambda: reader.begin_read(kind="orders", timeout=5),
-                     lambda: reader.poll_read(request),
-                     lambda: reader.cancel_read(request)):
+        for call in (
+            lambda: reader.begin_read(kind="orders", timeout=5),
+            lambda: reader.poll_read(request),
+            lambda: reader.cancel_read(request),
+        ):
             try:
                 call()
             except CtpGatewayReturnQueryError as error:

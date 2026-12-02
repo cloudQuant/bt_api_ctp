@@ -180,7 +180,7 @@ def test_malicious_paths_never_start_runner_or_connection(bad):
         (Response(body=b"abcd", headers={"Content-Length": "3"}), "HTTP_ERROR"),
         (Response(body=b"x" * 101), "RESPONSE_TOO_LARGE"),
         (Response(body=b""), "EMPTY_RESPONSE"),
-        (Response(error=socket.timeout("private")), "NETWORK_TIMEOUT"),
+        (Response(error=TimeoutError("private")), "NETWORK_TIMEOUT"),
     ],
 )
 def test_response_failures_are_distinct_and_bounded(response, status):
@@ -193,7 +193,7 @@ def test_response_failures_are_distinct_and_bounded(response, status):
     "error,status",
     [
         (ssl.SSLCertVerificationError("private"), "TLS_ERROR"),
-        (socket.timeout("private"), "NETWORK_TIMEOUT"),
+        (TimeoutError("private"), "NETWORK_TIMEOUT"),
         (OSError("private"), "NETWORK_ERROR"),
     ],
 )
@@ -274,7 +274,7 @@ def test_supervisor_only_child_ipc_is_cleanup_uncertain(
 
 
 def test_child_network_timeout_remains_transport_timeout(monkeypatch, calendar_supported_host):
-    observed = fake(Connection(Response(error=socket.timeout("private"))))
+    observed = fake(Connection(Response(error=TimeoutError("private"))))
     assert observed == ("NETWORK_TIMEOUT", None)
     payload = fetch._encode(*observed)
     assert fetch._decode_child(payload, FUTURE) == observed

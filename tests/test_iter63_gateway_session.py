@@ -7,20 +7,25 @@ import pytest
 from bt_api_base.account_protocol import AccountKey
 from bt_api_base.direct_write_protocol import DirectWriteError
 from bt_api_base.market_protocol import MarketInstrumentKey
+from test_account_provider_execution_observations import HmacIssuer
+from test_iter62_settlement_readback_on_write import _login, _NativeApi
+from test_market_provider import _ENTITLEMENT_REF, _SOURCE_REF, _key, _SyntheticMdClient
 
+from bt_api_ctp.account_provider import (
+    CtpAccountSessionProviderError,
+    CtpReadOnlyAccountSessionProvider,
+)
 from bt_api_ctp.ctp.client import CtpNativeStopReceipt, TraderClient
 from bt_api_ctp.ctp.ctp_structs_order import CThostFtdcOrderField
-from bt_api_ctp.account_provider import CtpAccountSessionProviderError, CtpReadOnlyAccountSessionProvider
 from bt_api_ctp.feeds import live_ctp_feed
 from bt_api_ctp.feeds.live_ctp_feed import CtpMarketStream, CtpRequestDataFuture
 from bt_api_ctp.gateway_session import CtpGatewaySession, CtpGatewaySessionError
 from bt_api_ctp.market_provider import CtpQuoteV2MarketProviderError
 from bt_api_ctp.trusted_flow import flow_binding, trusted_flow
-from test_iter62_settlement_readback_on_write import _NativeApi, _login
-from test_market_provider import _ENTITLEMENT_REF, _SOURCE_REF, _SyntheticMdClient, _key
-from test_account_provider_execution_observations import HmacIssuer
 
-KEY = AccountKey(provider="ctp", venue="simnow", environment="simnow", account_id="account", subaccount_id="9999")
+KEY = AccountKey(
+    provider="ctp", venue="simnow", environment="simnow", account_id="account", subaccount_id="9999"
+)
 TD = "tcp://offline-neutral-td.invalid:30001"
 MD = "tcp://offline-neutral-md.invalid:30011"
 
@@ -44,10 +49,14 @@ def prepared(tmp_path, monkeypatch):
 
     class FakeMd(_SyntheticMdClient):
         instances = []
+
         def __init__(self, *args, **kwargs):
-            self.trusted_flow_binding = flow_binding(trusted_flow(kwargs["trusted_flow_root"], kwargs["flow_account_scope"]))
+            self.trusted_flow_binding = flow_binding(
+                trusted_flow(kwargs["trusted_flow_root"], kwargs["flow_account_scope"])
+            )
             self.last_stop_receipt = None
             super().__init__(*args)
+
         def stop_and_wait(self, *, timeout):
             self.last_stop_receipt = super().stop_and_wait(timeout=timeout)
             return self.last_stop_receipt
@@ -57,9 +66,18 @@ def prepared(tmp_path, monkeypatch):
     monkeypatch.setattr(live_ctp_feed.ctp_client, "MdClient", FakeMd)
 
     def feed_factory(**overrides):
-        params = dict(broker_id="9999", user_id="account", password="synthetic", td_front=TD,
-            md_front=MD, auto_settlement_confirm=False, ctp_env_profile="config_front_pair",
-            ctp_environment="simnow", trusted_flow_root=str(root), flow_account_scope=KEY.account_key_id)
+        params = dict(
+            broker_id="9999",
+            user_id="account",
+            password="synthetic",
+            td_front=TD,
+            md_front=MD,
+            auto_settlement_confirm=False,
+            ctp_env_profile="config_front_pair",
+            ctp_environment="simnow",
+            trusted_flow_root=str(root),
+            flow_account_scope=KEY.account_key_id,
+        )
         params.update(overrides)
         feed = CtpRequestDataFuture(None, **params)
         feeds.append(feed)
@@ -67,18 +85,31 @@ def prepared(tmp_path, monkeypatch):
 
     def stream_factory(key, queue, **overrides):
         del key
-        params = dict(broker_id="9999", user_id="account", password="synthetic", td_front=TD,
-            md_front=MD, ctp_env_profile="config_front_pair", ctp_environment="simnow",
-            trusted_flow_root=str(root), flow_account_scope=KEY.account_key_id)
+        params = dict(
+            broker_id="9999",
+            user_id="account",
+            password="synthetic",
+            td_front=TD,
+            md_front=MD,
+            ctp_env_profile="config_front_pair",
+            ctp_environment="simnow",
+            trusted_flow_root=str(root),
+            flow_account_scope=KEY.account_key_id,
+        )
         params.update(overrides)
         stream = CtpMarketStream(queue, **params)
         streams.append(stream)
         return stream
 
     def create(feed=feed_factory, stream=stream_factory, **overrides):
-        params = dict(trusted_flow_root=str(root), flow_account_scope=KEY.account_key_id,
-            source_ref=_SOURCE_REF, entitlement_ref=_ENTITLEMENT_REF, connect_timeout_seconds=1.0,
-            stop_timeout_seconds=1.0)
+        params = dict(
+            trusted_flow_root=str(root),
+            flow_account_scope=KEY.account_key_id,
+            source_ref=_SOURCE_REF,
+            entitlement_ref=_ENTITLEMENT_REF,
+            connect_timeout_seconds=1.0,
+            stop_timeout_seconds=1.0,
+        )
         params.update(overrides)
         return CtpGatewaySession(KEY, feed, stream, **params)
 
@@ -97,7 +128,10 @@ def _close_after_bounded_md_wrapper_exit(session, market, direct):
     md_receipt = client.last_stop_receipt
     assert client.stop_wait_calls >= 1 and direct._owner_closed is True
     assert type(md_receipt) is CtpNativeStopReceipt and md_receipt.complete is True
-    assert md_receipt.native_released is True and md_receipt.connection_generation == client.connection_generation
+    assert (
+        md_receipt.native_released is True
+        and md_receipt.connection_generation == client.connection_generation
+    )
     assert type(receipt) is CtpNativeStopReceipt and receipt.complete is True
     thread = stream._thread
     assert thread is not None
@@ -119,7 +153,11 @@ def test_one_trader_one_market_and_two_symbols_share_session(prepared):
     assert session.account_binding == feeds[0].trader_client._account_fingerprint
     market = session.market_provider
     first = market.subscribe(_key(), generation="market-g1")
-    second_key = _key(instrument=__import__("dataclasses").replace(_key().instrument, instrument_id="IH2612", native_symbol="IH2612"))
+    second_key = _key(
+        instrument=__import__("dataclasses").replace(
+            _key().instrument, instrument_id="IH2612", native_symbol="IH2612"
+        )
+    )
     second = market.subscribe(second_key, generation="market-g1")
     assert len(streams) == len(fake_md.instances) == 1
     assert market._known_handles[first].stream is market._known_handles[second].stream is streams[0]
@@ -132,26 +170,46 @@ def test_one_trader_one_market_and_two_symbols_share_session(prepared):
 
 def test_account_snapshot_active_order_uses_one_real_trader_with_fake_native(prepared, monkeypatch):
     create, _, _, feeds, natives, _, stops, _ = prepared
+
     class BorrowedIssuer(HmacIssuer):
         def __init__(self):
             super().__init__()
             self.close_calls = 0
+
         def close(self):
             self.close_calls += 1
+
     issuer = BorrowedIssuer()
     instrument = MarketInstrumentKey("ctp", "CFFEX", "simnow", "future", "IF2612", "IF2612")
     session = create(observation_issuer=issuer, observation_instruments=(instrument,))
     session.connect(generation="g", timeout=1)
     trader, native = feeds[0].trader_client, natives[0]
     calls = []
-    account = dict(AccountID="account", BrokerID="9999", CurrencyID="CNY", Balance=1000, Available=800)
-    order = dict(BrokerID="9999", InvestorID="account", InstrumentID="IF2612", ExchangeID="CFFEX",
-                 TradingDay="20261106", OrderSysID="SYS1", OrderStatus="1", Direction="0", ContingentCondition="1",
-                 CombOffsetFlag="0", VolumeTotalOriginal=3, VolumeTraded=1, OrderPriceType="2",
-                 LimitPrice=4001, InsertDate="20261106", InsertTime="00:00:00")
+    account = dict(
+        AccountID="account", BrokerID="9999", CurrencyID="CNY", Balance=1000, Available=800
+    )
+    order = dict(
+        BrokerID="9999",
+        InvestorID="account",
+        InstrumentID="IF2612",
+        ExchangeID="CFFEX",
+        TradingDay="20261106",
+        OrderSysID="SYS1",
+        OrderStatus="1",
+        Direction="0",
+        ContingentCondition="1",
+        CombOffsetFlag="0",
+        VolumeTotalOriginal=3,
+        VolumeTraded=1,
+        OrderPriceType="2",
+        LimitPrice=4001,
+        InsertDate="20261106",
+        InsertTime="00:00:00",
+    )
     native_order = CThostFtdcOrderField()
     for name, value in order.items():
         setattr(native_order, name, value)
+
     def responder(kind, rows):
         def submit(_field, request_id):
             calls.append(kind)
@@ -159,8 +217,12 @@ def test_account_snapshot_active_order_uses_one_real_trader_with_fake_native(pre
                 trader._handle_query_callback(kind, row, None, request_id, False)
             trader._handle_query_callback(kind, None, None, request_id, True)
             return 0
+
         return submit
-    monkeypatch.setattr(native, "ReqQryTradingAccount", responder("account", [account]), raising=False)
+
+    monkeypatch.setattr(
+        native, "ReqQryTradingAccount", responder("account", [account]), raising=False
+    )
     monkeypatch.setattr(native, "ReqQryInvestorPosition", responder("positions", []), raising=False)
     monkeypatch.setattr(native, "ReqQryOrder", responder("orders", [native_order]), raising=False)
     result = session.read_account(generation="g", timeout=1)
@@ -181,19 +243,40 @@ def test_snapshot_only_observer_refresh_rebinds_without_execution_queue(prepared
     session = create(observation_issuer=HmacIssuer(), observation_instruments=(instrument,))
     session.connect(generation="g", timeout=1)
     trader, native = feeds[0].trader_client, natives[0]
-    account = dict(AccountID="account", BrokerID="9999", CurrencyID="CNY", Balance=1000, Available=800)
-    order = dict(BrokerID="9999", InvestorID="account", InstrumentID="IF2612", ExchangeID="CFFEX",
-                 TradingDay="20261106", OrderSysID="SYS1", OrderStatus="3", Direction="0", ContingentCondition="1",
-                 CombOffsetFlag="0", VolumeTotalOriginal=3, VolumeTraded=0, OrderPriceType="2",
-                 LimitPrice=4001, InsertDate="20261106", InsertTime="00:00:00")
+    account = dict(
+        AccountID="account", BrokerID="9999", CurrencyID="CNY", Balance=1000, Available=800
+    )
+    order = dict(
+        BrokerID="9999",
+        InvestorID="account",
+        InstrumentID="IF2612",
+        ExchangeID="CFFEX",
+        TradingDay="20261106",
+        OrderSysID="SYS1",
+        OrderStatus="3",
+        Direction="0",
+        ContingentCondition="1",
+        CombOffsetFlag="0",
+        VolumeTotalOriginal=3,
+        VolumeTraded=0,
+        OrderPriceType="2",
+        LimitPrice=4001,
+        InsertDate="20261106",
+        InsertTime="00:00:00",
+    )
+
     def responder(kind, rows):
         def submit(_field, request_id):
             for row in rows:
                 trader._handle_query_callback(kind, row, None, request_id, False)
             trader._handle_query_callback(kind, None, None, request_id, True)
             return 0
+
         return submit
-    monkeypatch.setattr(native, "ReqQryTradingAccount", responder("account", [account]), raising=False)
+
+    monkeypatch.setattr(
+        native, "ReqQryTradingAccount", responder("account", [account]), raising=False
+    )
     monkeypatch.setattr(native, "ReqQryInvestorPosition", responder("positions", []), raising=False)
     monkeypatch.setattr(native, "ReqQryOrder", responder("orders", [order]), raising=False)
     before = session.read_account(generation="g", timeout=1).open_orders[0].order_id
@@ -228,7 +311,9 @@ def test_execution_observer_refresh_stays_blocked_with_generation_queue(prepared
 
 
 @pytest.mark.parametrize("issuer,instruments", [(HmacIssuer(), None), (None, ())])
-def test_observation_configuration_requires_issuer_and_instruments_together(prepared, issuer, instruments):
+def test_observation_configuration_requires_issuer_and_instruments_together(
+    prepared, issuer, instruments
+):
     create, _, _, feeds, natives, _, _, _ = prepared
     with pytest.raises(Exception):
         create(observation_issuer=issuer, observation_instruments=instruments)
@@ -237,7 +322,9 @@ def test_observation_configuration_requires_issuer_and_instruments_together(prep
 
 def test_observation_configuration_rejects_option_catalog_before_native_start(prepared):
     create, _, _, feeds, natives, _, _, _ = prepared
-    instrument = MarketInstrumentKey("ctp", "CFFEX", "simnow", "option", "IO2612-C-4000", "IO2612-C-4000")
+    instrument = MarketInstrumentKey(
+        "ctp", "CFFEX", "simnow", "option", "IO2612-C-4000", "IO2612-C-4000"
+    )
     with pytest.raises(CtpGatewaySessionError, match="INVALID_CONFIGURATION"):
         create(observation_issuer=HmacIssuer(), observation_instruments=(instrument,))
     assert feeds == [] and natives == []
@@ -250,14 +337,19 @@ def test_bad_feed_is_rejected_without_adopting_or_stopping(prepared, fault):
         with pytest.raises(CtpGatewaySessionError, match="INVALID_CONFIGURATION"):
             create(flow_account_scope="wrong")
         return
+
     def factory():
-        kwargs = {"account": {"user_id": "other"}, "flow": {"flow_account_scope": "other"},
-                  "environment": {"ctp_environment": "live"}}.get(fault, {})
+        kwargs = {
+            "account": {"user_id": "other"},
+            "flow": {"flow_account_scope": "other"},
+            "environment": {"ctp_environment": "live"},
+        }.get(fault, {})
         feed = feed_factory(**kwargs)
         if fault == "connected":
             feed._trader = object()
             feed._connected = True
         return feed
+
     session = create(feed=factory)
     with pytest.raises(Exception):
         session.connect(generation="g", timeout=1)
@@ -269,13 +361,18 @@ def test_bad_feed_is_rejected_without_adopting_or_stopping(prepared, fault):
 @pytest.mark.parametrize("fault", ["front", "flow", "account", "connected"])
 def test_bad_market_stream_is_not_started_or_stopped(prepared, fault):
     create, _, stream_factory, _, _, streams, _, fake_md = prepared
+
     def factory(key, queue):
-        kwargs = {"front": {"md_front": "tcp://different.invalid:99"},
-                  "flow": {"flow_account_scope": "other"}, "account": {"user_id": "other"}}.get(fault, {})
+        kwargs = {
+            "front": {"md_front": "tcp://different.invalid:99"},
+            "flow": {"flow_account_scope": "other"},
+            "account": {"user_id": "other"},
+        }.get(fault, {})
         stream = stream_factory(key, queue, **kwargs)
         if fault == "connected":
             stream._md_client = object()
         return stream
+
     session = create(stream=factory)
     session.connect(generation="g", timeout=1)
     with pytest.raises(CtpQuoteV2MarketProviderError):
@@ -291,9 +388,11 @@ def test_reconnect_requires_refresh_and_stop_uses_current_generation(prepared, m
     session.connect(generation="g", timeout=1)
     trader = feeds[0].trader_client
     old_scope = feeds[0].get_query_session_scope()
+
     def query_account(_field, request_id):
         trader._handle_query_callback("account", None, None, request_id, True)
         return 0
+
     monkeypatch.setattr(natives[0], "ReqQryTradingAccount", query_account, raising=False)
     old_result = feeds[0].query_account_result(timeout=1)
     assert old_result.complete
@@ -301,13 +400,18 @@ def test_reconnect_requires_refresh_and_stop_uses_current_generation(prepared, m
     with pytest.raises(Exception):
         _ = session.account_binding
     session.refresh_session()
-    assert feeds[0].get_query_session_scope().connection_generation != old_scope.connection_generation
+    assert (
+        feeds[0].get_query_session_scope().connection_generation != old_scope.connection_generation
+    )
     assert session.direct_provider._trader() is trader
     monkeypatch.setattr(feeds[0], "query_account_result", lambda *, timeout: old_result)
     with pytest.raises(Exception):
         session.read_account(generation="g", timeout=1)
     assert session.close() is True
-    assert session._reader.last_native_stop_receipt.connection_generation == trader.connection_generation
+    assert (
+        session._reader.last_native_stop_receipt.connection_generation
+        == trader.connection_generation
+    )
 
 
 def test_failed_close_keeps_custody_and_seals_borrowed_providers(prepared, monkeypatch):
@@ -336,22 +440,30 @@ def test_wrong_thread_and_fork_reject_cached_providers_before_locks(prepared):
     session.connect(generation="g", timeout=1)
     direct, market = session.direct_provider, session.market_provider
     errors = []
+
     def wrong_thread():
-        for operation in (lambda: session.account_binding, direct.session_generation, lambda: market.diagnostics):
+        for operation in (
+            lambda: session.account_binding,
+            direct.session_generation,
+            lambda: market.diagnostics,
+        ):
             try:
                 operation()
             except Exception:
                 errors.append(True)
+
     worker = threading.Thread(target=wrong_thread)
     worker.start()
     worker.join(timeout=2)
     assert len(errors) == 3
     # Hold the inherited lock across fork: a child must reject before acquiring it.
     ready, release = threading.Event(), threading.Event()
+
     def hold_lock():
         with direct._lock:
             ready.set()
             release.wait(5)
+
     holder = threading.Thread(target=hold_lock)
     holder.start()
     assert ready.wait(2)
@@ -359,7 +471,11 @@ def test_wrong_thread_and_fork_reject_cached_providers_before_locks(prepared):
     if pid == 0:
         signal.alarm(2)
         try:
-            for operation in (lambda: session.account_binding, direct.session_generation, lambda: market.diagnostics):
+            for operation in (
+                lambda: session.account_binding,
+                direct.session_generation,
+                lambda: market.diagnostics,
+            ):
                 try:
                     operation()
                 except Exception:
@@ -379,17 +495,38 @@ def test_interrupted_start_keeps_same_attempt_until_typed_stop(prepared, monkeyp
     from bt_api_ctp.ctp.client import CtpNativeStartupStopReceipt
 
     create, _, _, feeds, _, _, _, _ = prepared
+
     def interrupted(trader, **kwargs):
         trader._startup_api_attempt_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         trader._startup_api_phase = "factory_uncertain"
         trader._api = _NativeApi()
         raise RuntimeError("synthetic startup interrupted")
+
     def stop_startup(trader, *, timeout):
         if trader._startup_api_phase == "factory_uncertain":
-            return CtpNativeStartupStopReceipt("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "factory_uncertain", 0,
-                None, False, False, None, False, _client_binding=trader._startup_api_client_binding)
-        return CtpNativeStartupStopReceipt("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "api_created_released", 0,
-            True, False, True, False, False, _client_binding=trader._startup_api_client_binding)
+            return CtpNativeStartupStopReceipt(
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "factory_uncertain",
+                0,
+                None,
+                False,
+                False,
+                None,
+                False,
+                _client_binding=trader._startup_api_client_binding,
+            )
+        return CtpNativeStartupStopReceipt(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "api_created_released",
+            0,
+            True,
+            False,
+            True,
+            False,
+            False,
+            _client_binding=trader._startup_api_client_binding,
+        )
+
     monkeypatch.setattr(TraderClient, "start", interrupted)
     monkeypatch.setattr(TraderClient, "stop_startup_and_wait", stop_startup)
     session = create()
@@ -411,10 +548,12 @@ def test_failed_trader_stop_retains_exact_owner_until_receipt(prepared, monkeypa
     session.connect(generation="g", timeout=1)
     trader = feeds[0].trader_client
     real_stop = TraderClient.stop_and_wait
+
     def failed_stop(self, *, timeout):
         if failure == "exception":
             raise RuntimeError("synthetic stop failure")
         return CtpNativeStopReceipt(self.connection_generation + 1, False, True, True, False, False)
+
     monkeypatch.setattr(TraderClient, "stop_and_wait", failed_stop)
     assert session.close() is False
     assert feeds[0].trader_client is trader and session._feed is feeds[0]
@@ -422,7 +561,9 @@ def test_failed_trader_stop_retains_exact_owner_until_receipt(prepared, monkeypa
     assert session.close() is True
 
 
-def test_public_market_handle_cannot_reach_owned_stream_and_copies_are_refused(prepared, monkeypatch):
+def test_public_market_handle_cannot_reach_owned_stream_and_copies_are_refused(
+    prepared, monkeypatch
+):
     import copy
     from dataclasses import FrozenInstanceError, replace
 
@@ -438,22 +579,32 @@ def test_public_market_handle_cannot_reach_owned_stream_and_copies_are_refused(p
         assert not hasattr(handle, name)
     with pytest.raises(FrozenInstanceError):
         handle.generation = "forged"
-    for forged in (copy.copy(handle), replace(handle), CtpQuoteV2MarketHandle(handle.key, handle.generation)):
+    for forged in (
+        copy.copy(handle),
+        replace(handle),
+        CtpQuoteV2MarketHandle(handle.key, handle.generation),
+    ):
         assert market.unsubscribe(forged) is False
         assert market.poll(forged, limit=1) == ()
         assert market.source_epoch_reset_required(forged) is False
         assert market.source_recovery_state(forged) is None
         assert market.acknowledge_source_epoch_reset(forged, epoch="e") is False
-        assert market.describe_source(forged, key=handle.key, generation="m",
-                                      stream_id=handle.key.stream_id, epoch="e") is None
+        assert (
+            market.describe_source(
+                forged, key=handle.key, generation="m", stream_id=handle.key.stream_id, epoch="e"
+            )
+            is None
+        )
     assert market.diagnostics["active_handles"] == 1
     results = []
+
     def outsider():
         results.append(not hasattr(handle, "stream"))
         try:
             market.unsubscribe(handle)
         except CtpQuoteV2MarketProviderError:
             results.append(True)
+
     worker = threading.Thread(target=outsider)
     worker.start()
     worker.join(timeout=2)
@@ -509,7 +660,9 @@ def test_close_waits_for_exact_md_wrapper_even_after_native_receipt(prepared, mo
     assert client.stop_wait_calls >= 1 and len(stops) == 1
 
 
-def test_gateway_md_coordinator_binds_each_checked_stream_and_releases_on_close(prepared, monkeypatch):
+def test_gateway_md_coordinator_binds_each_checked_stream_and_releases_on_close(
+    prepared, monkeypatch
+):
     from bt_api_py.gateway_dispatch_claim import GatewayDispatchClaimCoordinator
 
     create, _, _, _, _, streams, _, fake_md = prepared
@@ -524,7 +677,8 @@ def test_gateway_md_coordinator_binds_each_checked_stream_and_releases_on_close(
     monkeypatch.setattr(fake_md, "_bind_gateway_md_dispatch_coordinator", fake_bind, raising=False)
     session = create()
     session._bind_gateway_md_stream_dispatch_coordinator(
-        coordinator, account_scope=KEY.account_key_id, service_generation="service-g1")
+        coordinator, account_scope=KEY.account_key_id, service_generation="service-g1"
+    )
     session.connect(generation="service-g1", timeout=1)
     market = session.market_provider
     handle = market.subscribe(_key(), generation="market-g1")
@@ -573,7 +727,8 @@ def test_gateway_md_coordinator_closed_after_connect_blocks_native_md_start(prep
     coordinator = GatewayDispatchClaimCoordinator(KEY.account_key_id, "service-g1")
     session = create()
     session._bind_gateway_md_stream_dispatch_coordinator(
-        coordinator, account_scope=KEY.account_key_id, service_generation="service-g1")
+        coordinator, account_scope=KEY.account_key_id, service_generation="service-g1"
+    )
     session.connect(generation="service-g1", timeout=1)
     coordinator.close()
     with pytest.raises(CtpQuoteV2MarketProviderError, match="CTP_MARKET_STREAM_FACTORY_FAILED"):
@@ -595,11 +750,14 @@ def test_gateway_md_source_validation_precedes_coordinator_binding(prepared, mon
         called.append(True)
         raise AssertionError("untrusted stream reached coordinator binding")
 
-    monkeypatch.setattr(CtpMarketStream, "_bind_gateway_md_stream_dispatch_coordinator", unexpected_bind)
+    monkeypatch.setattr(
+        CtpMarketStream, "_bind_gateway_md_stream_dispatch_coordinator", unexpected_bind
+    )
     coordinator = GatewayDispatchClaimCoordinator(KEY.account_key_id, "service-g1")
     session = create(stream=bad_stream)
     session._bind_gateway_md_stream_dispatch_coordinator(
-        coordinator, account_scope=KEY.account_key_id, service_generation="service-g1")
+        coordinator, account_scope=KEY.account_key_id, service_generation="service-g1"
+    )
     session.connect(generation="service-g1", timeout=1)
     with pytest.raises(CtpQuoteV2MarketProviderError, match="CTP_MARKET_STREAM_FACTORY_FAILED"):
         session.market_provider.subscribe(_key(), generation="market-g1")
@@ -618,10 +776,13 @@ def test_gateway_md_coordinator_lost_during_bind_fails_before_native_start(prepa
         original(stream, *args, **kwargs)
         coordinator.close()
 
-    monkeypatch.setattr(CtpMarketStream, "_bind_gateway_md_stream_dispatch_coordinator", bind_then_close)
+    monkeypatch.setattr(
+        CtpMarketStream, "_bind_gateway_md_stream_dispatch_coordinator", bind_then_close
+    )
     session = create()
     session._bind_gateway_md_stream_dispatch_coordinator(
-        coordinator, account_scope=KEY.account_key_id, service_generation="service-g1")
+        coordinator, account_scope=KEY.account_key_id, service_generation="service-g1"
+    )
     session.connect(generation="service-g1", timeout=1)
     with pytest.raises(CtpQuoteV2MarketProviderError, match="CTP_MARKET_STREAM_FACTORY_FAILED"):
         session.market_provider.subscribe(_key(), generation="market-g1")

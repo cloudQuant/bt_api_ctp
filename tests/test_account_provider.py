@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 import threading
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -11,7 +11,6 @@ from uuid import uuid4
 import pytest
 from bt_api_base.account_protocol import AccountKey
 from bt_api_base.market_protocol import MarketInstrumentKey
-
 from test_account_provider_execution_observations import HmacIssuer
 
 from bt_api_ctp.account_provider import (
@@ -40,8 +39,8 @@ _ACCOUNT_KEY = AccountKey(
     account_id="investor-test",
     subaccount_id="broker-test",
 )
-_STARTED = datetime(2026, 10, 17, 1, 29, tzinfo=timezone.utc)
-_COMPLETED = datetime(2026, 10, 17, 1, 30, tzinfo=timezone.utc)
+_STARTED = datetime(2026, 10, 17, 1, 29, tzinfo=UTC)
+_COMPLETED = datetime(2026, 10, 17, 1, 30, tzinfo=UTC)
 _FINGERPRINT = "a" * 16
 _SOURCE_TAGS = ("source", "epoch", "api", "spi", 1, 7)
 _INSTRUMENT = MarketInstrumentKey("ctp", "CFFEX", "simnow", "future", "IF2612", "IF2612")
@@ -214,7 +213,7 @@ def _provider(feed: _Feed, **settings) -> CtpReadOnlyAccountSessionProvider:
     return CtpReadOnlyAccountSessionProvider(
         lambda: feed,
         monotonic_clock=lambda: 102.0,
-        utc_clock=lambda: datetime(2026, 10, 17, 2, 0, tzinfo=timezone.utc),
+        utc_clock=lambda: datetime(2026, 10, 17, 2, 0, tzinfo=UTC),
         **settings,
     )
 
@@ -287,13 +286,16 @@ def test_ctp_account_provider_projects_complete_generation_bound_readonly_snapsh
 def test_ctp_account_provider_rejects_active_order_without_observation_binding() -> None:
     provider = _provider(_Feed())
     provider.connect(account_key=_ACCOUNT_KEY, generation="service-gen-1", timeout=2.0)
-    with pytest.raises(CtpAccountSessionProviderError, match="ORDER_OBSERVATION_IDENTITY_UNAVAILABLE"):
+    with pytest.raises(
+        CtpAccountSessionProviderError, match="ORDER_OBSERVATION_IDENTITY_UNAVAILABLE"
+    ):
         provider.read_account(generation="service-gen-1", timeout=2.0)
 
 
 def _connected_snapshot(feed, issuer, instruments=(_INSTRUMENT,), **settings):
-    provider = _provider(feed, execution_observation_issuer=issuer,
-                         execution_instruments=instruments, **settings)
+    provider = _provider(
+        feed, execution_observation_issuer=issuer, execution_instruments=instruments, **settings
+    )
     provider.connect(account_key=_ACCOUNT_KEY, generation="service-gen-1", timeout=2.0)
     return provider
 
@@ -318,18 +320,27 @@ def test_active_order_uses_stable_opaque_id_without_strategy_attribution() -> No
         assert value not in public
 
 
-@pytest.mark.parametrize("fault", ["day", "account", "broker", "catalog", "missing", "time", "duplicate", "option"])
+@pytest.mark.parametrize(
+    "fault", ["day", "account", "broker", "catalog", "missing", "time", "duplicate", "option"]
+)
 def test_active_order_any_unprojectable_row_blocks_complete_snapshot(fault):
     feed = _Feed()
     row = feed.rows["orders"][0]
     instruments = (_INSTRUMENT,)
-    if fault == "day": row["TradingDay"] = "20261018"
-    elif fault == "account": row["InvestorID"] = "other"
-    elif fault == "broker": row["BrokerID"] = "other"
-    elif fault == "catalog": row["InstrumentID"] = "UNKNOWN"
-    elif fault == "missing": del row["Direction"]
-    elif fault == "time": row["InsertTime"] = "invalid"
-    elif fault == "duplicate": feed.rows["orders"] = (row, dict(row))
+    if fault == "day":
+        row["TradingDay"] = "20261018"
+    elif fault == "account":
+        row["InvestorID"] = "other"
+    elif fault == "broker":
+        row["BrokerID"] = "other"
+    elif fault == "catalog":
+        row["InstrumentID"] = "UNKNOWN"
+    elif fault == "missing":
+        del row["Direction"]
+    elif fault == "time":
+        row["InsertTime"] = "invalid"
+    elif fault == "duplicate":
+        feed.rows["orders"] = (row, dict(row))
     else:
         instruments = (replace(_INSTRUMENT, product_type="option"),)
     provider = _connected_snapshot(feed, HmacIssuer(), instruments)
@@ -395,10 +406,13 @@ def test_triggered_or_pending_condition_orders_are_not_reported_as_plain_orders(
 
 def test_snapshot_never_invokes_managed_resolver():
     feed = _Feed()
+
     def fail(*args):
         raise AssertionError("managed resolver must not be called by account snapshot")
-    provider = _connected_snapshot(feed, HmacIssuer(), execution_order_resolver=fail,
-                                   execution_scope_ref="strategy-test")
+
+    provider = _connected_snapshot(
+        feed, HmacIssuer(), execution_order_resolver=fail, execution_scope_ref="strategy-test"
+    )
     order = provider.read_account(generation="service-gen-1", timeout=2.0).open_orders[0]
     assert order.client_order_id is None
 
@@ -415,10 +429,16 @@ def test_explicit_account_snapshot_issuer_takes_priority_over_execution_issuer()
     )
     reader.connect(account_key=_ACCOUNT_KEY, generation="service-gen-1", timeout=2.0)
     combined = reader.read_account(generation="service-gen-1", timeout=2.0).open_orders[0].order_id
-    separate = _provider(_Feed(), account_observation_issuer=snapshot_issuer,
-                         account_observation_instruments=(_INSTRUMENT,))
+    separate = _provider(
+        _Feed(),
+        account_observation_issuer=snapshot_issuer,
+        account_observation_instruments=(_INSTRUMENT,),
+    )
     separate.connect(account_key=_ACCOUNT_KEY, generation="service-gen-1", timeout=2.0)
-    assert combined == separate.read_account(generation="service-gen-1", timeout=2.0).open_orders[0].order_id
+    assert (
+        combined
+        == separate.read_account(generation="service-gen-1", timeout=2.0).open_orders[0].order_id
+    )
     assert reader._execution is not None and separate._execution is None
     assert separate.read_execution_observations is None
 
@@ -526,9 +546,10 @@ def test_full_account_read_checks_every_native_scope_field(
             else:
                 filters[native_field] = nonempty
             values = tuple(sorted(filters.items()))
-            result = _attach_query_source(result, replace(
-                result.query_source, request_filters=values, request_intent_filters=values
-            ))
+            result = _attach_query_source(
+                result,
+                replace(result.query_source, request_filters=values, request_intent_filters=values),
+            )
         return result
 
     monkeypatch.setattr(feed, "_query", query)
@@ -569,15 +590,21 @@ def test_full_account_read_accepts_empty_complete_position_and_order_results() -
 
 @pytest.mark.parametrize(
     ("family", "native_family"),
-    [("account", "account"), ("positions", "positions"),
-     ("orders", "orders"), ("open_orders", "orders")],
+    [
+        ("account", "account"),
+        ("positions", "positions"),
+        ("orders", "orders"),
+        ("open_orders", "orders"),
+    ],
 )
 def test_query_service_uses_exact_complete_native_scope(family, native_family) -> None:
     from bt_api_ctp.query_service import CtpProviderQueryService, _native_filter_map_matches
 
     service = object.__new__(CtpProviderQueryService)
     service._session = SimpleNamespace(
-        broker_id="broker-test", investor_id="investor-test", environment="simnow",
+        broker_id="broker-test",
+        investor_id="investor-test",
+        environment="simnow",
         trading_day="20261017",
     )
     service._observation_route_ready = True
@@ -594,6 +621,7 @@ def test_query_service_uses_exact_complete_native_scope(family, native_family) -
 @pytest.mark.parametrize("condition", ["1", "2", None])
 def test_query_service_open_order_projection_never_hides_unsupported_conditions(condition):
     from bt_api_base.query_protocol import QueryCompleteness, QueryRequest
+
     from bt_api_ctp.query_service import CtpProviderQueryService
 
     feed = _Feed()
@@ -602,15 +630,18 @@ def test_query_service_open_order_projection_never_hides_unsupported_conditions(
     else:
         feed.rows["orders"][0]["ContingentCondition"] = condition
     reader = _connected_snapshot(feed, HmacIssuer())
-    projector = reader._execution_projector(reader._session_scope, _ACCOUNT_KEY,
-                                             managed_correlation=False)
+    projector = reader._execution_projector(
+        reader._session_scope, _ACCOUNT_KEY, managed_correlation=False
+    )
     service = object.__new__(CtpProviderQueryService)
     service._session = projector._session
     service._execution_query_projector = projector
     result = feed.query_orders_result(timeout=1)
     request = QueryRequest("request-test", "open_orders")
     snapshot, _ = service._project_snapshot(
-        request, result, ((result, dict(_full_account_filters("orders"))),),
+        request,
+        result,
+        ((result, dict(_full_account_filters("orders"))),),
         {("CFFEX", "IF2612"): "future"},
     )
     if condition == "1":
@@ -624,31 +655,55 @@ def test_query_service_open_order_projection_never_hides_unsupported_conditions(
 @pytest.mark.parametrize("family", ["positions", "orders"])
 def test_reconciliation_accepts_full_scope_and_rejects_missing_filter(family) -> None:
     import time
+
     from bt_api_ctp.reconciliation_authority import CtpReconciliationAuthority
 
     issuer = object()
-    current_time = datetime.now(timezone.utc)
+    current_time = datetime.now(UTC)
     monotonic = time.monotonic()
     binding = SimpleNamespace(
-        _issuer=issuer, _source_tags=None, _captured_monotonic=monotonic - 1,
-        connection_generation=7, account_fingerprint=_FINGERPRINT,
-        trading_day="20261017", broker_id="broker-test", investor_id="investor-test",
+        _issuer=issuer,
+        _source_tags=None,
+        _captured_monotonic=monotonic - 1,
+        connection_generation=7,
+        account_fingerprint=_FINGERPRINT,
+        trading_day="20261017",
+        broker_id="broker-test",
+        investor_id="investor-test",
     )
     result = QueryResult(
-        request_type=family, request_id=1, connection_generation=7,
-        account_fingerprint=_FINGERPRINT, started_at_utc=current_time,
-        completed_at_utc=current_time, is_last_seen=True, error_code=0,
-        error_message="", timed_out=False, complete=True, records=(), submit_code=0,
-        first_completion_origin="success", completion_origin="success",
+        request_type=family,
+        request_id=1,
+        connection_generation=7,
+        account_fingerprint=_FINGERPRINT,
+        started_at_utc=current_time,
+        completed_at_utc=current_time,
+        is_last_seen=True,
+        error_code=0,
+        error_message="",
+        timed_out=False,
+        complete=True,
+        records=(),
+        submit_code=0,
+        first_completion_origin="success",
+        completion_origin="success",
     )
     filters = _full_account_filters(family)
     source = _new_query_source(
-        issuer=issuer, request_type=family, request_id=1,
-        account_fingerprint=_FINGERPRINT, connection_generation=7,
-        trading_day="20261017", broker_id="broker-test", investor_id="investor-test",
-        started_at_utc=current_time, completed_at_utc=current_time,
-        started_monotonic=monotonic, completed_monotonic=monotonic,
-        records_sha256=_query_records_digest(()), request_filters=filters,
+        issuer=issuer,
+        request_type=family,
+        request_id=1,
+        account_fingerprint=_FINGERPRINT,
+        connection_generation=7,
+        trading_day="20261017",
+        broker_id="broker-test",
+        investor_id="investor-test",
+        started_at_utc=current_time,
+        completed_at_utc=current_time,
+        started_monotonic=monotonic,
+        completed_monotonic=monotonic,
+        records_sha256=_query_records_digest(()),
+        request_filters=filters,
         request_intent_filters=filters,
     )
     authority = object.__new__(CtpReconciliationAuthority)
@@ -762,7 +817,7 @@ def test_production_feed_rejects_completed_preconnection_generation_zero_stop(
         lambda: feed,
         stop_timeout_seconds=0.05,
         monotonic_clock=lambda: 102.0,
-        utc_clock=lambda: datetime(2026, 10, 17, 2, 0, tzinfo=timezone.utc),
+        utc_clock=lambda: datetime(2026, 10, 17, 2, 0, tzinfo=UTC),
     )
 
     try:
@@ -865,7 +920,7 @@ def test_production_feed_preinit_start_failure_closes_with_released_startup_rece
         lambda: feed,
         stop_timeout_seconds=0.05,
         monotonic_clock=lambda: 102.0,
-        utc_clock=lambda: datetime(2026, 10, 17, 2, 0, tzinfo=timezone.utc),
+        utc_clock=lambda: datetime(2026, 10, 17, 2, 0, tzinfo=UTC),
     )
 
     with pytest.raises(CtpAccountSessionProviderError, match="SESSION_NOT_CONNECTED"):
@@ -997,9 +1052,7 @@ def test_ctp_account_provider_rejects_borrowed_request_feed_before_connect_or_st
     borrowed = BorrowedRequestFeed()
     provider = _provider(WrapperFeed(borrowed))
 
-    with pytest.raises(
-        CtpAccountSessionProviderError, match="INVALID_PROVIDER_CONFIGURATION"
-    ):
+    with pytest.raises(CtpAccountSessionProviderError, match="INVALID_PROVIDER_CONFIGURATION"):
         provider.connect(account_key=_ACCOUNT_KEY, generation="service-gen-1", timeout=2.0)
 
     assert borrowed.connect_calls == 0
@@ -1016,9 +1069,7 @@ def test_ctp_account_provider_rejects_preconnected_borrowed_trader_without_stopp
     feed._trader = borrowed
     provider = _provider(feed)
 
-    with pytest.raises(
-        CtpAccountSessionProviderError, match="INVALID_PROVIDER_CONFIGURATION"
-    ):
+    with pytest.raises(CtpAccountSessionProviderError, match="INVALID_PROVIDER_CONFIGURATION"):
         provider.connect(account_key=_ACCOUNT_KEY, generation="service-gen-1", timeout=2.0)
 
     assert feed.connect_calls == 0
@@ -1070,4 +1121,3 @@ def test_ctp_account_provider_projects_curr_and_frozen_margin_into_locked() -> N
     finally:
         assert bad_provider.close() is False
         assert bad_provider.close() is True
-

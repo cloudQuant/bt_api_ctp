@@ -1,7 +1,7 @@
 """Versioned mock-only local interruptions, never exchange evidence."""
 
 from copy import deepcopy
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 import yaml
@@ -98,8 +98,8 @@ def test_day_interruption_half_open_and_contract_option_isolation():
     assert after.window_id.startswith("interrupt.") and after.window_id.endswith(".post")
     assert before.window_id != after.window_id
     start, end = (
-        datetime(2026, 6, 2, 2, tzinfo=timezone.utc),
-        datetime(2026, 6, 2, 2, 30, tzinfo=timezone.utc),
+        datetime(2026, 6, 2, 2, tzinfo=UTC),
+        datetime(2026, 6, 2, 2, 30, tzinfo=UTC),
     )
     assert before.start_local.hour == 9 and before.end_local.hour == 10
     assert (

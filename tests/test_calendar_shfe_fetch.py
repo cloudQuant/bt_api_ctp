@@ -1,11 +1,10 @@
 """Synthetic HTML and fake transports only; these tests never access a network."""
 
 import json
-import socket
 import ssl
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -107,7 +106,7 @@ def test_fixed_https_source_fetches_into_real_parser_without_official_fact_claim
         (Response(headers={"Content-Length": "1000"}), "RESPONSE_TOO_LARGE"),
         (Response(body=b"x" * 101), "RESPONSE_TOO_LARGE"),
         (Response(body=b""), "EMPTY_RESPONSE"),
-        (Response(read_error=socket.timeout("sensitive")), "NETWORK_TIMEOUT"),
+        (Response(read_error=TimeoutError("sensitive")), "NETWORK_TIMEOUT"),
     ],
 )
 def test_http_status_and_read_size_failures_are_distinct(response, status):
@@ -122,7 +121,7 @@ def test_http_status_and_read_size_failures_are_distinct(response, status):
     "error,status",
     [
         (ssl.SSLCertVerificationError("private"), "TLS_ERROR"),
-        (socket.timeout("private"), "NETWORK_TIMEOUT"),
+        (TimeoutError("private"), "NETWORK_TIMEOUT"),
         (OSError("private"), "NETWORK_ERROR"),
     ],
 )
@@ -153,7 +152,7 @@ def test_roundtrip_preserves_parser_candidate_and_status():
     result = fetcher.collect_shfe_page(runner=lambda *args: (restored_status, restored))
     assert result.status == page.status and result.transport_status == "HTTP_OK"
     assert result.collected_at.utcoffset() == timedelta(0)
-    assert result.collected_at <= datetime.now(timezone.utc)
+    assert result.collected_at <= datetime.now(UTC)
     assert result.verification == "UNVERIFIED"
 
 
@@ -377,7 +376,7 @@ def test_holiday_fixed_endpoint_and_candidate_roundtrip():
         (Response(headers={"Content-Length": "101"}), "RESPONSE_TOO_LARGE"),
         (Response(body=b"x" * 101), "RESPONSE_TOO_LARGE"),
         (Response(body=b""), "EMPTY_RESPONSE"),
-        (Response(read_error=socket.timeout("private")), "NETWORK_TIMEOUT"),
+        (Response(read_error=TimeoutError("private")), "NETWORK_TIMEOUT"),
     ],
 )
 def test_holiday_transport_is_bounded_and_failures_are_explicit(response, status):
@@ -392,7 +391,7 @@ def test_holiday_transport_is_bounded_and_failures_are_explicit(response, status
     "error,status",
     [
         (ssl.SSLCertVerificationError("private"), "TLS_ERROR"),
-        (socket.timeout("private"), "NETWORK_TIMEOUT"),
+        (TimeoutError("private"), "NETWORK_TIMEOUT"),
         (OSError("private"), "NETWORK_ERROR"),
     ],
 )

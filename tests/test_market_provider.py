@@ -154,9 +154,7 @@ class _SyntheticMdClient:
             SimpleNamespace(ErrorID=error_id),
             request_id,
             is_last,
-            self.connection_generation
-            if connection_generation is None
-            else connection_generation,
+            self.connection_generation if connection_generation is None else connection_generation,
         )
 
     def emit_subscription_batch(
@@ -244,9 +242,9 @@ def _manual_ack_stream(
     monkeypatch.setattr(live_ctp_feed.ctp_client, "MdClient", make_client)
     queue = BoundedCtpQuoteV2Queue(capacity=8)
     stream = _stream_factory(_key(), queue)
-    assert stream.subscribe_topics(
-        [{"topic": "tick", "symbol": symbol} for symbol in symbols]
-    ) is None
+    assert (
+        stream.subscribe_topics([{"topic": "tick", "symbol": symbol} for symbol in symbols]) is None
+    )
     assert stream.enable_quote_v2_service_readiness() is True
     stream.connect()
     (client,) = _SyntheticMdClient.instances
@@ -283,9 +281,7 @@ def _emit_synthetic_tick(client: _SyntheticMdClient, symbol: str, second: int) -
 def test_service_readiness_requires_all_symbols_and_terminal_ack_then_a_fresh_tick(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    stream, client, queue = _manual_ack_stream(
-        monkeypatch, ("IF2612", "IH2612")
-    )
+    stream, client, queue = _manual_ack_stream(monkeypatch, ("IF2612", "IH2612"))
     try:
         # The response order is reversed from the requested topics. A tick for
         # the non-final response cannot make the shared stream ready.
@@ -348,9 +344,7 @@ def test_invalid_subscribe_responses_fail_service_readiness_closed(
 def test_terminal_subscribe_response_rejects_late_other_symbol(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    stream, client, _queue = _manual_ack_stream(
-        monkeypatch, ("IF2612", "IH2612")
-    )
+    stream, client, _queue = _manual_ack_stream(monkeypatch, ("IF2612", "IH2612"))
     try:
         client.emit_subscription_ack("IF2612", request_id=41, is_last=True)
         client.emit_subscription_ack("IH2612", request_id=41, is_last=False)
@@ -448,9 +442,7 @@ def test_ctp_market_provider_rejects_unbound_receipt_facts(
     monkeypatch.setattr(live_ctp_feed.ctp_client, "MdClient", _SyntheticMdClient)
     project = market_provider_module.project_ctp_market_tick
 
-    def project_with_tampered_receipt(
-        item: object, key: object, scope: object, receipt: dict
-    ):
+    def project_with_tampered_receipt(item: object, key: object, scope: object, receipt: dict):
         tampered = dict(receipt)
         tampered[field] = value
         return project(item, key, scope, tampered)
@@ -512,7 +504,11 @@ def test_ctp_market_provider_shares_one_authenticated_session_across_keys_and_un
     client.next_request_id = 1
     second = provider.subscribe(second_key, generation="hub-generation-b")
     assert len(streams) == 1
-    assert provider._known_handles[first].stream is provider._known_handles[second].stream is streams[0]
+    assert (
+        provider._known_handles[first].stream
+        is provider._known_handles[second].stream
+        is streams[0]
+    )
     assert client.subscribed == ["IF2612", "IH2612"]
     assert provider._known_handles[first].stream._quote_v2_service_symbol_request_ids == {
         "IF2612": 1,
@@ -648,7 +644,12 @@ def test_incremental_keys_keep_one_md_epoch_and_preserve_queued_ticks(
     assert provider._known_handles[first].queue.size == 1
     emit("IF2612", 1)
     assert provider._known_handles[first].queue.size == 2
-    assert provider._known_handles[first].stream._quote_v2_subscription_metadata["IF2612"]["subscription_epoch"] == 1
+    assert (
+        provider._known_handles[first].stream._quote_v2_subscription_metadata["IF2612"][
+            "subscription_epoch"
+        ]
+        == 1
+    )
 
     second = provider.subscribe(keys[1], generation="hub-generation-b")
     emit("IH2612", 2)
@@ -661,7 +662,9 @@ def test_incremental_keys_keep_one_md_epoch_and_preserve_queued_ticks(
     assert provider._known_handles[third].queue.size == 0
     assert {
         symbol: metadata["subscription_epoch"]
-        for symbol, metadata in provider._known_handles[first].stream._quote_v2_subscription_metadata.items()
+        for symbol, metadata in provider._known_handles[
+            first
+        ].stream._quote_v2_subscription_metadata.items()
     } == {"IF2612": 1, "IH2612": 1, "IC2612": 1}
 
     for symbol in ("IF2612", "IH2612", "IC2612"):
@@ -671,10 +674,13 @@ def test_incremental_keys_keep_one_md_epoch_and_preserve_queued_ticks(
     second_events = provider.poll(second, limit=8)
     third_events = provider.poll(third, limit=8)
     assert [event.data["instrument"]["native_symbol"] for event in first_events] == [
-        "IF2612", "IF2612", "IF2612"
+        "IF2612",
+        "IF2612",
+        "IF2612",
     ]
     assert [event.data["instrument"]["native_symbol"] for event in second_events] == [
-        "IH2612", "IH2612"
+        "IH2612",
+        "IH2612",
     ]
     assert [event.data["instrument"]["native_symbol"] for event in third_events] == ["IC2612"]
     assert {
@@ -739,7 +745,11 @@ def test_retired_symbol_requires_confirmed_fresh_stream_before_resubscribe(
         provider.subscribe(keys[0], generation="hub-generation-a2")
     assert error.value.code == "CTP_MARKET_FRESH_STREAM_REQUIRED"
     assert tuple(old_client.subscribed) == subscribe_calls_before_readd
-    assert provider._source_scope is source_scope_before_readd is provider._known_handles[second].source_scope
+    assert (
+        provider._source_scope
+        is source_scope_before_readd
+        is provider._known_handles[second].source_scope
+    )
     assert old_stream.get_quote_clock_source_scope() is provider._known_handles[second].source_scope
     assert provider.diagnostics["active_handles"] == 1
     assert provider._known_handles[second].active is True
@@ -882,7 +892,10 @@ def test_retired_symbol_limit_fences_additions_but_allows_provider_release(
     # teardown sequence to continue.
     assert provider.unsubscribe(first) is True
     assert len(retired) == live_ctp_feed._MAX_CTP_QUOTE_V2_RETIRED_SYMBOLS
-    assert provider._known_handles[first].active is False and provider._known_handles[second].active is True
+    assert (
+        provider._known_handles[first].active is False
+        and provider._known_handles[second].active is True
+    )
     assert provider.diagnostics["active_handles"] == 1
     assert tuple(client.unsubscribed) == ("IF2612",)
     native_symbols_before_fenced_add = tuple(client.subscribed)
@@ -894,7 +907,10 @@ def test_retired_symbol_limit_fences_additions_but_allows_provider_release(
     assert tuple(client.subscribed) == native_symbols_before_fenced_add
     assert client.subscribe_additional_calls == native_add_calls_before_fenced_add
     assert provider._source_scope is provider._known_handles[second].source_scope
-    assert provider._known_handles[second].stream.get_quote_clock_source_scope() is provider._known_handles[second].source_scope
+    assert (
+        provider._known_handles[second].stream.get_quote_clock_source_scope()
+        is provider._known_handles[second].source_scope
+    )
 
     # The remaining handle can still be released, and its final release stops
     # the exact native session despite the full retired-symbol ledger.
@@ -1196,13 +1212,16 @@ def test_ctp_market_provider_reconnect_requires_stop_ack_tick_and_hub_epoch(
     second_handle = provider.subscribe(second_key, generation="hub-generation-r1")
     old_client = created[0]
     old_scope = provider._known_handles[handle].source_scope
-    assert provider.describe_source(
-        handle,
-        key=handle.key,
-        generation=handle.generation,
-        stream_id=handle.key.stream_id,
-        epoch="hub-epoch-r1",
-    ) is not None
+    assert (
+        provider.describe_source(
+            handle,
+            key=handle.key,
+            generation=handle.generation,
+            stream_id=handle.key.stream_id,
+            epoch="hub-epoch-r1",
+        )
+        is not None
+    )
 
     # This native observation is queued before disconnect and must be drained
     # with the old source epoch, never relabelled onto the replacement client.
@@ -1268,31 +1287,33 @@ def test_ctp_market_provider_reconnect_requires_stop_ack_tick_and_hub_epoch(
     assert new_scope is not old_scope
     assert new_scope.connection_generation > old_scope.connection_generation
     assert new_scope.clock_source_session_id != old_scope.clock_source_session_id
-    assert provider.describe_source(
-        handle,
-        key=handle.key,
-        generation=handle.generation,
-        stream_id=handle.key.stream_id,
-        epoch="hub-epoch-r1",
-    ) is None
-    assert provider.describe_source(
-        second_handle,
-        key=second_handle.key,
-        generation=second_handle.generation,
-        stream_id=second_handle.key.stream_id,
-        epoch="hub-epoch-r1",
-    ) is None
+    assert (
+        provider.describe_source(
+            handle,
+            key=handle.key,
+            generation=handle.generation,
+            stream_id=handle.key.stream_id,
+            epoch="hub-epoch-r1",
+        )
+        is None
+    )
+    assert (
+        provider.describe_source(
+            second_handle,
+            key=second_handle.key,
+            generation=second_handle.generation,
+            stream_id=second_handle.key.stream_id,
+            epoch="hub-epoch-r1",
+        )
+        is None
+    )
 
     # Hub reset/ack is an owner-thread barrier. Only after it accepts a new
     # epoch can a subsequent native tick become a public provider event.
-    assert provider.acknowledge_source_epoch_reset(
-        handle, epoch="hub-epoch-r2"
-    ) is True
+    assert provider.acknowledge_source_epoch_reset(handle, epoch="hub-epoch-r2") is True
     assert provider.source_epoch_reset_required(handle) is False
     assert provider.source_epoch_reset_required(second_handle) is True
-    assert provider.acknowledge_source_epoch_reset(
-        second_handle, epoch="hub-epoch-r2"
-    ) is True
+    assert provider.acknowledge_source_epoch_reset(second_handle, epoch="hub-epoch-r2") is True
     assert provider.source_epoch_reset_required(handle) is False
     old_client.emit_tick(
         InstrumentID="IF2612",
@@ -1427,9 +1448,7 @@ def test_ctp_market_provider_stop_worker_keeps_poll_nonblocking_until_exact_rece
         assert provider.poll(handle, limit=1) == ()  # owner consumes worker result
         assert provider.poll(handle, limit=1) == ()
         assert provider.source_epoch_reset_required(handle) is True
-        assert provider.acknowledge_source_epoch_reset(
-            handle, epoch="hub-epoch-r2"
-        ) is True
+        assert provider.acknowledge_source_epoch_reset(handle, epoch="hub-epoch-r2") is True
         assert provider.close() is True
     finally:
         allow_stop_return.set()
@@ -1627,7 +1646,9 @@ def test_ctp_market_provider_closes_constructor_failed_reconnect_from_exact_old_
     assert stream._md_client is None
     assert stream.state is live_ctp_feed.ConnectionState.ERROR
     assert stream._quote_v2_service_recovery_stopped_client is old_client
-    assert stream._quote_v2_service_recovery_stopped_generation == exact_receipt.connection_generation
+    assert (
+        stream._quote_v2_service_recovery_stopped_generation == exact_receipt.connection_generation
+    )
     assert old_client.stop_wait_calls == 1
 
     assert provider.poll(handle, limit=1) == ()
@@ -1700,13 +1721,16 @@ def test_ctp_market_provider_recovery_without_fresh_ack_tick_publishes_nothing_w
     assert provider._known_handles[handle].stream.quote_v2_service_fail_closed is False
     assert provider.source_epoch_reset_required(handle) is False
     assert provider._known_handles[handle].stream.get_quote_v2_service_ready_scope() is None
-    assert provider.describe_source(
-        handle,
-        key=handle.key,
-        generation=handle.generation,
-        stream_id=handle.key.stream_id,
-        epoch="hub-epoch-r1",
-    ) is None
+    assert (
+        provider.describe_source(
+            handle,
+            key=handle.key,
+            generation=handle.generation,
+            stream_id=handle.key.stream_id,
+            epoch="hub-epoch-r1",
+        )
+        is None
+    )
     assert provider.close() is True
 
 
@@ -1788,9 +1812,7 @@ def test_ctp_market_provider_retains_stream_when_start_and_cleanup_are_interrupt
     cleanup_calls = 0
     original_stop = CtpMarketStream.stop
 
-    def factory(
-        key: MarketSubscriptionKey, queue: BoundedCtpQuoteV2Queue
-    ) -> CtpMarketStream:
+    def factory(key: MarketSubscriptionKey, queue: BoundedCtpQuoteV2Queue) -> CtpMarketStream:
         stream = _stream_factory(key, queue)
         start_attempts.append(stream)
         return stream
@@ -2093,10 +2115,28 @@ def test_a_volume_decrease_is_continuous_with_only_the_volume_flagged(
 @pytest.mark.parametrize(
     ("book", "flag", "absent"),
     [
-        ({"LastPrice": 4_200.0, "BidPrice1": 4_200.0, "BidVolume1": 80,
-          "AskPrice1": sys.float_info.max, "AskVolume1": 0}, "LIMIT_LOCKED_UP", "ask_price"),
-        ({"LastPrice": 3_800.0, "AskPrice1": 3_800.0, "AskVolume1": 80,
-          "BidPrice1": sys.float_info.max, "BidVolume1": 0}, "LIMIT_LOCKED_DOWN", "bid_price"),
+        (
+            {
+                "LastPrice": 4_200.0,
+                "BidPrice1": 4_200.0,
+                "BidVolume1": 80,
+                "AskPrice1": sys.float_info.max,
+                "AskVolume1": 0,
+            },
+            "LIMIT_LOCKED_UP",
+            "ask_price",
+        ),
+        (
+            {
+                "LastPrice": 3_800.0,
+                "AskPrice1": 3_800.0,
+                "AskVolume1": 80,
+                "BidPrice1": sys.float_info.max,
+                "BidVolume1": 0,
+            },
+            "LIMIT_LOCKED_DOWN",
+            "bid_price",
+        ),
     ],
 )
 def test_a_limit_locked_one_sided_book_is_a_valid_continuous_quote(
@@ -2199,7 +2239,8 @@ def test_a_disconnect_still_publishes_nothing_until_recovery(
     _finish_recovery(provider, handle, "hub-epoch-c2")
     events = provider.poll(handle, limit=8)
     assert events and all(
-        event.data["provider_connection_generation"] == provider._known_handles[handle].source_scope.connection_generation
+        event.data["provider_connection_generation"]
+        == provider._known_handles[handle].source_scope.connection_generation
         for event in events
     )
     assert 3.0 not in {event.data["cumulative_volume"] for event in events}
@@ -2219,7 +2260,10 @@ def test_the_first_tick_after_a_reconnect_is_a_continuous_baseline(
     readiness, *_ = provider.poll(handle, limit=8)
     assert provider._known_handles[handle].source_scope is not old_scope
     assert readiness.data["provider_connection_generation"] > old_scope.connection_generation
-    assert readiness.data["clock_source_session_id"] == provider._known_handles[handle].source_scope.clock_source_session_id
+    assert (
+        readiness.data["clock_source_session_id"]
+        == provider._known_handles[handle].source_scope.clock_source_session_id
+    )
     assert _tick_facts(readiness) == (0.0, False, "baseline", "continuous")
     assert provider.close() is True
 
@@ -2247,8 +2291,12 @@ def test_sdk_qualification_trades_the_fresh_first_tick_but_never_a_gap(
     )
     assert source is not None
     evidence = clock.ClockEvidence(
-        offset_ns=0, error_bound_ns=1_000_000, server="fake-sntp", method="fake",
-        measured_monotonic_ns=0, valid_until_monotonic_ns=2**62,
+        offset_ns=0,
+        error_bound_ns=1_000_000,
+        server="fake-sntp",
+        method="fake",
+        measured_monotonic_ns=0,
+        valid_until_monotonic_ns=2**62,
     )
     check = clock.VenueClockCheck(
         consistent=True, difference_ms=0.0, tolerance_ms=50.0, source="fake"
@@ -2279,8 +2327,12 @@ def test_sdk_qualification_trades_the_fresh_first_tick_but_never_a_gap(
     assert crossed.data.execution_eligible is False
 
     client.emit_tick(
-        InstrumentID="IF2612", Volume=2, LastPrice=4_200.0, BidPrice1=4_200.0,
-        AskPrice1=sys.float_info.max, AskVolume1=0,
+        InstrumentID="IF2612",
+        Volume=2,
+        LastPrice=4_200.0,
+        BidPrice1=4_200.0,
+        AskPrice1=sys.float_info.max,
+        AskVolume1=0,
     )
     (locked,) = qualified(provider.poll(handle, limit=8))
     assert locked.data.execution_eligible is True  # the venue judges the order (D62-33)
@@ -2414,7 +2466,8 @@ def test_symbols_change_during_a_retry_wait_release_allowed_addition_refused(
 
     monkeypatch.setattr(market_provider_module, "_SOURCE_RECOVERY_RETRY_DELAYS_SECONDS", (0.05,))
     provider, created, _constructions, fail = _failing_construction_provider(
-        monkeypatch, max_parked_symbols=0  # the native unsubscribe path (no parking)
+        monkeypatch,
+        max_parked_symbols=0,  # the native unsubscribe path (no parking)
     )
     handle = provider.subscribe(_key(), generation="hub-generation-r1")
     second_handle = provider.subscribe(_instrument_key("IH2612"), generation="hub-generation-r1")
@@ -2422,8 +2475,10 @@ def test_symbols_change_during_a_retry_wait_release_allowed_addition_refused(
     created[0].emit_disconnect()
     _drive_until(
         provider,
-        lambda: provider._source_recovery is not None
-        and provider._source_recovery.state == "retry_wait",
+        lambda: (
+            provider._source_recovery is not None
+            and provider._source_recovery.state == "retry_wait"
+        ),
     )
     with pytest.raises(CtpQuoteV2MarketProviderError) as refused:
         provider.subscribe(_instrument_key("IC2612"), generation="hub-generation-r1")
@@ -2480,8 +2535,10 @@ def test_a_final_refusal_racing_the_connecting_check_stays_final(
     created[0].emit_disconnect()
     _drive_until(
         provider,
-        lambda: provider._source_recovery is not None
-        and provider._source_recovery.state == "connecting",
+        lambda: (
+            provider._source_recovery is not None
+            and provider._source_recovery.state == "connecting"
+        ),
     )
     stream = provider._known_handles[handle].stream
 
@@ -2508,24 +2565,29 @@ def test_retained_released_handles_do_not_retain_stopped_streams_or_queues(monke
     _SyntheticMdClient.instances.clear()
     monkeypatch.setattr(live_ctp_feed.ctp_client, "MdClient", _SyntheticMdClient)
     provider = CtpQuoteV2MarketProvider(
-        stream_factory=_stream_factory, source_ref=_SOURCE_REF,
-        entitlement_ref=_ENTITLEMENT_REF, connect_timeout_seconds=1.0,
+        stream_factory=_stream_factory,
+        source_ref=_SOURCE_REF,
+        entitlement_ref=_ENTITLEMENT_REF,
+        connect_timeout_seconds=1.0,
     )
     handles = []
     resources = []
     for _ in range(3):
         handle = provider.subscribe(_key(), generation="hub-generation-gc")
         handles.append(handle)
-        resources.append((weakref.ref(provider._known_handles[handle].stream),
-                          weakref.ref(provider._known_handles[handle].queue)))
+        resources.append(
+            (
+                weakref.ref(provider._known_handles[handle].stream),
+                weakref.ref(provider._known_handles[handle].queue),
+            )
+        )
         assert provider.unsubscribe(handle) is True
         assert provider.unsubscribe(handle) is True
     # The fake class records every native client; remove that test-only owner
     # before checking collection while the public handles stay reachable.
     _SyntheticMdClient.instances.clear()
     gc.collect()
-    assert all(stream_ref() is None and queue_ref() is None
-               for stream_ref, queue_ref in resources)
+    assert all(stream_ref() is None and queue_ref() is None for stream_ref, queue_ref in resources)
     assert all(provider.unsubscribe(handle) is True for handle in handles)
 
 
@@ -2571,11 +2633,7 @@ def test_a_released_symbol_is_parked_and_served_again_on_the_same_session(
     subscribed_before = tuple(client.subscribed)
 
     assert provider.unsubscribe(first) is True
-    assert (
-        client.unsubscribed == []
-        and client.stop_calls == 0
-        and client.native_stop_requests == 0
-    )
+    assert client.unsubscribed == [] and client.stop_calls == 0 and client.native_stop_requests == 0
     assert stream._retired_quote_v2_subscriptions == {}
     assert set(stream._quote_v2_subscription_metadata) == {"IF2612", "IH2612"}
     assert provider.diagnostics["parked_symbols"] == 1
@@ -2594,17 +2652,25 @@ def test_a_released_symbol_is_parked_and_served_again_on_the_same_session(
     assert tuple(client.subscribed) == subscribed_before  # no native request
     assert provider.diagnostics["parked_symbols"] == 0
     assert provider.diagnostics["active_handles"] == 2
-    assert provider._known_handles[again].source_scope is provider._known_handles[second].source_scope
+    assert (
+        provider._known_handles[again].source_scope is provider._known_handles[second].source_scope
+    )
     assert provider.poll(again, limit=8) == ()  # nothing from the parked interval
 
     _emit_synthetic_tick(client, "IF2612", 3)
     (event,) = provider.poll(again, limit=8)
     assert event.data["instrument"]["native_symbol"] == "IF2612"
     assert event.data["last_price"] == 4_004.0
-    assert provider.describe_source(
-        again, key=_key(), generation=again.generation, stream_id=_key().stream_id,
-        epoch="hub-epoch-a2",
-    ) is not None
+    assert (
+        provider.describe_source(
+            again,
+            key=_key(),
+            generation=again.generation,
+            stream_id=_key().stream_id,
+            epoch="hub-epoch-a2",
+        )
+        is not None
+    )
     assert provider.close() is True
 
 
@@ -2650,8 +2716,10 @@ def test_parking_is_bounded_and_falls_back_to_the_native_unsubscribe(
 
     with pytest.raises(CtpQuoteV2MarketProviderError) as invalid:
         CtpQuoteV2MarketProvider(
-            stream_factory=_stream_factory, source_ref=_SOURCE_REF,
-            entitlement_ref=_ENTITLEMENT_REF, max_parked_symbols=-1,
+            stream_factory=_stream_factory,
+            source_ref=_SOURCE_REF,
+            entitlement_ref=_ENTITLEMENT_REF,
+            max_parked_symbols=-1,
         )
     assert invalid.value.code == "INVALID_CTP_MARKET_PROVIDER_CONFIG"
 
@@ -2684,8 +2752,10 @@ def test_a_parked_symbol_survives_a_source_recovery(monkeypatch: pytest.MonkeyPa
     created[0].emit_disconnect()
     _drive_until(
         provider,
-        lambda: provider._source_recovery is not None
-        and provider._source_recovery.state == "retry_wait",
+        lambda: (
+            provider._source_recovery is not None
+            and provider._source_recovery.state == "retry_wait"
+        ),
     )
     assert provider._source_recovery.symbols == frozenset({"IF2612", "IH2612", "IC2612"})
     # Released during the recovery: parked as well, still part of the session.

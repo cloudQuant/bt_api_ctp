@@ -1,14 +1,15 @@
 """Local fake-native tests for the account-owner's sealed CTP return reads."""
 
-from dataclasses import replace
 import threading
+from dataclasses import replace
 
 import pytest
-from bt_api_ctp.ctp.client import TraderClient
-from bt_api_ctp.query import _attach_query_source, _query_records_digest
+from test_iter62_settlement_readback_on_write import TD_FRONT, TODAY, _login, _NativeApi
+
 import bt_api_ctp.gateway_return_query as reader_module
-from bt_api_ctp.gateway_return_query import CtpGatewayReturnQueryReader, CtpGatewayReturnQueryError
-from test_iter62_settlement_readback_on_write import _NativeApi, _login, TD_FRONT, TODAY
+from bt_api_ctp.ctp.client import TraderClient
+from bt_api_ctp.gateway_return_query import CtpGatewayReturnQueryError, CtpGatewayReturnQueryReader
+from bt_api_ctp.query import _attach_query_source, _query_records_digest
 
 
 class FakeNative(_NativeApi):
@@ -481,6 +482,7 @@ def test_assert_session_current_does_not_query_or_change_ticket():
 @pytest.mark.parametrize("change", ["api", "spi", "relogin", "source_tags"])
 def test_assert_session_current_rejects_changed_source(change):
     from bt_api_ctp.ctp.client import _TraderSpi
+
     reader, client, native = _setup()
     if change == "api":
         client._api = object()
@@ -498,11 +500,13 @@ def test_assert_session_current_rejects_changed_source(change):
 def test_assert_session_current_rejects_nonowner_before_lock():
     reader, client, _ = _setup()
     errors = []
+
     def outsider():
         try:
             reader.assert_session_current()
         except CtpGatewayReturnQueryError as exc:
             errors.append(exc.code)
+
     with client._query_state_lock:
         worker = threading.Thread(target=outsider)
         worker.start()
@@ -513,6 +517,7 @@ def test_assert_session_current_rejects_nonowner_before_lock():
 
 def test_assert_same_native_allows_same_api_spi_new_login(monkeypatch):
     import test_iter62_settlement_readback_on_write as helpers
+
     reader, client, native = _setup()
     original_spi = client._spi
     monkeypatch.setattr(helpers, "_TraderSpi", lambda _client, _native: original_spi)
@@ -527,6 +532,7 @@ def test_assert_same_native_allows_same_api_spi_new_login(monkeypatch):
 @pytest.mark.parametrize("change", ["trader", "api", "spi", "spi_api", "session_api"])
 def test_assert_same_native_rejects_changed_objects(change):
     from bt_api_ctp.ctp.client import _TraderSpi
+
     reader, client, native = _setup()
     if change == "trader":
         reader._trader = TraderClient(TD_FRONT, "9999", "account", "synthetic-only")
@@ -545,13 +551,16 @@ def test_assert_same_native_rejects_changed_objects(change):
 
 def test_assert_same_native_rejects_wrong_thread_and_pid_before_lock(monkeypatch):
     import bt_api_ctp.gateway_return_query as module
+
     reader, client, _ = _setup()
     errors = []
+
     def outsider():
         try:
             reader.assert_same_native()
         except CtpGatewayReturnQueryError as exc:
             errors.append(exc.code)
+
     with client._query_state_lock:
         worker = threading.Thread(target=outsider)
         worker.start()
@@ -575,12 +584,15 @@ def test_session_scope_rejects_login_id_change_without_generation(field):
 
 def test_reader_construction_rejects_reentrant_login_scope_change(monkeypatch):
     import bt_api_ctp.gateway_return_query as module
+
     _, client, _ = _setup()
     original = module.capture_query_session
+
     def change_scope(*args, **kwargs):
         binding = original(*args, **kwargs)
         client._session_id += 1
         return binding
+
     monkeypatch.setattr(module, "capture_query_session", change_scope)
     with pytest.raises(CtpGatewayReturnQueryError, match="SESSION_UNTRUSTED"):
         CtpGatewayReturnQueryReader(
@@ -590,12 +602,15 @@ def test_reader_construction_rejects_reentrant_login_scope_change(monkeypatch):
 
 def test_session_current_rechecks_scope_after_source_capture(monkeypatch):
     import bt_api_ctp.gateway_return_query as module
+
     reader, client, _ = _setup()
     original = module.capture_query_session
+
     def change_scope(*args, **kwargs):
         binding = original(*args, **kwargs)
         client._front_id += 1
         return binding
+
     monkeypatch.setattr(module, "capture_query_session", change_scope)
     with pytest.raises(CtpGatewayReturnQueryError, match="SESSION_CHANGED"):
         reader.assert_session_current()
@@ -603,6 +618,7 @@ def test_session_current_rechecks_scope_after_source_capture(monkeypatch):
 
 def test_rebind_same_native_accepts_new_login_and_preserves_old_ticket(monkeypatch):
     import test_iter62_settlement_readback_on_write as helpers
+
     reader, client, native = _setup()
     ticket = reader.read(kind="orders", timeout=1)
     original_spi = client._spi
@@ -619,11 +635,15 @@ def test_rebind_same_native_accepts_new_login_and_preserves_old_ticket(monkeypat
 
 @pytest.mark.parametrize("change", ["api", "spi"])
 @pytest.mark.parametrize("check_number", [1, 2])
-def test_rebind_rejects_reentrant_replacement_between_check_and_construction(monkeypatch, change, check_number):
+def test_rebind_rejects_reentrant_replacement_between_check_and_construction(
+    monkeypatch, change, check_number
+):
     from bt_api_ctp.ctp.client import _TraderSpi
+
     reader, client, native = _setup()
     original = reader._assert_same_native_locked
     checks = 0
+
     def replace_after_check():
         nonlocal checks
         original()
@@ -633,6 +653,7 @@ def test_rebind_rejects_reentrant_replacement_between_check_and_construction(mon
                 client._api = object()
             else:
                 client._spi = _TraderSpi(client, native)
+
     monkeypatch.setattr(reader, "_assert_same_native_locked", replace_after_check)
     with pytest.raises(CtpGatewayReturnQueryError):
         reader.rebind_same_native()
@@ -641,13 +662,16 @@ def test_rebind_rejects_reentrant_replacement_between_check_and_construction(mon
 
 def test_rebind_rejects_wrong_owner_before_lock(monkeypatch):
     import bt_api_ctp.gateway_return_query as module
+
     reader, client, _ = _setup()
     errors = []
+
     def outsider():
         try:
             reader.rebind_same_native()
         except CtpGatewayReturnQueryError as exc:
             errors.append(exc.code)
+
     with client._query_state_lock:
         worker = threading.Thread(target=outsider)
         worker.start()

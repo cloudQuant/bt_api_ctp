@@ -6,6 +6,10 @@ from types import SimpleNamespace
 import pytest
 from bt_api_base.gateway_execution_protocol import GatewayReturnFact
 from bt_api_base.market_protocol import MarketInstrumentKey
+from test_iter62_settlement_readback_on_write import TODAY
+from test_iter63_gateway_return_projection import project, trade
+from test_iter63_gateway_return_query import _row, _setup
+from test_iter63_gateway_session import prepared as prepared
 
 from bt_api_ctp.gateway_return_projection import (
     CtpGatewayReturnProjectionError,
@@ -13,23 +17,25 @@ from bt_api_ctp.gateway_return_projection import (
 )
 from bt_api_ctp.gateway_return_query import CtpGatewayReturnQueryError
 from bt_api_ctp.gateway_session import CtpGatewaySessionError
-from test_iter62_settlement_readback_on_write import TODAY
-from test_iter63_gateway_return_query import _row, _setup
-from test_iter63_gateway_return_projection import project, trade
-from test_iter63_gateway_session import prepared as prepared
 
 
 def _fact(row, source_ref):
     return project_gateway_return(
-        "trade", row, account_scope="synthetic-account", source_ref=source_ref,
-        expected_trading_day=TODAY, expected_broker="9999", expected_investor="account",
+        "trade",
+        row,
+        account_scope="synthetic-account",
+        source_ref=source_ref,
+        expected_trading_day=TODAY,
+        expected_broker="9999",
+        expected_investor="account",
         instrument=MarketInstrumentKey("ctp", "SHFE", "simnow", "future", "rb2701", "rb2701"),
     ).fact
 
 
 def _native_fields():
-    return _row(OrderRef="1", Direction="0", OffsetFlag="0", TradeTime="21:10:00",
-                TradeDate="20261105")
+    return _row(
+        OrderRef="1", Direction="0", OffsetFlag="0", TradeTime="21:10:00", TradeDate="20261105"
+    )
 
 
 def _assert_roundtrip(fact):
@@ -78,7 +84,19 @@ def test_missing_and_empty_native_date_are_unknown(value):
     assert project("trade", trade()).fact.trade_date is None
 
 
-@pytest.mark.parametrize("value", ["20230229", "20241301", "00000101", "2024-02-29", "２０２４０２２９", b"2024022\xff", "20240229\x00x", 20240229])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "20230229",
+        "20241301",
+        "00000101",
+        "2024-02-29",
+        "２０２４０２２９",
+        b"2024022\xff",
+        "20240229\x00x",
+        20240229,
+    ],
+)
 def test_invalid_native_date_rejected_without_value_leak(value):
     with pytest.raises(CtpGatewayReturnProjectionError, match="^INVALID_CTP_RETURN$"):
         project("trade", trade(TradeDate=value))

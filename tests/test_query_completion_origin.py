@@ -2,7 +2,7 @@
 
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -124,7 +124,7 @@ def test_query_result_origins_are_additive_and_whitelisted():
         request_id=1,
         connection_generation=1,
         account_fingerprint="offline",
-        started_at_utc=datetime.now(timezone.utc),
+        started_at_utc=datetime.now(UTC),
         completed_at_utc=None,
         is_last_seen=False,
         error_code=None,
@@ -146,7 +146,7 @@ def test_query_result_rejects_noncanonical_completion_origins(field, value):
         "request_id": 1,
         "connection_generation": 1,
         "account_fingerprint": "offline",
-        "started_at_utc": datetime.now(timezone.utc),
+        "started_at_utc": datetime.now(UTC),
         "completed_at_utc": None,
         "is_last_seen": False,
         "error_code": None,
@@ -162,9 +162,7 @@ def test_query_result_rejects_noncanonical_completion_origins(field, value):
 @pytest.mark.parametrize("query_kind", ["instruments", "depth"])
 def test_typed_terminal_callback_records_success_origin(query_kind):
     client, api, spi = _ready_client()
-    method_name = (
-        "ReqQryInstrument" if query_kind == "instruments" else "ReqQryDepthMarketData"
-    )
+    method_name = "ReqQryInstrument" if query_kind == "instruments" else "ReqQryDepthMarketData"
     callback_name = (
         "OnRspQryInstrument" if query_kind == "instruments" else "OnRspQryDepthMarketData"
     )
@@ -255,9 +253,7 @@ def test_front_disconnect_after_terminal_response_keeps_first_and_latest_origins
 @pytest.mark.parametrize("query_kind", ["instruments", "depth"])
 def test_disconnect_origin_comes_from_current_sdk_spi(query_kind):
     client, api, _spi = _ready_client()
-    method_name = (
-        "ReqQryInstrument" if query_kind == "instruments" else "ReqQryDepthMarketData"
-    )
+    method_name = "ReqQryInstrument" if query_kind == "instruments" else "ReqQryDepthMarketData"
     entered = threading.Event()
     result_holder = []
 
@@ -289,9 +285,7 @@ def test_owner_stop_is_reported_separately_from_front_disconnect(monkeypatch):
     result_holder = []
 
     def submit(_field, request_id):
-        spi.OnRspQryInstrument(
-            SimpleNamespace(InstrumentID="rb2701"), None, request_id, False
-        )
+        spi.OnRspQryInstrument(SimpleNamespace(InstrumentID="rb2701"), None, request_id, False)
         entered.set()
         return 0
 
@@ -318,15 +312,11 @@ def test_owner_stop_is_reported_separately_from_front_disconnect(monkeypatch):
     "outcome,latest",
     [("exception", "submit_exception"), ("rejected", "submit_rejected")],
 )
-def test_submit_failure_after_terminal_callback_preserves_first_and_latest_origins(
-    outcome, latest
-):
+def test_submit_failure_after_terminal_callback_preserves_first_and_latest_origins(outcome, latest):
     client, api, spi = _ready_client()
 
     def submit(_field, request_id):
-        spi.OnRspQryInstrument(
-            SimpleNamespace(InstrumentID="rb2701"), None, request_id, True
-        )
+        spi.OnRspQryInstrument(SimpleNamespace(InstrumentID="rb2701"), None, request_id, True)
         if outcome == "exception":
             raise RuntimeError("synthetic submit failure")
         return 17
@@ -365,9 +355,7 @@ def test_cancellation_during_response_wait_records_local_cancel_origin():
     client, api, spi = _ready_client()
 
     def submit(_field, request_id):
-        spi.OnRspQryInstrument(
-            SimpleNamespace(InstrumentID="rb2701"), None, request_id, False
-        )
+        spi.OnRspQryInstrument(SimpleNamespace(InstrumentID="rb2701"), None, request_id, False)
         return 0
 
     api.handlers["ReqQryInstrument"] = submit
@@ -396,9 +384,7 @@ def test_cancellation_during_response_wait_records_local_cancel_origin():
 def test_invalid_absolute_deadline_is_local_preflight_and_not_submitted(query_kind):
     client, api, _spi = _ready_client()
     submissions = []
-    method_name = (
-        "ReqQryInstrument" if query_kind == "instruments" else "ReqQryDepthMarketData"
-    )
+    method_name = "ReqQryInstrument" if query_kind == "instruments" else "ReqQryDepthMarketData"
     api.handlers[method_name] = lambda *_args: submissions.append(True) or 0
 
     result = _call_query(client, query_kind, deadline_monotonic=True, timeout=1)
@@ -412,14 +398,10 @@ def test_invalid_absolute_deadline_is_local_preflight_and_not_submitted(query_ki
 
 @pytest.mark.parametrize("query_kind", ["instruments", "depth"])
 @pytest.mark.parametrize("wait_kind", ["query_lock", "rate_limit"])
-def test_absolute_deadline_bounds_lock_and_rate_wait_before_native_submit(
-    query_kind, wait_kind
-):
+def test_absolute_deadline_bounds_lock_and_rate_wait_before_native_submit(query_kind, wait_kind):
     client, api, _spi = _ready_client()
     submissions = []
-    method_name = (
-        "ReqQryInstrument" if query_kind == "instruments" else "ReqQryDepthMarketData"
-    )
+    method_name = "ReqQryInstrument" if query_kind == "instruments" else "ReqQryDepthMarketData"
     api.handlers[method_name] = lambda *_args: submissions.append(True) or 0
     deadline = time.monotonic() + 0.03
 
@@ -441,9 +423,7 @@ def test_absolute_deadline_bounds_lock_and_rate_wait_before_native_submit(
         client._query_interval = 10
         client._last_query_submitted_at = time.monotonic()
         started = time.monotonic()
-        result = _call_query(
-            client, query_kind, deadline_monotonic=deadline, timeout=5
-        )
+        result = _call_query(client, query_kind, deadline_monotonic=deadline, timeout=5)
         assert time.monotonic() - started < 0.5
 
     assert submissions == []
@@ -458,9 +438,7 @@ def test_absolute_deadline_bounds_lock_and_rate_wait_before_native_submit(
 def test_absolute_deadline_bounds_native_response_wait(query_kind):
     client, api, _spi = _ready_client()
     submissions = []
-    method_name = (
-        "ReqQryInstrument" if query_kind == "instruments" else "ReqQryDepthMarketData"
-    )
+    method_name = "ReqQryInstrument" if query_kind == "instruments" else "ReqQryDepthMarketData"
     api.handlers[method_name] = lambda *_args: submissions.append(True) or 0
     deadline = time.monotonic() + 0.03
 
@@ -486,9 +464,7 @@ def test_absolute_deadline_bounds_native_response_wait(query_kind):
 def test_absolute_deadline_is_reported_after_synchronous_native_submit_overrun(query_kind):
     client, api, _spi = _ready_client()
     submissions = []
-    method_name = (
-        "ReqQryInstrument" if query_kind == "instruments" else "ReqQryDepthMarketData"
-    )
+    method_name = "ReqQryInstrument" if query_kind == "instruments" else "ReqQryDepthMarketData"
 
     def slow_submit(*_args):
         submissions.append(True)

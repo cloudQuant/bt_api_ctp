@@ -6,12 +6,12 @@ import queue
 import threading
 
 import pytest
-
 from bt_api_base.exceptions import ExchangeConnectionAlias as BtConnectionError
+
 from bt_api_ctp.ctp import client as ctp_client
 from bt_api_ctp.feeds.live_ctp_feed import (
-    CtpRequestDataFuture,
     _CTP_REQUEST_FEED_STOP_TIMEOUT_SECONDS,
+    CtpRequestDataFuture,
 )
 
 

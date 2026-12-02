@@ -31,7 +31,6 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-
 from bt_api_base.direct_write_protocol import (
     DirectWriteError,
     NativeOrderIdentity,
@@ -39,6 +38,7 @@ from bt_api_base.direct_write_protocol import (
     SettlementWriteBinding,
     WriteOperation,
 )
+
 from bt_api_ctp import direct_write_provider as provider_module
 from bt_api_ctp.ctp import client as ctp_client
 from bt_api_ctp.ctp.client import (
@@ -134,7 +134,9 @@ class Verifier:
     def __init__(self):
         self.consumed = []
 
-    def consume(self, grant, *, exchange_name, operation, session_generation, settlement_binding=None):
+    def consume(
+        self, grant, *, exchange_name, operation, session_generation, settlement_binding=None
+    ):
         assert exchange_name == "CTP___FUTURE"
         assert session_generation == grant.session_generation
         self.consumed.append((operation, session_generation))
@@ -264,16 +266,36 @@ def _real_setup():
     provider._admitted_capability = admitted
 
     def make_order_native(
-        symbol, vol, price, order_type, offset, post_only, client_order_id, extra,
-        *, _execution_capability, exchange_id, time_in_force,
+        symbol,
+        vol,
+        price,
+        order_type,
+        offset,
+        post_only,
+        client_order_id,
+        extra,
+        *,
+        _execution_capability,
+        exchange_id,
+        time_in_force,
     ):
         request_id = client._next_request_id()
         field = SimpleNamespace(
-            BrokerID="9999", InvestorID="account", UserID="account",
-            InstrumentID=symbol, ExchangeID=exchange_id, OrderRef=client_order_id,
-            RequestID=request_id, Direction="0", CombOffsetFlag="0", CombHedgeFlag="1",
-            VolumeTotalOriginal=int(vol), LimitPrice=float(price), OrderPriceType="2",
-            TimeCondition="3", VolumeCondition="1",
+            BrokerID="9999",
+            InvestorID="account",
+            UserID="account",
+            InstrumentID=symbol,
+            ExchangeID=exchange_id,
+            OrderRef=client_order_id,
+            RequestID=request_id,
+            Direction="0",
+            CombOffsetFlag="0",
+            CombHedgeFlag="1",
+            VolumeTotalOriginal=int(vol),
+            LimitPrice=float(price),
+            OrderPriceType="2",
+            TimeCondition="3",
+            VolumeCondition="1",
         )
         # The real native gate: armed proof and trading readiness per write.
         ret = client.submit_order_insert(
@@ -284,10 +306,16 @@ def _real_setup():
     def cancel_order_native(symbol, order_id, extra, *, _execution_capability, **kwargs):
         request_id = client._next_request_id()
         field = SimpleNamespace(
-            BrokerID="9999", InvestorID="account", UserID="account",
-            InstrumentID=symbol, ExchangeID=kwargs.get("exchange_id", ""), ActionFlag="0",
-            OrderRef=kwargs.get("order_ref", ""), FrontID=kwargs.get("front_id", 0),
-            SessionID=kwargs.get("session_id", 0), RequestID=request_id,
+            BrokerID="9999",
+            InvestorID="account",
+            UserID="account",
+            InstrumentID=symbol,
+            ExchangeID=kwargs.get("exchange_id", ""),
+            ActionFlag="0",
+            OrderRef=kwargs.get("order_ref", ""),
+            FrontID=kwargs.get("front_id", 0),
+            SessionID=kwargs.get("session_id", 0),
+            RequestID=request_id,
             OrderActionRef=request_id,
         )
         ret = client.submit_order_action(
@@ -451,9 +479,7 @@ class ScriptedTrader:
     @property
     def is_trading_ready(self):
         with self.mutex:
-            return (
-                self.read_only_ready and self.settlement_state == "confirmed" and self.readback
-            )
+            return self.read_only_ready and self.settlement_state == "confirmed" and self.readback
 
     def relogin(self, trading_day=None, account=None, settlement_state="not_requested"):
         with self.mutex:
@@ -504,28 +530,43 @@ class ScriptedTrader:
                 self.readback = True
         if outcome == "confirmed":
             return SimpleNamespace(
-                complete=True, timed_out=False, error_code=None, error_message="",
+                complete=True,
+                timed_out=False,
+                error_code=None,
+                error_message="",
                 completion_origin="success",
             )
         if outcome == "unconfirmed":
             return SimpleNamespace(
-                complete=True, timed_out=False, error_code=None, error_message="",
+                complete=True,
+                timed_out=False,
+                error_code=None,
+                error_message="",
                 completion_origin="success",
             )
         if outcome == "timeout":
             return SimpleNamespace(
-                complete=False, timed_out=True, error_code=None, error_message="",
+                complete=False,
+                timed_out=True,
+                error_code=None,
+                error_message="",
                 completion_origin="timeout",
             )
         if outcome == "slot_busy":
             return SimpleNamespace(
-                complete=False, timed_out=True, error_code=-1,
-                error_message="query_slot_busy", completion_origin="query_slot_busy",
+                complete=False,
+                timed_out=True,
+                error_code=-1,
+                error_message="query_slot_busy",
+                completion_origin="query_slot_busy",
             )
         if outcome == "submit_rejected":
             return SimpleNamespace(
-                complete=False, timed_out=False, error_code=-2,
-                error_message="query_submit_rejected", completion_origin="submit_rejected",
+                complete=False,
+                timed_out=False,
+                error_code=-2,
+                error_message="query_submit_rejected",
+                completion_origin="submit_rejected",
             )
         raise AssertionError(outcome)
 
@@ -547,9 +588,7 @@ class ScriptedTrader:
 
     def arm_execution_for_sdk_admission(self, *, capability, instrument_id, exchange_id, **_):
         if not self.is_trading_ready:
-            raise ctp_client.CtpExecutionGateError(
-                "ctp_execution_gate_session_not_trading_ready"
-            )
+            raise ctp_client.CtpExecutionGateError("ctp_execution_gate_session_not_trading_ready")
         self.armed = [ctp_client.canonical_ctp_instrument(instrument_id, exchange_id)]
         return {"armed": True}
 
@@ -984,7 +1023,9 @@ def test_r05_wrong_account_readback_cannot_report_unconfirmed():
         client._handle_query_callback(
             "settlement_confirmation",
             SimpleNamespace(BrokerID="9999", InvestorID="other", ConfirmDate=TODAY),
-            None, request_id, True,
+            None,
+            request_id,
+            True,
         )
         return 0
 
@@ -998,18 +1039,70 @@ def test_r05_wrong_account_readback_cannot_report_unconfirmed():
     ("rows", "expected"),
     [
         ([], SettlementStatus.UNCONFIRMED),
-        ([{"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": "20261105"}], SettlementStatus.UNCONFIRMED),
-        ([{"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": TODAY}], SettlementStatus.CONFIRMED),
-        ([{"BrokerID": "9999", "InvestorID": "other", "ConfirmDate": TODAY}], SettlementStatus.UNKNOWN),
+        (
+            [{"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": "20261105"}],
+            SettlementStatus.UNCONFIRMED,
+        ),
+        (
+            [{"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": TODAY}],
+            SettlementStatus.CONFIRMED,
+        ),
+        (
+            [{"BrokerID": "9999", "InvestorID": "other", "ConfirmDate": TODAY}],
+            SettlementStatus.UNKNOWN,
+        ),
         ([{"BrokerID": "9999", "InvestorID": "", "ConfirmDate": TODAY}], SettlementStatus.UNKNOWN),
-        ([{"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": ""}], SettlementStatus.UNKNOWN),
-        ([{"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": "20261131"}], SettlementStatus.UNKNOWN),
-        ([{"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": "20261109"}], SettlementStatus.UNKNOWN),
-        ([{"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": TODAY}, {"BrokerID": "9999", "InvestorID": "other", "ConfirmDate": TODAY}], SettlementStatus.UNKNOWN),
-        ([{"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": TODAY}, {"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": "20261105"}], SettlementStatus.UNKNOWN),
-        ([{"BrokerID": "9999", "InvestorID": "account", "TradingDay": TODAY, "ConfirmDate": "20261105"}], SettlementStatus.UNKNOWN),
+        (
+            [{"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": ""}],
+            SettlementStatus.UNKNOWN,
+        ),
+        (
+            [{"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": "20261131"}],
+            SettlementStatus.UNKNOWN,
+        ),
+        (
+            [{"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": "20261109"}],
+            SettlementStatus.UNKNOWN,
+        ),
+        (
+            [
+                {"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": TODAY},
+                {"BrokerID": "9999", "InvestorID": "other", "ConfirmDate": TODAY},
+            ],
+            SettlementStatus.UNKNOWN,
+        ),
+        (
+            [
+                {"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": TODAY},
+                {"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": "20261105"},
+            ],
+            SettlementStatus.UNKNOWN,
+        ),
+        (
+            [
+                {
+                    "BrokerID": "9999",
+                    "InvestorID": "account",
+                    "TradingDay": TODAY,
+                    "ConfirmDate": "20261105",
+                }
+            ],
+            SettlementStatus.UNKNOWN,
+        ),
     ],
-    ids=["empty", "old", "current", "wrong-account", "missing-account", "missing-day", "bad-day", "future-day", "mixed-account", "mixed-day", "conflicting-days"],
+    ids=[
+        "empty",
+        "old",
+        "current",
+        "wrong-account",
+        "missing-account",
+        "missing-day",
+        "bad-day",
+        "future-day",
+        "mixed-account",
+        "mixed-day",
+        "conflicting-days",
+    ],
 )
 def test_r05_source_bound_full_query_classifies_all_rows(rows, expected):
     provider, client, native = _real_setup()
@@ -1020,7 +1113,13 @@ def test_r05_source_bound_full_query_classifies_all_rows(rows, expected):
         if not rows:
             client._handle_query_callback("settlement_confirmation", None, None, request_id, True)
         for index, row in enumerate(rows):
-            client._handle_query_callback("settlement_confirmation", SimpleNamespace(**row), None, request_id, index == len(rows) - 1)
+            client._handle_query_callback(
+                "settlement_confirmation",
+                SimpleNamespace(**row),
+                None,
+                request_id,
+                index == len(rows) - 1,
+            )
         return 0
 
     native.ReqQrySettlementInfoConfirm = query
@@ -1030,7 +1129,10 @@ def test_r05_source_bound_full_query_classifies_all_rows(rows, expected):
     assert client.get_request_counts()["settlement_confirm"] == 0
 
 
-@pytest.mark.parametrize("failure", ["bad-day", "query-exception", "timeout", "cancel", "wrong-generation", "wrong-source"])
+@pytest.mark.parametrize(
+    "failure",
+    ["bad-day", "query-exception", "timeout", "cancel", "wrong-generation", "wrong-source"],
+)
 def test_r05_bad_readback_never_reuses_previous_ready_proof(monkeypatch, failure):
     provider, client, native = _real_setup()
     assert client.is_trading_ready
@@ -1040,21 +1142,33 @@ def test_r05_bad_readback_never_reuses_previous_ready_proof(monkeypatch, failure
     if failure == "bad-day":
         native.confirmation_day = "20261131"
     elif failure == "query-exception":
+
         def query_exception(*_args, **_kwargs):
             raise OSError("synthetic read error")
+
         monkeypatch.setattr(client, "query_settlement_confirmation_result", query_exception)
     elif failure == "timeout":
         native.ReqQrySettlementInfoConfirm = lambda *_args: 0
     elif failure == "cancel":
-        monkeypatch.setattr(client, "query_settlement_confirmation_result", lambda **_kwargs: client._local_query_failure("settlement_confirmation", "query_cancelled", completion_origin="local_cancel"))
+        monkeypatch.setattr(
+            client,
+            "query_settlement_confirmation_result",
+            lambda **_kwargs: client._local_query_failure(
+                "settlement_confirmation", "query_cancelled", completion_origin="local_cancel"
+            ),
+        )
     else:
+
         def changed(**kwargs):
             result = original(**kwargs)
             if failure == "wrong-generation":
-                object.__setattr__(result, "connection_generation", result.connection_generation + 1)
+                object.__setattr__(
+                    result, "connection_generation", result.connection_generation + 1
+                )
             else:
                 object.__setattr__(result, "_source", None)
             return result
+
         monkeypatch.setattr(client, "query_settlement_confirmation_result", changed)
 
     assert provider.settlement_status() is SettlementStatus.UNKNOWN
@@ -1105,8 +1219,12 @@ def test_r05_conflicting_day_fields_never_promote_legacy_readback(monkeypatch, p
         native.calls.append("query_settlement")
         client._handle_query_callback(
             "settlement_confirmation",
-            SimpleNamespace(BrokerID="9999", InvestorID="account", TradingDay=TODAY, ConfirmDate="20261105"),
-            None, request_id, True,
+            SimpleNamespace(
+                BrokerID="9999", InvestorID="account", TradingDay=TODAY, ConfirmDate="20261105"
+            ),
+            None,
+            request_id,
+            True,
         )
         return 0
 
@@ -1117,9 +1235,16 @@ def test_r05_conflicting_day_fields_never_promote_legacy_readback(monkeypatch, p
     else:
         # Exercise the SDK confirmation result path without any native write.
         monkeypatch.setattr(client, "_direct_sim_admission_is_current_locked", lambda: True)
-        monkeypatch.setattr(client, "_issue_settlement_authorization_for_core", lambda *_a, **_k: object())
+        monkeypatch.setattr(
+            client, "_issue_settlement_authorization_for_core", lambda *_a, **_k: object()
+        )
         monkeypatch.setattr(client, "confirm_settlement", lambda *_a, **_k: True)
-        assert provider.confirm_settlement(_settlement_grant(observation), Verifier(), observation=observation) is SettlementStatus.UNKNOWN
+        assert (
+            provider.confirm_settlement(
+                _settlement_grant(observation), Verifier(), observation=observation
+            )
+            is SettlementStatus.UNKNOWN
+        )
     assert not client.is_trading_ready
     assert native.calls == ["query_settlement"]
     assert client.get_request_counts()["settlement_confirm"] == 0
@@ -1142,9 +1267,16 @@ def test_r05_sdk_confirm_rejects_unsealed_same_day_query(monkeypatch):
 
     monkeypatch.setattr(client, "query_settlement_confirmation_result", unsealed)
     monkeypatch.setattr(client, "_direct_sim_admission_is_current_locked", lambda: True)
-    monkeypatch.setattr(client, "_issue_settlement_authorization_for_core", lambda *_a, **_k: object())
+    monkeypatch.setattr(
+        client, "_issue_settlement_authorization_for_core", lambda *_a, **_k: object()
+    )
     monkeypatch.setattr(client, "confirm_settlement", lambda *_a, **_k: True)
-    assert provider.confirm_settlement(_settlement_grant(observation), Verifier(), observation=observation) is SettlementStatus.UNKNOWN
+    assert (
+        provider.confirm_settlement(
+            _settlement_grant(observation), Verifier(), observation=observation
+        )
+        is SettlementStatus.UNKNOWN
+    )
     assert not client.is_trading_ready
     assert client.get_session_state()["settlement_readback_verified"] is False
     assert native.calls == ["query_settlement"]
@@ -1191,10 +1323,13 @@ def test_r05_old_readback_cannot_revoke_new_session_confirmation(monkeypatch):
     assert client.get_request_counts()["settlement_confirm"] == 0
 
 
-@pytest.mark.parametrize("extra", [
-    {"BrokerID": "9999", "InvestorID": "other", "ConfirmDate": TODAY},
-    {"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": "20261105"},
-])
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"BrokerID": "9999", "InvestorID": "other", "ConfirmDate": TODAY},
+        {"BrokerID": "9999", "InvestorID": "account", "ConfirmDate": "20261105"},
+    ],
+)
 def test_r05_legacy_verify_rejects_mixed_complete_response(extra):
     _, client, native = _real_setup()
     _login(client, native, session_id=20)
@@ -1203,7 +1338,13 @@ def test_r05_legacy_verify_rejects_mixed_complete_response(extra):
     def query(_field, request_id):
         native.calls.append("query_settlement")
         for index, row in enumerate(rows):
-            client._handle_query_callback("settlement_confirmation", SimpleNamespace(**row), None, request_id, index == len(rows) - 1)
+            client._handle_query_callback(
+                "settlement_confirmation",
+                SimpleNamespace(**row),
+                None,
+                request_id,
+                index == len(rows) - 1,
+            )
         return 0
 
     native.ReqQrySettlementInfoConfirm = query

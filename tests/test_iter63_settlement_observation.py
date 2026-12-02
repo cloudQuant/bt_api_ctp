@@ -4,7 +4,6 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-
 from bt_api_base.direct_write_protocol import (
     DirectWriteError,
     SettlementStatus,
@@ -41,7 +40,12 @@ def observe(session):
 def grant(observation):
     admission = WriteAdmission({ROUTE: True})
     binding = SettlementWriteBinding(observation, "synthetic-marker")
-    token = admission.issue(ROUTE, WriteOperation.SETTLEMENT_CONFIRM, observation.session_generation, settlement_binding=binding)
+    token = admission.issue(
+        ROUTE,
+        WriteOperation.SETTLEMENT_CONFIRM,
+        observation.session_generation,
+        settlement_binding=binding,
+    )
     return token, admission
 
 
@@ -57,7 +61,9 @@ def test_observation_exact_object_copy_and_new_query_invalidate(session):
     assert "confirm_settlement" not in native.calls
 
 
-@pytest.mark.parametrize("change", ["trader", "generation", "day", "api", "spi", "pid", "expired", "readback"])
+@pytest.mark.parametrize(
+    "change", ["trader", "generation", "day", "api", "spi", "pid", "expired", "readback"]
+)
 def test_old_observation_refuses_before_native(session, change, monkeypatch):
     provider, client, native = session
     observation = observe(session)
@@ -106,7 +112,9 @@ def test_same_observation_authorizes_exactly_one_native_confirmation(session):
         native.confirmation_day = TODAY
         client._spi.OnRspSettlementInfoConfirm(
             SimpleNamespace(BrokerID="9999", InvestorID="account", ConfirmDate=TODAY),
-            SimpleNamespace(ErrorID=0, ErrorMsg=""), request_id, True,
+            SimpleNamespace(ErrorID=0, ErrorMsg=""),
+            request_id,
+            True,
         )
         return 0
 
@@ -131,7 +139,9 @@ def test_matching_confirmation_callback_invalidates_previous_observation(session
         client._settlement_trading_day = client._trading_day
     client._spi.OnRspSettlementInfoConfirm(
         SimpleNamespace(BrokerID="9999", InvestorID="account", ConfirmDate=TODAY),
-        SimpleNamespace(ErrorID=0, ErrorMsg=""), 999, True,
+        SimpleNamespace(ErrorID=0, ErrorMsg=""),
+        999,
+        True,
     )
     assert not provider.validate_settlement_observation(observation)
     assert "confirm_settlement" not in native.calls
@@ -161,15 +171,19 @@ def test_native_final_gate_rejects_change_after_authorization(session, change, m
         return original(api, method, *args, **kwargs)
 
     monkeypatch.setattr(client, "_invoke_session_native_request", changed)
-    assert provider.confirm_settlement(token, admission, observation=observation) is SettlementStatus.UNKNOWN
+    assert (
+        provider.confirm_settlement(token, admission, observation=observation)
+        is SettlementStatus.UNKNOWN
+    )
     assert "confirm_settlement" not in native.calls
     with pytest.raises(DirectWriteError, match="ctp_settlement_observation_invalid"):
         provider.confirm_settlement(token, admission, observation=observation)
 
 
 def test_ingress_settlement_final_gate_accepts_prefixed_identity_once(monkeypatch):
-    from bt_api_ctp.ctp.client import _issue_ctp_execution_authority_for_core
     from test_ctp_callback_ingress_client import _new_active_client
+
+    from bt_api_ctp.ctp.client import _issue_ctp_execution_authority_for_core
 
     client, api, _sink, _owner = _new_active_client(monkeypatch)
     try:
@@ -178,13 +192,18 @@ def test_ingress_settlement_final_gate_accepts_prefixed_identity_once(monkeypatc
         authorization = client._issue_settlement_authorization_for_core(
             capability, environment_profile="synthetic", environment_verified=True
         )
-        api.ReqSettlementInfoConfirm = lambda _field, request_id: api.calls.append(("confirm", request_id)) or 0
-        assert client._request_settlement_confirmation(
-            execution_capability=capability,
-            settlement_authorization=authorization,
-            settlement_environment_profile="synthetic",
-            settlement_environment_verified=True,
-        ) is True
+        api.ReqSettlementInfoConfirm = lambda _field, request_id: (
+            api.calls.append(("confirm", request_id)) or 0
+        )
+        assert (
+            client._request_settlement_confirmation(
+                execution_capability=capability,
+                settlement_authorization=authorization,
+                settlement_environment_profile="synthetic",
+                settlement_environment_verified=True,
+            )
+            is True
+        )
         assert len([call for call in api.calls if call[0] == "confirm"]) == 1
         assert authorization._native_entered is True
     finally:
@@ -228,7 +247,7 @@ def test_concurrent_readback_invalidates_prior_observation(session):
 
 
 def test_sdk_profile_cannot_issue_without_observation_callbacks(session):
-    from bt_api_ctp.ctp.client import CtpExecutionGateError, SDK_ADMITTED_PROFILE
+    from bt_api_ctp.ctp.client import SDK_ADMITTED_PROFILE, CtpExecutionGateError
 
     provider, client, native = session
     capability = provider._admitted_capability(client)
@@ -249,7 +268,9 @@ def test_new_session_after_successful_native_readback_is_not_confirmed(session, 
         native.confirmation_day = TODAY
         client._spi.OnRspSettlementInfoConfirm(
             SimpleNamespace(BrokerID="9999", InvestorID="account", ConfirmDate=TODAY),
-            SimpleNamespace(ErrorID=0, ErrorMsg=""), request_id, True,
+            SimpleNamespace(ErrorID=0, ErrorMsg=""),
+            request_id,
+            True,
         )
         return 0
 
@@ -262,7 +283,10 @@ def test_new_session_after_successful_native_readback_is_not_confirmed(session, 
         return result
 
     monkeypatch.setattr(client, "_read_direct_settlement_status", new_session_after_read)
-    assert provider.confirm_settlement(token, admission, observation=observation) is SettlementStatus.UNKNOWN
+    assert (
+        provider.confirm_settlement(token, admission, observation=observation)
+        is SettlementStatus.UNKNOWN
+    )
     assert native.calls == ["confirm_settlement", "query_settlement"]
     assert not provider.validate_settlement_observation(observation)
 
@@ -289,12 +313,17 @@ def test_native_confirmation_does_not_hold_client_state_lock(session):
         native.confirmation_day = TODAY
         client._spi.OnRspSettlementInfoConfirm(
             SimpleNamespace(BrokerID="9999", InvestorID="account", ConfirmDate=TODAY),
-            SimpleNamespace(ErrorID=0, ErrorMsg=""), request_id, True,
+            SimpleNamespace(ErrorID=0, ErrorMsg=""),
+            request_id,
+            True,
         )
         return 0
 
     native.ReqSettlementInfoConfirm = confirm
-    assert provider.confirm_settlement(token, admission, observation=observation) is SettlementStatus.CONFIRMED
+    assert (
+        provider.confirm_settlement(token, admission, observation=observation)
+        is SettlementStatus.CONFIRMED
+    )
     assert native.calls == ["confirm_settlement", "query_settlement"]
 
 
@@ -308,7 +337,9 @@ def test_trader_replaced_after_confirmation_does_not_return_confirmed(session, m
         native.confirmation_day = TODAY
         client._spi.OnRspSettlementInfoConfirm(
             SimpleNamespace(BrokerID="9999", InvestorID="account", ConfirmDate=TODAY),
-            SimpleNamespace(ErrorID=0, ErrorMsg=""), request_id, True,
+            SimpleNamespace(ErrorID=0, ErrorMsg=""),
+            request_id,
+            True,
         )
         return 0
 
@@ -322,15 +353,19 @@ def test_trader_replaced_after_confirmation_does_not_return_confirmed(session, m
 
     monkeypatch.setattr(client, "confirm_settlement_for_sdk_admission", replace_after)
     try:
-        assert provider.confirm_settlement(token, admission, observation=observation) is SettlementStatus.UNKNOWN
+        assert (
+            provider.confirm_settlement(token, admission, observation=observation)
+            is SettlementStatus.UNKNOWN
+        )
         assert native.calls == ["confirm_settlement", "query_settlement"]
     finally:
         provider._feed._trader = client
 
 
 def test_ingress_final_gate_rejects_day_change_before_native(monkeypatch):
-    from bt_api_ctp.ctp.client import _issue_ctp_execution_authority_for_core
     from test_ctp_callback_ingress_client import _new_active_client
+
+    from bt_api_ctp.ctp.client import _issue_ctp_execution_authority_for_core
 
     client, api, _sink, _owner = _new_active_client(monkeypatch)
     try:
@@ -339,7 +374,9 @@ def test_ingress_final_gate_rejects_day_change_before_native(monkeypatch):
         authorization = client._issue_settlement_authorization_for_core(
             capability, environment_profile="synthetic", environment_verified=True
         )
-        api.ReqSettlementInfoConfirm = lambda _field, request_id: api.calls.append(("confirm", request_id)) or 0
+        api.ReqSettlementInfoConfirm = lambda _field, request_id: (
+            api.calls.append(("confirm", request_id)) or 0
+        )
         original = client._invoke_session_native_request
 
         def changed(api_arg, method, *args, **kwargs):
@@ -348,12 +385,15 @@ def test_ingress_final_gate_rejects_day_change_before_native(monkeypatch):
             return original(api_arg, method, *args, **kwargs)
 
         monkeypatch.setattr(client, "_invoke_session_native_request", changed)
-        assert client._request_settlement_confirmation(
-            execution_capability=capability,
-            settlement_authorization=authorization,
-            settlement_environment_profile="synthetic",
-            settlement_environment_verified=True,
-        ) is False
+        assert (
+            client._request_settlement_confirmation(
+                execution_capability=capability,
+                settlement_authorization=authorization,
+                settlement_environment_profile="synthetic",
+                settlement_environment_verified=True,
+            )
+            is False
+        )
         assert not any(call[0] == "confirm" for call in api.calls)
     finally:
         client.stop()

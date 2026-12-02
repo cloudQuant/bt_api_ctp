@@ -131,7 +131,7 @@ def test_fixed_request_and_candidate_are_unverified():
         (Response(body=b"abcd", headers={"Content-Length": "3"}), "HTTP_ERROR"),
         (Response(body=b"x" * 101), "RESPONSE_TOO_LARGE"),
         (Response(body=b""), "EMPTY_RESPONSE"),
-        (Response(error=socket.timeout("private")), "NETWORK_TIMEOUT"),
+        (Response(error=TimeoutError("private")), "NETWORK_TIMEOUT"),
     ],
 )
 def test_transport_errors_do_not_follow_or_return_page(response, status):
@@ -144,7 +144,7 @@ def test_transport_errors_do_not_follow_or_return_page(response, status):
     "error,status",
     [
         (ssl.SSLCertVerificationError("private"), "TLS_ERROR"),
-        (socket.timeout("private"), "NETWORK_TIMEOUT"),
+        (TimeoutError("private"), "NETWORK_TIMEOUT"),
         (OSError("private"), "NETWORK_ERROR"),
     ],
 )

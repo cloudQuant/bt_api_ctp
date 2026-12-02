@@ -2,11 +2,10 @@
 
 import builtins
 import json
-import socket
 import ssl
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -116,7 +115,7 @@ def test_http_errors_redirects_and_size_limits(response, status):
     "failure,status",
     [
         (ssl.SSLCertVerificationError("sensitive"), "TLS_ERROR"),
-        (socket.timeout("sensitive"), "NETWORK_TIMEOUT"),
+        (TimeoutError("sensitive"), "NETWORK_TIMEOUT"),
         (OSError("sensitive"), "NETWORK_ERROR"),
     ],
 )
@@ -129,7 +128,7 @@ def test_transport_failures_are_finite_and_hide_details(failure, status):
 def test_slow_response_read_is_reported_as_timeout():
     class SlowResponse(FakeResponse):
         def read(self, size):
-            raise socket.timeout("private details")
+            raise TimeoutError("private details")
 
     assert fetch_with(FakeConnection(SlowResponse())) == ("NETWORK_TIMEOUT", ())
 
@@ -214,12 +213,12 @@ def test_collection_timestamp_is_utc_and_sampled_after_runner(status):
     runner_finished = []
 
     def runner(*args):
-        runner_finished.append(datetime.now(timezone.utc))
+        runner_finished.append(datetime.now(UTC))
         return status, ()
 
     result = sina.collect_sina_candidate(symbol="RB2701", runner=runner)
     assert result.collected_at.utcoffset() == timedelta(0)
-    assert runner_finished[0] <= result.collected_at <= datetime.now(timezone.utc)
+    assert runner_finished[0] <= result.collected_at <= datetime.now(UTC)
     assert result.verification == "UNVERIFIED"
 
 

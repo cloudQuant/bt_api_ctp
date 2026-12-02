@@ -129,9 +129,7 @@ class TestFakeExchangeEndToEnd:
         assert exchange.closed is True
         assert exchange.subscribed == ["FAKE-A", "FAKE-B"]
 
-        a_rows = pq.read_table(
-            tmp_path / "20260916" / FAKE_EXCHANGE / "FAKE-A.parquet"
-        ).to_pylist()
+        a_rows = pq.read_table(tmp_path / "20260916" / FAKE_EXCHANGE / "FAKE-A.parquet").to_pylist()
         assert [(row["update_time"], row["local_receive_time"]) for row in a_rows] == [
             ("09:00:00", 3),
             ("09:00:01", 2),
@@ -139,9 +137,7 @@ class TestFakeExchangeEndToEnd:
         ]
         assert a_rows[2]["last_price"] is None  # 哨兵落地为 NULL
 
-        b_rows = pq.read_table(
-            tmp_path / "20260916" / FAKE_EXCHANGE / "FAKE-B.parquet"
-        ).to_pylist()
+        b_rows = pq.read_table(tmp_path / "20260916" / FAKE_EXCHANGE / "FAKE-B.parquet").to_pylist()
         assert len(b_rows) == 1
         assert b_rows[0]["local_receive_time"] == 5
 
@@ -163,9 +159,7 @@ class TestFakeExchangeEndToEnd:
             )
             engine.run_once(duration_sec=0.05)
 
-        rows = pq.read_table(
-            tmp_path / "20260916" / FAKE_EXCHANGE / "FAKE-A.parquet"
-        ).to_pylist()
+        rows = pq.read_table(tmp_path / "20260916" / FAKE_EXCHANGE / "FAKE-A.parquet").to_pylist()
         assert len(rows) == 1
 
 
@@ -205,9 +199,7 @@ class TestCollectorPackageIsVenueAgnostic:
         base = Path(collector_package.__file__).parent
         tree = ast.parse((base / "cli.py").read_text(encoding="utf-8"))
         module_level = [
-            node.module
-            for node in tree.body
-            if isinstance(node, ast.ImportFrom) and node.module
+            node.module for node in tree.body if isinstance(node, ast.ImportFrom) and node.module
         ]
         for module in module_level:
             assert not module.startswith(self.FORBIDDEN_PREFIXES), module

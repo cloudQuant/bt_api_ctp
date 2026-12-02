@@ -13,7 +13,7 @@ import hashlib
 import hmac
 import json
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from bt_api_base.account_protocol import AccountKey
@@ -47,7 +47,7 @@ _ACCOUNT = AccountKey("ctp", "simnow", "simnow", "investor-test", "broker-test")
 _TRADING_DAY = "20261017"
 _FINGERPRINT = "0123456789abcdef"
 _SOURCE_TAGS = ("source-instance", "client-epoch", "api-source", "spi-source", 1, 7)
-_COMPLETED = datetime(2026, 10, 17, 1, 30, tzinfo=timezone.utc)
+_COMPLETED = datetime(2026, 10, 17, 1, 30, tzinfo=UTC)
 _IF = MarketInstrumentKey("ctp", "CFFEX", "simnow", "future", "IF2612", "IF2612")
 _RB = MarketInstrumentKey("ctp", "SHFE", "simnow", "future", "rb2610", "rb2610")
 _SECRET = b"persisted-test-issuer-secret"
@@ -93,8 +93,16 @@ class HmacIssuer(ManagedOrderObservationIssuer):
         )
 
     def bind_order_observation(
-        self, order_id, provider_name, environment, account_ref, scope_ref, identity,
-        correlation, *, issuer_reservation,
+        self,
+        order_id,
+        provider_name,
+        environment,
+        account_ref,
+        scope_ref,
+        identity,
+        correlation,
+        *,
+        issuer_reservation,
     ) -> bool:
         if order_id != self.issue_order_observation_id(
             provider_name, environment, account_ref, identity
@@ -105,8 +113,9 @@ class HmacIssuer(ManagedOrderObservationIssuer):
             raise ValueError("order_observation_binding_conflict")
         return True
 
-    def resolve_order_observation(self, order_id, *, provider_name, environment, account_ref,
-                                  scope_ref):
+    def resolve_order_observation(
+        self, order_id, *, provider_name, environment, account_ref, scope_ref
+    ):
         correlation = self.bindings.get(order_id)
         if correlation is None:
             return None
@@ -370,18 +379,20 @@ def test_capability_is_absent_unless_configured_and_configuration_is_strict():
         },
     ]
     for kwargs in bad:
-        assert error_code(
-            lambda: CtpReadOnlyAccountSessionProvider(lambda: Feed(clock), **kwargs)
-        ) == "INVALID_PROVIDER_CONFIGURATION"
+        assert (
+            error_code(lambda: CtpReadOnlyAccountSessionProvider(lambda: Feed(clock), **kwargs))
+            == "INVALID_PROVIDER_CONFIGURATION"
+        )
     # An authorized instrument outside the account realm is refused at connect.
     foreign = provider(
         Feed(clock),
         clock,
         instruments=(MarketInstrumentKey("ctp", "CFFEX", "other", "future", "IF2612", "IF2612"),),
     )
-    assert error_code(
-        lambda: foreign.connect(account_key=_ACCOUNT, generation="gen-1", timeout=2.0)
-    ) == "INVALID_PROVIDER_CONFIGURATION"
+    assert (
+        error_code(lambda: foreign.connect(account_key=_ACCOUNT, generation="gen-1", timeout=2.0))
+        == "INVALID_PROVIDER_CONFIGURATION"
+    )
 
 
 # -- duplicates, order, conflicts ------------------------------------------------------
@@ -536,18 +547,20 @@ def test_partial_confirm_redelivers_the_remainder_identically():
     again = read(built, limit=2)
     assert again == first and all(a is b for a, b in zip(again, first))
     assert feed.queries.count("orders") == 1  # pending items are redelivered, not re-read
-    assert error_code(
-        lambda: built.confirm_execution_observations(generation="gen-1", count=3)
-    ) == "EXECUTION_CONFIRM_INVALID"
+    assert (
+        error_code(lambda: built.confirm_execution_observations(generation="gen-1", count=3))
+        == "EXECUTION_CONFIRM_INVALID"
+    )
     built.confirm_execution_observations(generation="gen-1", count=1)
     rest = read(built, limit=10)
     assert rest[0] is first[1] and len(rest) == 2
     built.confirm_execution_observations(generation="gen-1", count=2)
     assert read(built) == ()
     for bad in (True, -1, "1"):
-        assert error_code(
-            lambda: built.confirm_execution_observations(generation="gen-1", count=bad)
-        ) == "EXECUTION_CONFIRM_INVALID"
+        assert (
+            error_code(lambda: built.confirm_execution_observations(generation="gen-1", count=bad))
+            == "EXECUTION_CONFIRM_INVALID"
+        )
     for bad in (0, 10_001, True):
         assert error_code(lambda: read(built, limit=bad)) == "EXECUTION_LIMIT_INVALID"
 
@@ -558,9 +571,10 @@ def test_stale_generations_are_refused_and_each_generation_has_a_fresh_queue():
     built = connected(feed, clock)
     assert error_code(lambda: read(built, "gen-0")) == "EXECUTION_GENERATION_STALE"
     first = read(built)
-    assert error_code(
-        lambda: built.confirm_execution_observations(generation="gen-0", count=1)
-    ) == "EXECUTION_GENERATION_STALE"
+    assert (
+        error_code(lambda: built.confirm_execution_observations(generation="gen-0", count=1))
+        == "EXECUTION_GENERATION_STALE"
+    )
     assert built.close() is True
     assert error_code(lambda: read(built)) == "SESSION_NOT_CONNECTED"
     built.connect(account_key=_ACCOUNT, generation="gen-2", timeout=2.0)

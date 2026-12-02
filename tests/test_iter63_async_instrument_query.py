@@ -1,6 +1,8 @@
 """Owner-thread nonblocking CTP instrument queries using synthetic APIs only."""
+
 import threading
 import time
+from datetime import UTC
 from types import SimpleNamespace
 
 import pytest
@@ -24,7 +26,10 @@ def test_synchronous_callback_exact_query_and_idempotent_result():
     assert api.calls == []
     result = client.poll_instruments_query(token)
     assert result.complete and result.records[0]["InstrumentID"] == "rb2701"
-    assert dict(result.query_source.request_intent_filters) == {"InstrumentID": "rb2701", "ExchangeID": "SHFE"}
+    assert dict(result.query_source.request_intent_filters) == {
+        "InstrumentID": "rb2701",
+        "ExchangeID": "SHFE",
+    }
     assert result.query_source.request_filters == result.query_source.request_intent_filters
     assert result.query_source.explicit_request_filters == ("ExchangeID", "InstrumentID")
     assert result.record_limit == 2 and result.query_source.records_sha256 is not None
@@ -157,11 +162,13 @@ def test_wrong_owner_forged_handles_and_bounded_registry():
     client, _ = _ready_client()
     token = begin(client)
     errors = []
+
     def cross_thread():
         try:
             client.poll_instruments_query(token)
         except Exception as exc:
             errors.append(type(exc))
+
     thread = threading.Thread(target=cross_thread)
     thread.start()
     thread.join()
@@ -193,14 +200,17 @@ def test_timeout_validation(timeout):
 
 def test_deadline_is_rechecked_at_native_gate_after_record_request(monkeypatch):
     from bt_api_ctp.ctp import client as module
+
     client, api = _ready_client()
     clock = [100.0]
     monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
     token = begin(client, timeout=1.0)
     original = client._record_request
+
     def advance_clock(kind):
         original(kind)
         clock[0] = 102.0
+
     monkeypatch.setattr(client, "_record_request", advance_clock)
     result = client.poll_instruments_query(token)
     assert result.timed_out and result.completion_origin == "deadline"
@@ -236,8 +246,10 @@ def test_session_fence_after_slot_reservation_before_native(monkeypatch, changed
 def test_pre_dispatch_record_exception_releases_only_unissued_slot(monkeypatch):
     client, api = _ready_client()
     token = begin(client)
+
     def fail(_kind):
         raise RuntimeError("synthetic failure")
+
     monkeypatch.setattr(client, "_record_request", fail)
     result = client.poll_instruments_query(token)
     assert not result.complete and result.completion_origin == "local_preflight"
@@ -256,10 +268,12 @@ def test_rate_lock_and_state_lock_contention_do_not_wait():
     finally:
         client._query_lock.release()
     held, finish = threading.Event(), threading.Event()
+
     def hold_state():
         with client._query_state_lock:
             held.set()
             finish.wait(2)
+
     thread = threading.Thread(target=hold_state)
     thread.start()
     assert held.wait(1)
@@ -277,21 +291,28 @@ def test_rate_lock_and_state_lock_contention_do_not_wait():
 def test_request_filters_are_exact_native_readback():
     client, api = _ready_client()
     captured = []
+
     def submit(field, request_id):
         captured.append((field.InstrumentID, field.ExchangeID))
         api.spi.OnRspQryInstrument(row(), None, request_id, True)
         return 0
+
     api.ReqQryInstrument = submit
     result = client.poll_instruments_query(begin(client))
     assert result.complete and captured == [("rb2701", "SHFE")]
-    assert dict(result.query_source.request_filters) == dict(result.query_source.request_intent_filters)
+    assert dict(result.query_source.request_filters) == dict(
+        result.query_source.request_intent_filters
+    )
 
 
 def test_native_exception_is_uncertain_and_retains_slot_even_if_error_mimics_guard():
     from bt_api_ctp.ctp.client import CtpExecutionGateError
+
     client, api = _ready_client()
+
     def submit(_field, _request_id):
         raise CtpExecutionGateError("ctp_async_query_session_changed")
+
     api.ReqQryInstrument = submit
     token = begin(client)
     result = client.poll_instruments_query(token)
@@ -313,13 +334,16 @@ def test_session_change_after_native_issue_never_resubmits():
 
 
 def test_history_capacity_rejects_without_native_or_silent_eviction():
+    from datetime import datetime
+
     from bt_api_ctp.ctp.client import _QueryAccumulator
-    from datetime import datetime, timezone
+
     client, api = _ready_client()
     with client._query_state_lock:
         for request_id in range(1000, 1256):
             client._query_history[request_id] = _QueryAccumulator(
-                "instruments", request_id, 1, "synthetic", datetime.now(timezone.utc))
+                "instruments", request_id, 1, "synthetic", datetime.now(UTC)
+            )
     token = begin(client)
     result = client.poll_instruments_query(token)
     assert not result.complete and result.error_message == "query_history_capacity"
@@ -340,4 +364,4 @@ def test_local_cancel_does_not_expand_shared_history():
 def test_oversize_timeout_is_finitely_rejected():
     client, _ = _ready_client()
     with pytest.raises(ValueError, match="timeout_invalid"):
-        begin(client, timeout=10 ** 1000)
+        begin(client, timeout=10**1000)

@@ -4,11 +4,12 @@ All native calls use the existing fake Trader API; no CTP front or account is
 contacted.  A registration tag of zero is not a live session generation.
 """
 
-from dataclasses import replace
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from test_ctp_callback_ingress_client import _new_active_client
 
 from bt_api_ctp.ctp.callback_ingress import CtpTraderCallbackSourceTagsV2
 from bt_api_ctp.registered_sim_session import (
@@ -16,7 +17,6 @@ from bt_api_ctp.registered_sim_session import (
     capture_query_session,
     validate_query_session,
 )
-from test_ctp_callback_ingress_client import _new_active_client
 
 
 def test_managed_first_login_binds_zero_registration_generation(monkeypatch):
@@ -58,19 +58,24 @@ def test_zero_registration_tag_does_not_allow_zero_live_generation(monkeypatch):
     try:
         scope = client.get_query_session_scope()
         assert scope.source_tags[-1] == 0 and scope.connection_generation == 1
-        monkeypatch.setattr(client, "get_query_session_scope", lambda: replace(scope, connection_generation=0))
+        monkeypatch.setattr(
+            client, "get_query_session_scope", lambda: replace(scope, connection_generation=0)
+        )
         with pytest.raises(CtpQuerySessionBindingError):
             capture_query_session(client, environment="simnow")
     finally:
         client.stop()
 
 
-@pytest.mark.parametrize("field,value", [
-    ("account_fingerprint", "0" * 16),
-    ("broker_id", "other-broker"),
-    ("investor_id", "other-investor"),
-    ("trading_day", "20990101"),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("account_fingerprint", "0" * 16),
+        ("broker_id", "other-broker"),
+        ("investor_id", "other-investor"),
+        ("trading_day", "20990101"),
+    ],
+)
 def test_zero_registration_tag_does_not_relax_live_scope(monkeypatch, field, value):
     client, _api, _sink, _owner = _new_active_client(monkeypatch)
     try:

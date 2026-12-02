@@ -1,15 +1,15 @@
 """Synthetic CTP stream version hooks; no native session or account access."""
+
 from __future__ import annotations
 
 import threading
 from types import SimpleNamespace
 
 import pytest
-
 from bt_api_py.gateway_dispatch_claim import DispatchClaimError, GatewayDispatchClaimCoordinator
+
 from bt_api_ctp.feeds import live_ctp_feed
 from bt_api_ctp.feeds.live_ctp_feed import ConnectionState, CtpMarketStream
-
 
 DOMAINS = ("registry", "market", "parent_facts", "control", "session_source", "risk")
 
@@ -76,7 +76,9 @@ def test_gateway_client_bound_before_native_without_stream_lock(monkeypatch):
             assert not value._md_callback_lock._is_owned()
             calls.append(operation)
 
-        def _bind_gateway_md_dispatch_coordinator(self, found, *, account_scope, service_generation):
+        def _bind_gateway_md_dispatch_coordinator(
+            self, found, *, account_scope, service_generation
+        ):
             self._unlocked("bind")
             assert found is coordinator
             assert (account_scope, service_generation) == ("account", "generation")
@@ -380,7 +382,8 @@ def test_real_md_client_retains_stream_while_native_release_blocks(monkeypatch):
     monkeypatch.setattr(live_ctp_feed.ctp_client, "_check_native_module", lambda: None)
     monkeypatch.setattr(live_ctp_feed.ctp_client, "_flow_dir", lambda _name: "fake-flow")
     monkeypatch.setattr(
-        live_ctp_feed.ctp_client, "CThostFtdcMdApi",
+        live_ctp_feed.ctp_client,
+        "CThostFtdcMdApi",
         SimpleNamespace(CreateFtdcMdApi=lambda _flow: native),
     )
     value._bind_gateway_md_stream_dispatch_coordinator(
@@ -521,14 +524,17 @@ def test_start_snapshot_rejects_concurrent_subscription_changes(monkeypatch):
     assert set(value._quote_v2_subscription_metadata) == {"IF2612", "IF2701"}
 
 
-@pytest.mark.parametrize("operation", [
-    lambda value: value._on_login(None),
-    lambda value: value._on_error(None),
-    lambda value: value._on_login_failure(None),
-    lambda value: value.subscribe_topics([{"topic": "tick", "symbol": "IF2701"}]),
-    lambda value: value.unsubscribe_topics([{"topic": "tick", "symbol": "IF2612"}]),
-    lambda value: value.enable_quote_v2_service_readiness(),
-])
+@pytest.mark.parametrize(
+    "operation",
+    [
+        lambda value: value._on_login(None),
+        lambda value: value._on_error(None),
+        lambda value: value._on_login_failure(None),
+        lambda value: value.subscribe_topics([{"topic": "tick", "symbol": "IF2701"}]),
+        lambda value: value.unsubscribe_topics([{"topic": "tick", "symbol": "IF2612"}]),
+        lambda value: value.enable_quote_v2_service_readiness(),
+    ],
+)
 def test_stream_writers_invalidate_source(operation):
     value, coordinator = stream(), ready()
     value._bind_gateway_md_stream_dispatch_coordinator(

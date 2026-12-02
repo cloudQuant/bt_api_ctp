@@ -33,16 +33,20 @@ def test_helper_captured_callback_after_seal_completes_once():
     entered, release = threading.Event(), threading.Event()
     seen, errors = [], []
     info = _info()
+
     def callback(value):
         entered.set()
         assert release.wait(3)
         seen.append(value)
+
     token = client._register_error_capture(on_error=callback)
+
     def emit():
         try:
             client._push_error_event("synthetic", rsp_info=info)
         except BaseException as exc:
             errors.append(exc)
+
     thread = threading.Thread(target=emit, daemon=True)
     thread.start()
     try:
@@ -60,8 +64,10 @@ def test_auth_log_failure_after_capture_retains_info(monkeypatch):
     client = _client()
     info = _info()
     token = client._register_error_capture(on_error=lambda _value: None)
+
     def fail(*_args, **_kwargs):
         raise RuntimeError("synthetic logging failure")
+
     monkeypatch.setattr(client_module._logger, "warning", fail)
     with pytest.raises(RuntimeError, match="synthetic logging failure"):
         _auth(client, info)
@@ -73,13 +79,16 @@ def test_auth_log_failure_after_capture_retains_info(monkeypatch):
 def test_legacy_helper_keeps_two_reads_and_none_truthiness():
     client = _client()
     seen = []
+
     class Callback:
         def __bool__(self):
             seen.append("bool")
             client.on_error = lambda field: seen.append(field)
             return True
+
         def __call__(self, _field):
             pytest.fail("expected legacy second read")
+
     client.on_error = Callback()
     client._push_error_event("synthetic", rsp_info=None)
     assert seen == ["bool"]
@@ -92,11 +101,18 @@ def test_legacy_helper_keeps_two_reads_and_none_truthiness():
 def test_legacy_inflight_blocks_new_registration():
     client = _client()
     entered, release = threading.Event(), threading.Event()
+
     def callback(_value):
         entered.set()
         assert release.wait(3)
+
     client.on_error = callback
-    thread = threading.Thread(target=client._push_error_event, args=("synthetic",), kwargs={"rsp_info": _info()}, daemon=True)
+    thread = threading.Thread(
+        target=client._push_error_event,
+        args=("synthetic",),
+        kwargs={"rsp_info": _info()},
+        daemon=True,
+    )
     thread.start()
     try:
         assert entered.wait(2)
@@ -119,7 +135,9 @@ def _login_failure(client, info):
     client._schedule_session_retry_locked = lambda *_args: None
     _TraderSpi(client, None).OnRspUserLogin(
         SimpleNamespace(BrokerID="wrong", UserID="investor", TradingDay="20261120"),
-        info, 1, True,
+        info,
+        1,
+        True,
     )
 
 
@@ -131,8 +149,13 @@ def _settlement_failure(client, info):
 def _action_failure(client, info):
     spi = _TraderSpi(client, None)
     client._handle_order_action_callback(
-        source="OnErrRtnOrderAction", field=SimpleNamespace(), rsp_info=info,
-        request_id=None, is_last=None, origin_api=None, origin_spi=spi,
+        source="OnErrRtnOrderAction",
+        field=SimpleNamespace(),
+        rsp_info=info,
+        request_id=None,
+        is_last=None,
+        origin_api=None,
+        origin_spi=spi,
     )
 
 
@@ -160,9 +183,11 @@ def test_login_identity_failure_captures_synthesized_error(monkeypatch):
 def test_settlement_event_set_exception_retains_capture():
     client = _client()
     info = _info()
+
     class BrokenEvent:
         def set(self):
             raise KeyboardInterrupt()
+
     client._settlement_done = BrokenEvent()
     token = client._register_error_capture(on_error=lambda _value: None)
     with pytest.raises(KeyboardInterrupt):
@@ -175,8 +200,10 @@ def test_settlement_event_set_exception_retains_capture():
 def test_login_logger_failure_retains_actual_synthetic_error(monkeypatch):
     client = _client()
     token = client._register_error_capture(on_error=lambda _value: None)
+
     def fail(*_args, **_kwargs):
         raise RuntimeError("synthetic logger")
+
     monkeypatch.setattr(client_module._logger, "log", fail)
     with pytest.raises(RuntimeError, match="synthetic logger"):
         _login_failure(client, SimpleNamespace(ErrorID=0, ErrorMsg=""))
@@ -191,15 +218,19 @@ def test_auth_capture_then_seal_before_dispatch(monkeypatch):
     seen, errors = [], []
     info = _info()
     token = client._register_error_capture(on_error=seen.append)
+
     def pause(*_args, **_kwargs):
         entered.set()
         assert release.wait(3)
+
     monkeypatch.setattr(client_module._logger, "warning", pause)
+
     def dispatch():
         try:
             _auth(client, info)
         except BaseException as exc:
             errors.append(exc)
+
     thread = threading.Thread(target=dispatch, daemon=True)
     thread.start()
     try:
@@ -229,11 +260,14 @@ def test_callback_slot_conflict_retains_payload_and_never_calls_replacement():
 def test_reentrant_seal_and_falsey_callable():
     client = _client()
     statuses = []
+
     class Callback:
         def __bool__(self):
             return False
+
         def __call__(self, _field):
             statuses.append(client._seal_error_capture(token))
+
     callback = Callback()
     token = client._register_error_capture(on_error=callback)
     client._push_error_event("synthetic", rsp_info=_info())
@@ -245,7 +279,9 @@ def test_error_and_order_trade_registrations_can_coexist():
     client = _client()
     errors, trades = [], []
     error_token = client._register_error_capture(on_error=errors.append)
-    trade_token = client._register_order_trade_capture(on_order=trades.append, on_trade=trades.append)
+    trade_token = client._register_order_trade_capture(
+        on_order=trades.append, on_trade=trades.append
+    )
     info = _info()
     client._push_error_event("synthetic", rsp_info=info)
     assert errors == [info]
@@ -257,8 +293,10 @@ def test_synthetic_login_error_construction_failure_retains_original_info(monkey
     client = _client()
     info = SimpleNamespace(ErrorID=0, ErrorMsg="")
     token = client._register_error_capture(on_error=lambda _value: None)
+
     def fail(**_kwargs):
         raise RuntimeError("synthetic constructor")
+
     monkeypatch.setattr(client_module, "_TraderLoginError", fail)
     with pytest.raises(RuntimeError, match="synthetic constructor"):
         _login_failure(client, info)
@@ -286,8 +324,10 @@ def test_real_spi_action_error_capture_completes_exactly_once(callback_name):
 @pytest.mark.parametrize("callback_name", ["OnRspOrderAction", "OnErrRtnOrderAction"])
 def test_real_spi_action_error_callback_failure_retains_info(callback_name):
     client = _client()
+
     def fail(_info):
         raise RuntimeError("synthetic action callback")
+
     token = client._register_error_capture(on_error=fail)
     info = _info()
     spi = _TraderSpi(client, None)
@@ -304,12 +344,19 @@ def test_real_spi_action_error_callback_failure_retains_info(callback_name):
 def test_slot_replaced_after_seal_preserves_custody_when_capture_returns():
     client = _client()
     entered, release = threading.Event(), threading.Event()
+
     def callback(_info):
         entered.set()
         assert release.wait(3)
+
     token = client._register_error_capture(on_error=callback)
     registration = client._error_capture_registration
-    thread = threading.Thread(target=client._push_error_event, args=("synthetic",), kwargs={"rsp_info": _info()}, daemon=True)
+    thread = threading.Thread(
+        target=client._push_error_event,
+        args=("synthetic",),
+        kwargs={"rsp_info": _info()},
+        daemon=True,
+    )
     thread.start()
     try:
         assert entered.wait(2)
@@ -329,16 +376,23 @@ def test_failed_capture_has_process_custody_without_external_references():
     class Info:
         ErrorID = 7
         ErrorMsg = "synthetic"
+
     client = _client()
     info = Info()
+
     def fail(_info):
         raise RuntimeError("synthetic callback")
+
     token = client._register_error_capture(on_error=fail)
     with pytest.raises(RuntimeError, match="synthetic callback"):
         client._push_error_event("synthetic", rsp_info=info)
     assert not client._seal_error_capture(token).complete
     registration = client._error_capture_registration
-    client_ref, info_ref, reg_ref = weakref.ref(client), weakref.ref(info), weakref.ref(registration)
+    client_ref, info_ref, reg_ref = (
+        weakref.ref(client),
+        weakref.ref(info),
+        weakref.ref(registration),
+    )
     del client, info, registration, token
     gc.collect()
     try:

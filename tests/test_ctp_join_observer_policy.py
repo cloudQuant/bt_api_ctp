@@ -167,7 +167,9 @@ def _isolate_native_session_registries():
             for name in names:
                 target = getattr(client_module, name)
                 target.clear()
-                target.extend(saved[name]) if isinstance(target, list) else target.update(saved[name])
+                target.extend(saved[name]) if isinstance(target, list) else target.update(
+                    saved[name]
+                )
 
 
 def _client_with_fake_api(monkeypatch, client_type, api: _NativeApi):
@@ -213,9 +215,7 @@ def test_join_observer_policy_requires_exact_bool_before_factory(
 
 
 @pytest.mark.parametrize("client_type", [MdClient, TraderClient], ids=["md", "trader"])
-def test_no_join_start_keeps_init_live_separate_and_releases_once(
-    monkeypatch, client_type
-) -> None:
+def test_no_join_start_keeps_init_live_separate_and_releases_once(monkeypatch, client_type) -> None:
     api = _NativeApi()
     client = _client_with_fake_api(monkeypatch, client_type, api)
 
@@ -246,19 +246,18 @@ def test_default_start_still_observes_join_and_releases_once(monkeypatch, client
     assert receipt.complete
     assert [name for name, _ in api.calls].count("join") == 1
     assert [name for name, _ in api.calls].count("release") == 1
-    assert any(
-        name == "register_spi" and value is spi for name, value in api.calls
+    assert any(name == "register_spi" and value is spi for name, value in api.calls)
+    assert (
+        any(
+            retained_api is api and retained_spi is spi
+            for retained_api, retained_spi, _ in client_module._RETIRED_CTP_NATIVE_SESSIONS
+        )
+        is False
     )
-    assert any(
-        retained_api is api and retained_spi is spi
-        for retained_api, retained_spi, _ in client_module._RETIRED_CTP_NATIVE_SESSIONS
-    ) is False
 
 
 @pytest.mark.parametrize("client_type", [MdClient, TraderClient], ids=["md", "trader"])
-def test_no_join_stop_and_wait_bounds_release_only_observation(
-    monkeypatch, client_type
-) -> None:
+def test_no_join_stop_and_wait_bounds_release_only_observation(monkeypatch, client_type) -> None:
     api = _NativeApi(block_release=True)
     client = _client_with_fake_api(monkeypatch, client_type, api)
     client.start(block=False, join_observer=False)
@@ -394,9 +393,7 @@ def test_no_join_defers_release_until_callback_lease_returns(monkeypatch, client
 
     if client_type is MdClient:
         client.on_tick = blocking_callback
-        invoke_callback = lambda: spi.OnRtnDepthMarketData(
-            SimpleNamespace(InstrumentID="IF2612")
-        )
+        invoke_callback = lambda: spi.OnRtnDepthMarketData(SimpleNamespace(InstrumentID="IF2612"))
     else:
         client.on_trade = blocking_callback
         invoke_callback = lambda: spi.OnRtnTrade(SimpleNamespace(TradeID="fake"))
@@ -513,9 +510,7 @@ def test_no_join_defers_release_until_request_lease_returns(monkeypatch, client_
         client._loggedin = True
         submit = lambda: client.subscribe_additional(["IF2612"])
     else:
-        submit = lambda: client._invoke_session_native_request(
-            api, "ReqQryTradingAccount"
-        )
+        submit = lambda: client._invoke_session_native_request(api, "ReqQryTradingAccount")
     request = threading.Thread(target=submit)
     request.start()
     _wait(api.request_entered)
@@ -627,9 +622,7 @@ def test_no_join_concurrent_stop_releases_exact_session_once(monkeypatch, client
 
 
 @pytest.mark.parametrize("client_type", [MdClient, TraderClient], ids=["md", "trader"])
-def test_no_join_failed_release_is_retained_and_never_retried(
-    monkeypatch, client_type
-) -> None:
+def test_no_join_failed_release_is_retained_and_never_retried(monkeypatch, client_type) -> None:
     api = _NativeApi(fail_release=True)
     client = _client_with_fake_api(monkeypatch, client_type, api)
     client.start(block=False, join_observer=False)
@@ -836,9 +829,7 @@ def test_trader_no_join_stop_during_spi_construction_releases_inline(monkeypatch
     client.start(block=False, join_observer=False)
 
     assert api.release_thread_ids == [threading.get_ident()]
-    assert all(
-        not (name == "register_spi" and value is not None) for name, value in api.calls
-    )
+    assert all(not (name == "register_spi" and value is not None) for name, value in api.calls)
     names = [name for name, _ in api.calls]
     assert names.count("init") == 0
     assert names.count("join") == 0

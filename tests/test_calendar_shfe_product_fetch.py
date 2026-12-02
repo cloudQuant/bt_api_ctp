@@ -188,7 +188,7 @@ def test_fixed_option_sources_are_only_paths_selected(key, path):
         (Response(body=b"abc", headers={"Content-Length": "2"}), "HTTP_ERROR"),
         (Response(body=b"x" * 101), "RESPONSE_TOO_LARGE"),
         (Response(body=b""), "EMPTY_RESPONSE"),
-        (Response(error=socket.timeout("secret")), "NETWORK_TIMEOUT"),
+        (Response(error=TimeoutError("secret")), "NETWORK_TIMEOUT"),
     ],
 )
 def test_response_failures_are_bounded_and_distinct(response, status):
@@ -201,7 +201,7 @@ def test_response_failures_are_bounded_and_distinct(response, status):
     "error,status",
     [
         (ssl.SSLCertVerificationError("secret"), "TLS_ERROR"),
-        (socket.timeout("secret"), "NETWORK_TIMEOUT"),
+        (TimeoutError("secret"), "NETWORK_TIMEOUT"),
         (OSError("secret"), "NETWORK_ERROR"),
     ],
 )

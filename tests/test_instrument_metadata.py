@@ -173,9 +173,14 @@ def test_reader_issues_exact_native_query_and_binds_both_current_sessions(monkey
     assert fact.source_connection_generation == 7
     assert fact.account_session_generation == "account-generation-7"
     assert fact.quote_source == "ctp.native.md"
-    assert fact.quote_stream_generation == market.get_quote_clock_source_scope().connection_generation
+    assert (
+        fact.quote_stream_generation == market.get_quote_clock_source_scope().connection_generation
+    )
     assert fact.clock_domain_id == market.get_quote_clock_source_scope().clock_domain_id
-    assert fact.clock_source_session_id == market.get_quote_clock_source_scope().clock_source_session_id
+    assert (
+        fact.clock_source_session_id
+        == market.get_quote_clock_source_scope().clock_source_session_id
+    )
     assert fact.clock_source == market.get_quote_clock_source_scope().clock_source
     assert fact.query_elapsed_seconds >= 0
     assert len(fact.source_records_sha256) == 64

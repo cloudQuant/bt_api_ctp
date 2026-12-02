@@ -453,7 +453,8 @@ def test_concurrent_join_observer_start_claims_api_once(install) -> None:
 
     allow_join_return.set()
     join_thread = next(
-        thread for entry_api, _, thread in client_module._RETIRED_CTP_NATIVE_SESSIONS
+        thread
+        for entry_api, _, thread in client_module._RETIRED_CTP_NATIVE_SESSIONS
         if entry_api is api
     )
     join_thread.join(1.0)
@@ -832,9 +833,7 @@ def test_concurrent_immediate_release_does_not_repeat_or_leave_pending_fence(
             assert allow_first_caller_to_return.wait(1.0)
         return released
 
-    monkeypatch.setattr(
-        client_module, "_release_ctp_native_api_once", pause_after_release_commit
-    )
+    monkeypatch.setattr(client_module, "_release_ctp_native_api_once", pause_after_release_commit)
     first = threading.Thread(
         target=lambda: first_result.append(
             client_module._release_ctp_native_api_immediately(
@@ -884,20 +883,26 @@ def test_immediate_release_retry_after_pending_clear_does_not_readd_fence() -> N
     state_lock = threading.RLock()
     pending_api_ids: set[int] = set()
 
-    assert client_module._release_ctp_native_api_immediately(
-        api,
-        spi,
-        state_lock=state_lock,
-        pending_api_ids=pending_api_ids,
-    ) is True
+    assert (
+        client_module._release_ctp_native_api_immediately(
+            api,
+            spi,
+            state_lock=state_lock,
+            pending_api_ids=pending_api_ids,
+        )
+        is True
+    )
     assert pending_api_ids == set()
 
-    assert client_module._release_ctp_native_api_immediately(
-        api,
-        spi,
-        state_lock=state_lock,
-        pending_api_ids=pending_api_ids,
-    ) is False
+    assert (
+        client_module._release_ctp_native_api_immediately(
+            api,
+            spi,
+            state_lock=state_lock,
+            pending_api_ids=pending_api_ids,
+        )
+        is False
+    )
     assert pending_api_ids == set()
     assert [call for call in api.calls if call == ("release", None)] == [("release", None)]
     assert [call for call in api.calls if call == ("register", None)] == [("register", None)]

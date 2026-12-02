@@ -1,6 +1,6 @@
 """Fake native query interleavings for instrument metadata snapshot binding."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -62,7 +62,7 @@ def test_nested_row_is_detached_and_digest_uses_same_frozen_values(monkeypatch):
     _set_returned_row(monkeypatch, reader, product="IF")
     extra = {
         "nested": [{"text": "original", "decimal": Decimal("1.20")}],
-        "at": datetime(2026, 1, 1, tzinfo=timezone.utc),
+        "at": datetime(2026, 1, 1, tzinfo=UTC),
         "binary": b"abc",
     }
     _with_extra_field(monkeypatch, reader, extra)

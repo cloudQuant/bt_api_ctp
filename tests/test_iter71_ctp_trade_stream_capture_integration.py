@@ -1,4 +1,5 @@
 """Owned trade-stream capture integration, using real Trader and fake native leaves."""
+
 import queue
 import threading
 from types import SimpleNamespace
@@ -12,8 +13,13 @@ from bt_api_ctp.feeds.live_ctp_feed import CtpTradeStream
 
 def _install_fake_lifecycle(monkeypatch):
     calls = {"start": 0, "stop": 0}
-    monkeypatch.setattr("bt_api_ctp.feeds.live_ctp_feed.flow_binding", lambda _value: "fixture-binding")
-    monkeypatch.setattr(ctp_client.TraderClient, "trusted_flow_binding", property(lambda _self: "fixture-binding"))
+    monkeypatch.setattr(
+        "bt_api_ctp.feeds.live_ctp_feed.flow_binding", lambda _value: "fixture-binding"
+    )
+    monkeypatch.setattr(
+        ctp_client.TraderClient, "trusted_flow_binding", property(lambda _self: "fixture-binding")
+    )
+
     def start(client, **_kwargs):
         calls["start"] += 1
         with client._query_state_lock:
@@ -26,11 +32,13 @@ def _install_fake_lifecycle(monkeypatch):
             client._startup_api_phase = "api_created"
             client._api = object()
             client._connection_generation = 1
+
     def stop(client, *, timeout):
         calls["stop"] += 1
         with client._query_state_lock:
             client._api = None
             return ctp_client.CtpNativeStopReceipt(1, False, True, True, False, False)
+
     monkeypatch.setattr(ctp_client.TraderClient, "start", start)
     monkeypatch.setattr(ctp_client.TraderClient, "stop_startup_and_wait", stop)
     return calls
@@ -41,8 +49,10 @@ def _stream():
 
 
 def _held(stream, custody):
-    return any(owner is stream and binding is stream._trade_capture_binding
-               for owner, binding in custody.values())
+    return any(
+        owner is stream and binding is stream._trade_capture_binding
+        for owner, binding in custody.values()
+    )
 
 
 def test_owned_registers_exact_direct_callbacks_before_start_and_seals_on_stop(monkeypatch):
@@ -51,8 +61,14 @@ def test_owned_registers_exact_direct_callbacks_before_start_and_seals_on_stop(m
     stream.connect()
     trader = stream._trader
     order_trade, error, login = calls["before_start"]
-    assert order_trade is trader._order_trade_capture_registration and order_trade.spi_admission_enabled
-    assert error is trader._error_capture_registration and login is trader._direct_login_capture_registration
+    assert (
+        order_trade is trader._order_trade_capture_registration
+        and order_trade.spi_admission_enabled
+    )
+    assert (
+        error is trader._error_capture_registration
+        and login is trader._direct_login_capture_registration
+    )
     assert order_trade.order is trader.on_order and order_trade.trade is trader.on_trade
     assert error.callback is trader.on_error and login.callback is trader.on_login
     stream.disconnect()
@@ -65,8 +81,10 @@ def test_owned_registers_exact_direct_callbacks_before_start_and_seals_on_stop(m
 
 def test_partial_registration_failure_retains_owner_and_refuses_start(monkeypatch):
     calls = _install_fake_lifecycle(monkeypatch)
+
     def fail(_client, **_kwargs):
         raise RuntimeError("synthetic error registration failure")
+
     monkeypatch.setattr(ctp_client.TraderClient, "_register_error_capture", fail)
     stream = _stream()
     with pytest.raises(RuntimeError, match="synthetic error registration failure"):
@@ -100,17 +118,25 @@ def test_pending_capture_preserves_owner_and_does_not_repeat_stop(monkeypatch):
     assert calls["stop"] == 1 and stream._trader is trader
 
 
-@pytest.mark.parametrize("method_name", [
-    "_register_order_trade_capture", "_enable_order_trade_spi_admission",
-    "_register_error_capture", "_register_direct_login_capture",
-])
+@pytest.mark.parametrize(
+    "method_name",
+    [
+        "_register_order_trade_capture",
+        "_enable_order_trade_spi_admission",
+        "_register_error_capture",
+        "_register_direct_login_capture",
+    ],
+)
 def test_registration_exception_after_mutation_retains_exact_custody(method_name, monkeypatch):
     from bt_api_ctp.feeds.live_ctp_feed import _CTP_TRADE_CAPTURE_CUSTODY
+
     calls = _install_fake_lifecycle(monkeypatch)
     original = getattr(ctp_client.TraderClient, method_name)
+
     def fail_after(client, *args, **kwargs):
         original(client, *args, **kwargs)
         raise KeyboardInterrupt("synthetic partial setup")
+
     monkeypatch.setattr(ctp_client.TraderClient, method_name, fail_after)
     stream = _stream()
     with pytest.raises(KeyboardInterrupt, match="synthetic partial setup"):
@@ -127,6 +153,7 @@ def test_registration_exception_after_mutation_retains_exact_custody(method_name
 @pytest.mark.parametrize("slot", ["on_order", "on_trade", "on_error", "on_login"])
 def test_conflicting_callback_slot_preserves_owner_without_partial_seal(slot, monkeypatch):
     from bt_api_ctp.feeds.live_ctp_feed import _CTP_TRADE_CAPTURE_CUSTODY
+
     calls = _install_fake_lifecycle(monkeypatch)
     stream = _stream()
     stream.connect()
@@ -149,6 +176,7 @@ def test_capture_delivered_during_stop_is_published_before_detach(monkeypatch):
     calls = _install_fake_lifecycle(monkeypatch)
     original_stop = ctp_client.TraderClient.stop_startup_and_wait
     field = SimpleNamespace(InstrumentID="synthetic", TradingDay="20260926")
+
     def stop_and_deliver(trader, *, timeout):
         with trader._query_state_lock:
             callback, capture = trader._capture_order_trade_callback_locked("order", field)
@@ -157,6 +185,7 @@ def test_capture_delivered_during_stop_is_published_before_detach(monkeypatch):
         finally:
             trader._finish_order_trade_capture(capture, succeeded=True)
         return original_stop(trader, timeout=timeout)
+
     monkeypatch.setattr(ctp_client.TraderClient, "stop_startup_and_wait", stop_and_deliver)
     stream = _stream()
     stream.connect()
@@ -169,15 +198,28 @@ def test_capture_delivered_during_stop_is_published_before_detach(monkeypatch):
 
 def test_borrowed_mode_does_not_install_owned_capture(monkeypatch):
     calls = _install_fake_lifecycle(monkeypatch)
+
     def forbidden(*_args, **_kwargs):
         pytest.fail("borrowed session must not install a capture registration")
+
     monkeypatch.setattr(ctp_client.TraderClient, "_register_order_trade_capture", forbidden)
-    borrowed = SimpleNamespace(trusted_flow_binding="fixture-binding", auto_settlement_confirm=False,
-                               is_read_only_ready=True, on_order=None, on_trade=None,
-                               on_error=None, on_login=None, _query_state_lock=threading.RLock())
-    request_feed = SimpleNamespace(_trusted_flow=object(), _execution_bound_profile="",
-                                   _connect_lock=threading.Lock(),
-                                   trader_client=borrowed, connect=lambda: None)
+    borrowed = SimpleNamespace(
+        trusted_flow_binding="fixture-binding",
+        auto_settlement_confirm=False,
+        is_read_only_ready=True,
+        on_order=None,
+        on_trade=None,
+        on_error=None,
+        on_login=None,
+        _query_state_lock=threading.RLock(),
+    )
+    request_feed = SimpleNamespace(
+        _trusted_flow=object(),
+        _execution_bound_profile="",
+        _connect_lock=threading.Lock(),
+        trader_client=borrowed,
+        connect=lambda: None,
+    )
     stream = CtpTradeStream(queue.Queue(), request_feed=request_feed, td_front="tcp://synthetic-td")
     stream.connect()
     assert stream._trader is borrowed and not stream._owns_trader
@@ -189,12 +231,15 @@ def test_borrowed_mode_does_not_install_owned_capture(monkeypatch):
 @pytest.mark.parametrize("site", ["on_state_change", "waker"])
 def test_stop_attempt_survives_initial_error_notification_exception(site, monkeypatch):
     from bt_api_ctp.feeds.live_ctp_feed import _CTP_TRADE_CAPTURE_CUSTODY
+
     calls = _install_fake_lifecycle(monkeypatch)
     stream = _stream()
     stream.connect()
     trader = stream._trader
+
     def fail(*_args):
         raise KeyboardInterrupt("synthetic stop notification")
+
     if site == "on_state_change":
         monkeypatch.setattr(stream, "on_state_change", fail)
     else:
@@ -224,17 +269,21 @@ def test_admitted_before_capture_blocks_local_close_and_retains_event(kind, monk
     entered, release = threading.Event(), threading.Event()
     method = "_handle_order_return" if kind == "order" else "_push_trade_event"
     original = getattr(trader, method)
+
     def pause(*args, **kwargs):
         entered.set()
         assert release.wait(3)
         return original(*args, **kwargs)
+
     monkeypatch.setattr(trader, method, pause)
     errors = []
+
     def dispatch():
         try:
             (spi.OnRtnOrder if kind == "order" else spi.OnRtnTrade)(field)
         except BaseException as exc:
             errors.append(exc)
+
     thread = threading.Thread(target=dispatch, daemon=True)
     thread.start()
     try:
@@ -246,8 +295,10 @@ def test_admitted_before_capture_blocks_local_close_and_retains_event(kind, monk
         release.set()
         thread.join(3)
     assert not thread.is_alive() and not errors and stream.data_queue.empty()
-    assert any(row.spi is spi and row.field is field for row in
-               trader._order_trade_capture_registration.spi_admission_failed.values())
+    assert any(
+        row.spi is spi and row.field is field
+        for row in trader._order_trade_capture_registration.spi_admission_failed.values()
+    )
     assert not trader._order_trade_capture_registration.sealed
     with pytest.raises(RuntimeError):
         stream.disconnect()
@@ -256,17 +307,22 @@ def test_admitted_before_capture_blocks_local_close_and_retains_event(kind, monk
 
 def test_initial_notification_exception_survives_stop_exception(monkeypatch):
     from bt_api_ctp.feeds.live_ctp_feed import _CTP_TRADE_CAPTURE_CUSTODY
+
     calls = _install_fake_lifecycle(monkeypatch)
     first = KeyboardInterrupt("original notification")
+
     def fail_stop(_trader, *, timeout):
         calls["stop"] += 1
         raise RuntimeError("synthetic stop failure")
+
     monkeypatch.setattr(ctp_client.TraderClient, "stop_startup_and_wait", fail_stop)
     stream = _stream()
     stream.connect()
     trader = stream._trader
+
     def fail_notification(*_args):
         raise first
+
     monkeypatch.setattr(stream, "on_state_change", fail_notification)
     with pytest.raises(KeyboardInterrupt) as caught:
         stream.disconnect()
@@ -277,6 +333,7 @@ def test_initial_notification_exception_survives_stop_exception(monkeypatch):
 
 def test_old_stop_cannot_release_new_generation_capture_custody(monkeypatch):
     import bt_api_ctp.feeds.live_ctp_feed as module
+
     _install_fake_lifecycle(monkeypatch)
     stream = _stream()
     stream.connect()
@@ -284,6 +341,7 @@ def test_old_stop_cannot_release_new_generation_capture_custody(monkeypatch):
     old_key = stream._trade_capture_binding["custody_key"]
     entered, release = threading.Event(), threading.Event()
     lock = threading.Lock()
+
     class GateLock:
         def __enter__(self):
             if threading.current_thread().name == "old-stop":
@@ -291,15 +349,19 @@ def test_old_stop_cannot_release_new_generation_capture_custody(monkeypatch):
                 assert release.wait(3)
             lock.acquire()
             return self
+
         def __exit__(self, *_args):
             lock.release()
+
     monkeypatch.setattr(module, "_CTP_TRADE_CAPTURE_CUSTODY_LOCK", GateLock())
     errors = []
+
     def stop():
         try:
             stream.disconnect()
         except BaseException as exc:
             errors.append(exc)
+
     thread = threading.Thread(target=stop, name="old-stop", daemon=True)
     thread.start()
     try:
@@ -319,12 +381,16 @@ def test_old_stop_cannot_release_new_generation_capture_custody(monkeypatch):
 def test_partial_registration_custody_strongly_retains_stream_and_owner(monkeypatch):
     import gc
     import weakref
+
     from bt_api_ctp.feeds.live_ctp_feed import _CTP_TRADE_CAPTURE_CUSTODY
+
     _install_fake_lifecycle(monkeypatch)
     original = ctp_client.TraderClient._register_error_capture
+
     def fail_after(client, **kwargs):
         original(client, **kwargs)
         raise RuntimeError("synthetic partial setup")
+
     monkeypatch.setattr(ctp_client.TraderClient, "_register_error_capture", fail_after)
     stream = _stream()
     with pytest.raises(RuntimeError, match="synthetic partial setup"):
@@ -341,12 +407,15 @@ def test_partial_registration_custody_strongly_retains_stream_and_owner(monkeypa
 
 def test_owned_managed_ingress_is_rejected_before_registration_and_start(monkeypatch):
     from bt_api_ctp.feeds.live_ctp_feed import _CTP_TRADE_CAPTURE_CUSTODY
+
     calls = _install_fake_lifecycle(monkeypatch)
     original_init = ctp_client.TraderClient.__init__
     ingress = object()
+
     def init_managed(client, *args, **kwargs):
         original_init(client, *args, **kwargs)
         client._callback_ingress = ingress
+
     monkeypatch.setattr(ctp_client.TraderClient, "__init__", init_managed)
     stream = _stream()
     with pytest.raises(RuntimeError, match="direct_owner_required"):
@@ -361,15 +430,27 @@ def test_owned_managed_ingress_is_rejected_before_registration_and_start(monkeyp
 
 def _borrowed_fixture(*, managed=False, locked=True):
     original = [lambda _value, n=n: n for n in range(4)]
-    trader = SimpleNamespace(trusted_flow_binding="fixture-binding", auto_settlement_confirm=False,
-                             is_read_only_ready=True, on_order=original[0], on_trade=original[1],
-                             on_error=original[2], on_login=original[3], stop_calls=0)
+    trader = SimpleNamespace(
+        trusted_flow_binding="fixture-binding",
+        auto_settlement_confirm=False,
+        is_read_only_ready=True,
+        on_order=original[0],
+        on_trade=original[1],
+        on_error=original[2],
+        on_login=original[3],
+        stop_calls=0,
+    )
     if locked:
         trader._query_state_lock = threading.RLock()
     trader.stop = lambda: setattr(trader, "stop_calls", trader.stop_calls + 1)
-    feed = SimpleNamespace(_trusted_flow=object(), _execution_bound_profile="", trader_client=trader,
-                           _connect_lock=threading.Lock(),
-                           _managed_runtime_binding=object() if managed else None, connect_calls=0)
+    feed = SimpleNamespace(
+        _trusted_flow=object(),
+        _execution_bound_profile="",
+        trader_client=trader,
+        _connect_lock=threading.Lock(),
+        _managed_runtime_binding=object() if managed else None,
+        connect_calls=0,
+    )
     feed.connect = lambda: setattr(feed, "connect_calls", feed.connect_calls + 1)
     return feed, trader, original
 
@@ -431,8 +512,10 @@ def test_borrowed_route_becoming_managed_during_connect_preserves_slots(monkeypa
     _install_fake_lifecycle(monkeypatch)
     feed, trader, original = _borrowed_fixture()
     marker = object()
+
     def connect_managed():
         feed._managed_runtime_binding = marker
+
     feed.connect = connect_managed
     stream = CtpTradeStream(queue.Queue(), request_feed=feed, td_front="tcp://synthetic-td")
     with pytest.raises(RuntimeError, match="borrowed"):
@@ -448,25 +531,31 @@ def test_borrowed_preflight_rechecks_slot_under_trader_lock(monkeypatch):
         setattr(trader, name, None)
     second_feed_lock = threading.Event()
     lock = threading.Lock()
+
     class FeedLock:
         def __init__(self):
             self.count = 0
+
         def __enter__(self):
             lock.acquire()
             self.count += 1
             if self.count == 2:
                 second_feed_lock.set()
             return self
+
         def __exit__(self, *_args):
             lock.release()
+
     feed._connect_lock = FeedLock()
     stream = CtpTradeStream(queue.Queue(), request_feed=feed, td_front="tcp://synthetic-td")
     errors = []
+
     def connect():
         try:
             stream.connect()
         except BaseException as exc:
             errors.append(exc)
+
     replacement = lambda _value: None
     with trader._query_state_lock:
         thread = threading.Thread(target=connect, daemon=True)
@@ -490,16 +579,20 @@ def test_borrowed_detach_blocks_reconnect_and_preserves_replacement(monkeypatch)
     stream.connect()
     entered = threading.Event()
     original_detach = stream._detach_borrowed_trade_callbacks
+
     def observed_detach(*args):
         entered.set()
         return original_detach(*args)
+
     monkeypatch.setattr(stream, "_detach_borrowed_trade_callbacks", observed_detach)
     errors = []
+
     def disconnect():
         try:
             stream.disconnect()
         except BaseException as exc:
             errors.append(exc)
+
     replacement = lambda _value: None
     with trader._query_state_lock:
         thread = threading.Thread(target=disconnect, daemon=True)
@@ -514,11 +607,16 @@ def test_borrowed_detach_blocks_reconnect_and_preserves_replacement(monkeypatch)
     assert stream._trader is None
 
 
-@pytest.mark.parametrize("registration", [
-    "_order_trade_capture_registration", "_error_capture_registration",
-    "_direct_login_capture_registration", "_managed_login_capture_registration",
-    "_callback_ingress",
-])
+@pytest.mark.parametrize(
+    "registration",
+    [
+        "_order_trade_capture_registration",
+        "_error_capture_registration",
+        "_direct_login_capture_registration",
+        "_managed_login_capture_registration",
+        "_callback_ingress",
+    ],
+)
 def test_borrowed_capture_owner_refused_even_when_public_slots_empty(registration, monkeypatch):
     _install_fake_lifecycle(monkeypatch)
     feed, trader, _ = _borrowed_fixture()

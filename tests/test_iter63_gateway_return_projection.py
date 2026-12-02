@@ -309,15 +309,21 @@ def test_out_of_range_or_non_int_session_ids_still_reject(session_id):
         project("order", order(SessionID=session_id))
 
 
-@pytest.mark.parametrize("submit_status,expected", [
-    ("0", DirectOrderStatus.SUBMITTED), ("1", DirectOrderStatus.SUBMITTED),
-    ("2", DirectOrderStatus.SUBMITTED), ("4", DirectOrderStatus.REJECTED),
-])
+@pytest.mark.parametrize(
+    "submit_status,expected",
+    [
+        ("0", DirectOrderStatus.SUBMITTED),
+        ("1", DirectOrderStatus.SUBMITTED),
+        ("2", DirectOrderStatus.SUBMITTED),
+        ("4", DirectOrderStatus.REJECTED),
+    ],
+)
 def test_unknown_status_first_callback_is_submitted_not_invalid(submit_status, expected):
     # SimNow 63.09 (2026-11-10 10:12): CTP's first OnRtnOrder after an insert
     # carries OrderStatus 'a' with OrderSubmitStatus '0'; projecting it failed,
     # the callback batch stayed unacknowledged and admission was denied.
-    result = project("order", order(OrderStatus="a", OrderSubmitStatus=submit_status,
-                                    VolumeTraded=0, VolumeTotal=5))
+    result = project(
+        "order",
+        order(OrderStatus="a", OrderSubmitStatus=submit_status, VolumeTraded=0, VolumeTotal=5),
+    )
     assert result.fact.status is expected
-

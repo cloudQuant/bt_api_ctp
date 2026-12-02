@@ -396,8 +396,14 @@ def test_borrowed_disconnect_only_detaches_callbacks(monkeypatch):
     trader.stop = lambda: stop_calls.append(True)
     stream._trader = trader
     stream._owns_trader = False
-    callbacks = tuple((name, getattr(trader, name)) for name in ("on_order", "on_trade", "on_login", "on_error"))
-    stream._trade_borrowed_binding = {"trader": trader, "callbacks": callbacks, "installed": list(callbacks)}
+    callbacks = tuple(
+        (name, getattr(trader, name)) for name in ("on_order", "on_trade", "on_login", "on_error")
+    )
+    stream._trade_borrowed_binding = {
+        "trader": trader,
+        "callbacks": callbacks,
+        "installed": list(callbacks),
+    }
     captured_order_callback = trader.on_order
 
     stream.disconnect()

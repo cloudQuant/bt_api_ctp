@@ -3,13 +3,16 @@
 import threading
 
 import pytest
-
 from bt_api_base.direct_write_protocol import (
-    DirectWriteError, SettlementStatus, SettlementWriteBinding, WriteOperation,
+    DirectWriteError,
+    SettlementStatus,
+    SettlementWriteBinding,
+    WriteOperation,
 )
-from bt_api_ctp.direct_write_provider import CtpDirectWriteProvider
 from bt_api_py.write_admission import WriteAdmission
 from test_iter62_settlement_readback_on_write import TODAY, _login, _real_setup
+
+from bt_api_ctp.direct_write_provider import CtpDirectWriteProvider
 
 
 @pytest.mark.parametrize("change", ["disconnect", "day", "account", "api", "spi"])
@@ -35,7 +38,9 @@ def test_gateway_observation_releases_provider_lock_and_rejects_changed_source(c
 
     def run():
         provider = CtpDirectWriteProvider(
-            feed, owner_thread_only=True, background_settlement_readback=False,
+            feed,
+            owner_thread_only=True,
+            background_settlement_readback=False,
             allow_implicit_connect=False,
         )
         holder["provider"] = provider
@@ -71,17 +76,22 @@ def test_gateway_observation_releases_provider_lock_and_rejects_changed_source(c
     assert "confirm_settlement" not in native.calls
 
 
-@pytest.mark.parametrize("day,status", [
-    ("20261105", SettlementStatus.UNCONFIRMED),
-    (TODAY, SettlementStatus.CONFIRMED),
-])
+@pytest.mark.parametrize(
+    "day,status",
+    [
+        ("20261105", SettlementStatus.UNCONFIRMED),
+        (TODAY, SettlementStatus.CONFIRMED),
+    ],
+)
 def test_gateway_observation_keeps_exact_source_ticket(day, status):
     old_provider, client, native = _real_setup()
     old_provider.close()
     _login(client, native, session_id=20)
     native.confirmation_day = day
     provider = CtpDirectWriteProvider(
-        old_provider._feed, owner_thread_only=True, background_settlement_readback=False,
+        old_provider._feed,
+        owner_thread_only=True,
+        background_settlement_readback=False,
         allow_implicit_connect=False,
     )
     try:
@@ -99,7 +109,9 @@ def test_gateway_reentrant_observation_never_issues_second_query():
     _login(client, native, session_id=20)
     native.confirmation_day = "20261105"
     provider = CtpDirectWriteProvider(
-        old_provider._feed, owner_thread_only=True, background_settlement_readback=False,
+        old_provider._feed,
+        owner_thread_only=True,
+        background_settlement_readback=False,
         allow_implicit_connect=False,
     )
     original = native.ReqQrySettlementInfoConfirm
@@ -136,7 +148,9 @@ def test_gateway_confirmation_releases_provider_lock_over_native_and_consumes_gr
     _login(client, native, session_id=20)
     native.confirmation_day = "20261105"
     provider = CtpDirectWriteProvider(
-        old_provider._feed, owner_thread_only=True, background_settlement_readback=False,
+        old_provider._feed,
+        owner_thread_only=True,
+        background_settlement_readback=False,
         allow_implicit_connect=False,
     )
     # Same stand-in for the feed's SDK admission step as the helper setup.
@@ -161,7 +175,10 @@ def test_gateway_confirmation_releases_provider_lock_over_native_and_consumes_gr
         native.confirmation_day = TODAY
         client._spi.OnRspSettlementInfoConfirm(
             SimpleNamespace(BrokerID="9999", InvestorID="account", ConfirmDate=TODAY),
-            SimpleNamespace(ErrorID=0, ErrorMsg=""), request_id, True)
+            SimpleNamespace(ErrorID=0, ErrorMsg=""),
+            request_id,
+            True,
+        )
         return 0
 
     native.ReqSettlementInfoConfirm = confirm
@@ -170,8 +187,10 @@ def test_gateway_confirmation_releases_provider_lock_over_native_and_consumes_gr
         binding = SettlementWriteBinding(observation, "synthetic-marker")
         admission = WriteAdmission({"CTP___FUTURE": True})
         grant = admission.issue(
-            "CTP___FUTURE", WriteOperation.SETTLEMENT_CONFIRM,
-            observation.session_generation, settlement_binding=binding,
+            "CTP___FUTURE",
+            WriteOperation.SETTLEMENT_CONFIRM,
+            observation.session_generation,
+            settlement_binding=binding,
         )
         status = provider.confirm_settlement(grant, admission, observation=observation)
         assert status is SettlementStatus.CONFIRMED
@@ -180,12 +199,17 @@ def test_gateway_confirmation_releases_provider_lock_over_native_and_consumes_gr
         assert provider._gateway_settlement_inflight is None
         with pytest.raises(WriteAdmissionDenied):
             admission.consume(
-                grant, exchange_name="CTP___FUTURE", operation=WriteOperation.SETTLEMENT_CONFIRM,
-                session_generation=observation.session_generation, settlement_binding=binding,
+                grant,
+                exchange_name="CTP___FUTURE",
+                operation=WriteOperation.SETTLEMENT_CONFIRM,
+                session_generation=observation.session_generation,
+                settlement_binding=binding,
             )
         again = admission.issue(
-            "CTP___FUTURE", WriteOperation.SETTLEMENT_CONFIRM,
-            observation.session_generation, settlement_binding=binding,
+            "CTP___FUTURE",
+            WriteOperation.SETTLEMENT_CONFIRM,
+            observation.session_generation,
+            settlement_binding=binding,
         )
         with pytest.raises(DirectWriteError, match="ctp_settlement_observation_invalid"):
             provider.confirm_settlement(again, admission, observation=observation)
@@ -213,7 +237,9 @@ def test_unanswered_gateway_readback_frees_the_owner_after_the_short_timeout():
 
     native.ReqQrySettlementInfoConfirm = dropped
     provider = CtpDirectWriteProvider(
-        old_provider._feed, owner_thread_only=True, background_settlement_readback=False,
+        old_provider._feed,
+        owner_thread_only=True,
+        background_settlement_readback=False,
         allow_implicit_connect=False,
     )
     try:

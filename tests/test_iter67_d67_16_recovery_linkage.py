@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import pytest
 from test_ctp_callback_ingress_client import _FakeTraderApiFactory
 from test_instrument_status_source_fence import _payload
-from test_iter67_instrument_status_ingress import DAY, SYMBOL, VENUE, FakeTrader as _BaseFakeTrader, _feed_with, native
+from test_iter67_instrument_status_ingress import DAY, SYMBOL, VENUE, _feed_with
+from test_iter67_instrument_status_ingress import FakeTrader as _BaseFakeTrader
 
 
 class FakeTrader(_BaseFakeTrader):
@@ -25,6 +25,7 @@ class FakeTrader(_BaseFakeTrader):
         self.connection_generation = value
         self.session_state["connection_generation"] = value
 
+
 import bt_api_ctp.ctp.client as client_module
 from bt_api_ctp.ctp.client import TraderClient, _TraderSpi
 from bt_api_ctp.direct_write_provider import CtpDirectWriteProvider
@@ -39,7 +40,6 @@ from bt_api_ctp.instrument_status_observation import (
     STATE_STALE,
     STATUS_CONTINUOUS,
     STATUS_NO_TRADING,
-    STATUS_UNKNOWN,
     InstrumentStatusLedger,
     InstrumentStatusSessionFacts,
     project_native_instrument_status,
@@ -177,7 +177,10 @@ def test_trader_client_listener_state_verifies_connection_spi_and_ingress(monkey
 
         # Poisoned ingress makes listener unhealthy.
         from types import SimpleNamespace
-        client._callback_ingress = SimpleNamespace(poisoned=True, native_call_refs=0, callback_refs=0)
+
+        client._callback_ingress = SimpleNamespace(
+            poisoned=True, native_call_refs=0, callback_refs=0
+        )
         _, _, r5, h5, _ = client.instrument_status_listener_state(listener)
         assert h5 is False
         client._callback_ingress = None
@@ -279,7 +282,10 @@ def test_provider_recovery_fence_and_listener_health_coupling():
         # Fence returning old generation -> still False!
         fence_flag["ready"] = True
         fence_flag["gen"] = 10
-        assert provider.instrument_status_recovery_state(VENUE, SYMBOL).return_recovery_completed is False
+        assert (
+            provider.instrument_status_recovery_state(VENUE, SYMBOL).return_recovery_completed
+            is False
+        )
 
         # Fence returning matching generation -> recovery completed!
         fence_flag["gen"] = 11
@@ -315,9 +321,12 @@ def test_provider_manual_recovery_marking_is_bound_to_generation_and_spi():
     try:
         assert provider.mark_instrument_status_return_recovery_completed() is False
         provider.ensure_listening()
-        assert provider.mark_instrument_status_return_recovery_completed(
-            recovery_fence="manual_return_fence"
-        ) is True
+        assert (
+            provider.mark_instrument_status_return_recovery_completed(
+                recovery_fence="manual_return_fence"
+            )
+            is True
+        )
         rec = provider.instrument_status_recovery_state(VENUE, SYMBOL)
         assert rec.return_recovery_completed is True
         assert rec.recovery_fence == "manual_return_fence"
@@ -331,8 +340,14 @@ def test_provider_manual_recovery_marking_is_bound_to_generation_and_spi():
 
         # explicit clear clears even same-generation recovery.
         assert provider.mark_instrument_status_return_recovery_completed() is True
-        assert provider.instrument_status_recovery_state(VENUE, SYMBOL).return_recovery_completed is True
+        assert (
+            provider.instrument_status_recovery_state(VENUE, SYMBOL).return_recovery_completed
+            is True
+        )
         provider.clear_instrument_status_return_recovery()
-        assert provider.instrument_status_recovery_state(VENUE, SYMBOL).return_recovery_completed is False
+        assert (
+            provider.instrument_status_recovery_state(VENUE, SYMBOL).return_recovery_completed
+            is False
+        )
     finally:
         provider.close()

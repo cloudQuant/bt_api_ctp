@@ -50,9 +50,7 @@ def _client(submit_code=0, submit_error=None):
     # The direct dispatch snapshot is a separate gate from the callback
     # evidence contract exercised here; this fixture deliberately crosses it.
     client._mint_direct_native_write_authorization_locked = lambda **_kwargs: object()
-    client._consume_direct_native_write_authorization_locked = (
-        lambda *_args, **_kwargs: None
-    )
+    client._consume_direct_native_write_authorization_locked = lambda *_args, **_kwargs: None
     return client
 
 
@@ -151,9 +149,7 @@ def test_insert_rsp_error_and_error_return_reject_only_the_exact_request():
 
     client = _client()
     _submit(client)
-    _TraderSpi(client).OnErrRtnOrderInsert(
-        _field(), _rsp_info(33, "exchange rejected insert")
-    )
+    _TraderSpi(client).OnErrRtnOrderInsert(_field(), _rsp_info(33, "exchange rejected insert"))
     evidence = client.get_order_insert_evidence(17, order_ref="000000000105")
     assert evidence.status == "rejected"
     assert evidence.error_code == 33

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from importlib.resources import files
 from types import SimpleNamespace
 
@@ -214,7 +214,7 @@ def add_all(certificate_builder, queries):
 
 def patch_monotonic_and_utc_clock(monkeypatch, clock):
     start_monotonic = clock[0]
-    start_utc = datetime.now(timezone.utc)
+    start_utc = datetime.now(UTC)
 
     class FakeDateTime(datetime):
         @classmethod
@@ -344,8 +344,8 @@ def test_unissued_forged_result_is_rejected():
         request_id=1,
         connection_generation=7,
         account_fingerprint=client._account_fingerprint,
-        started_at_utc=datetime.now(timezone.utc),
-        completed_at_utc=datetime.now(timezone.utc),
+        started_at_utc=datetime.now(UTC),
+        completed_at_utc=datetime.now(UTC),
         is_last_seen=True,
         error_code=None,
         error_message="",
@@ -662,9 +662,7 @@ def test_finish_rejects_evidence_expired_after_add(monkeypatch):
     certificate_builder = builder(client)
     queries = issue_all(client)
     add_all(certificate_builder, queries)
-    first_expiry = min(
-        result.query_source.trusted_expires_monotonic for result in queries.values()
-    )
+    first_expiry = min(result.query_source.trusted_expires_monotonic for result in queries.values())
     monkeypatch.setattr(
         certificate_module,
         "time",

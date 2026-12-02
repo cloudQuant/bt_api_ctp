@@ -101,7 +101,9 @@ class TestSilentShareDetection:
         assert verdict.silent_share >= guard.thresholds.silent_share_alarm
 
     def test_thresholds_are_configurable(self):
-        guard = CollectionHealthGuard(HealthThresholds(silent_after_sec=30.0, silent_share_alarm=0.5))
+        guard = CollectionHealthGuard(
+            HealthThresholds(silent_after_sec=30.0, silent_share_alarm=0.5)
+        )
         _burst(guard, instruments=10, ticks_each=1, now=0.0)
 
         verdict = guard.evaluate(now=60.0, subscribed=10, session=0)

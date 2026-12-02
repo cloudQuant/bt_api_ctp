@@ -6,7 +6,7 @@ import hashlib
 import json
 import queue
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,12 +18,12 @@ from bt_api_ctp.ctp import client as client_module
 from bt_api_ctp.ctp.client import TraderClient, _TraderSpi
 from bt_api_ctp.ctp_env_selector import official_simnow_fronts
 from bt_api_ctp.feeds.live_ctp_feed import (
+    _CTP_REQUEST_FEED_STOP_TIMEOUT_SECONDS,
     CtpMarketStream,
     CtpQuoteClockSourceScope,
     CtpRequestDataFuture,
     CtpTradeStream,
     CtpVolumeDeltaTracker,
-    _CTP_REQUEST_FEED_STOP_TIMEOUT_SECONDS,
     _get_ctp_managed_quote_v2_receipt,
 )
 from bt_api_ctp.query import QueryResult
@@ -107,7 +107,7 @@ def _result(
     generation=1,
     account_fingerprint="fixture",
 ) -> QueryResult:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     return QueryResult(
         request_type=request_type,
         request_id=request_id,
@@ -560,12 +560,15 @@ def test_custom_front_settlement_requires_matching_readback_before_ready() -> No
     capability = _core_capability()
     client.configure_execution_gate(capability)
 
-    assert client.confirm_settlement(
-        timeout=0,
-        _execution_capability=capability,
-        _settlement_authorization=_settlement_authorization(client, capability),
-        **_settlement_environment_kwargs(),
-    ) is True
+    assert (
+        client.confirm_settlement(
+            timeout=0,
+            _execution_capability=capability,
+            _settlement_authorization=_settlement_authorization(client, capability),
+            **_settlement_environment_kwargs(),
+        )
+        is True
+    )
 
     state = client.get_session_state()
     assert native_calls == [("9999", "account", 2)]
@@ -1968,24 +1971,6 @@ def test_volume_delta_continues_across_action_day_midnight_within_trading_day() 
     assert second.volume_quality == "CONTINUOUS"
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def test_market_stream_keeps_per_subscription_option_and_future_metadata() -> None:
     """Direct/offline rows retain topic values for diagnostics only."""
 
@@ -2585,8 +2570,6 @@ def test_market_stream_converts_cumulative_volume_to_delta_once() -> None:
     assert [row.volume_complete for row in rows] == [False, True]
 
 
-
-
 def test_invalid_market_snapshot_does_not_advance_volume_baseline() -> None:
     stream = CtpMarketStream(topics=[])
     stream._md_client = SimpleNamespace(connection_generation=11)
@@ -2708,12 +2691,6 @@ def test_direct_market_stream_records_thin_or_locked_book_without_self_eligibili
     assert rows[0].get_all_data()["execution_eligible"] is False
 
 
-
-
-
-
-
-
 def test_trade_stream_reuses_request_feed_trader_without_second_td_client(
     monkeypatch,
 ) -> None:
@@ -2773,6 +2750,7 @@ def test_trade_stream_owned_trader_starts_without_join_observer(monkeypatch) -> 
         _register_direct_login_capture = real_trader._register_direct_login_capture
         _direct_login_capture_status = real_trader._direct_login_capture_status
         _seal_direct_login_capture = real_trader._seal_direct_login_capture
+
         def __init__(self, *_args, **kwargs) -> None:
             self.auto_settlement_confirm = kwargs["auto_settlement_confirm"]
             self.on_order = self.on_trade = self.on_login = self.on_error = None

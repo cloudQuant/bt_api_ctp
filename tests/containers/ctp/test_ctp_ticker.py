@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from bt_api_ctp.containers.ctp.ctp_ticker import CtpTickerData
 
@@ -212,7 +212,7 @@ class TestCtpTickerData:
             connection_generation=3,
             ingest_seq=8,
             subscription_epoch=2,
-            recv_time_utc=datetime(2026, 9, 9, 1, 30, 2, tzinfo=timezone.utc),
+            recv_time_utc=datetime(2026, 9, 9, 1, 30, 2, tzinfo=UTC),
             recv_monotonic_ns=123,
             rules_hash="rules-sha256",
             clock_domain_id="ctp-md-clock-a",
@@ -267,8 +267,8 @@ class TestCtpTickerData:
         assert data["source_clock_error_ms"] == 1
         assert data["receive_clock_error_ms"] == 1
         assert data["freshness_verified"] is True
-        assert data["event_time_utc"] == datetime(2026, 9, 9, 1, 30, 1, tzinfo=timezone.utc)
-        assert data["recv_time_utc"] == datetime(2026, 9, 9, 1, 30, 2, tzinfo=timezone.utc)
+        assert data["event_time_utc"] == datetime(2026, 9, 9, 1, 30, 1, tzinfo=UTC)
+        assert data["recv_time_utc"] == datetime(2026, 9, 9, 1, 30, 2, tzinfo=UTC)
         assert data["quality_flags"] == []
         assert data["execution_eligible"] is False
         ticker.execution_eligible = True
@@ -292,7 +292,7 @@ class TestCtpTickerData:
         assert data["execution_eligible"] is False
 
     def test_quote_v2_uses_receive_time_when_action_day_is_unavailable(self):
-        received_at = datetime(2026, 9, 9, 1, 30, 2, tzinfo=timezone.utc)
+        received_at = datetime(2026, 9, 9, 1, 30, 2, tzinfo=UTC)
         ticker = CtpTickerData(
             {
                 "InstrumentID": "SA701P1080",

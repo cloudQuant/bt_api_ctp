@@ -155,15 +155,18 @@ def test_snapshot_tampering_cannot_adopt_changed_sequence(monkeypatch):
     assert provider.close()
 
 
-@pytest.mark.parametrize("field,value", [
-    ("front", "tcp://127.0.0.1:99"),
-    ("broker_id", "other-broker"),
-    ("user_id", "other-user"),
-    ("connection_generation", 8),
-    ("request_id", 2),
-    ("trading_day", "20261021"),
-    ("authenticated", False),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("front", "tcp://127.0.0.1:99"),
+        ("broker_id", "other-broker"),
+        ("user_id", "other-user"),
+        ("connection_generation", 8),
+        ("request_id", 2),
+        ("trading_day", "20261021"),
+        ("authenticated", False),
+    ],
+)
 def test_md_identity_field_tampering_invalidates_issued_snapshot(monkeypatch, field, value):
     provider, _, _, _ = _provider(monkeypatch)
     provider.subscribe(_key(), generation="g1")
@@ -186,7 +189,9 @@ def test_identity_mutation_between_capture_samples_refuses_issue(monkeypatch):
     def mutate_on_second_sample(stream, buffer):
         calls.append(None)
         if len(calls) == 2:
-            object.__setattr__(provider._native_client.active_md_identity, "trading_day", "20261021")
+            object.__setattr__(
+                provider._native_client.active_md_identity, "trading_day", "20261021"
+            )
         return original(stream, buffer)
 
     monkeypatch.setattr(provider, "_recovery_member_inputs_locked", mutate_on_second_sample)
@@ -253,10 +258,19 @@ def test_scope_clock_change_between_capture_samples_refuses_issue(monkeypatch):
     assert provider.close()
 
 
-@pytest.mark.parametrize("field", [
-    "md_front", "broker_id", "user_id", "password", "ctp_env_name",
-    "ctp_env_profile", "ctp_env_readiness", "asset_type",
-])
+@pytest.mark.parametrize(
+    "field",
+    [
+        "md_front",
+        "broker_id",
+        "user_id",
+        "password",
+        "ctp_env_name",
+        "ctp_env_profile",
+        "ctp_env_readiness",
+        "asset_type",
+    ],
+)
 def test_source_binding_drift_refuses_capture_and_assert(monkeypatch, field):
     provider, _, _, _ = _provider(monkeypatch)
     provider.subscribe(_key(), generation="g1")

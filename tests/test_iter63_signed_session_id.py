@@ -20,9 +20,7 @@ from bt_api_ctp.native_session_id import (
 NEGATIVE = -2069364652  # shape of a real SimNow login SessionID
 
 
-@pytest.mark.parametrize(
-    "value", [1, NEGATIVE, CTP_SESSION_ID_MIN, CTP_SESSION_ID_MAX, -1]
-)
+@pytest.mark.parametrize("value", [1, NEGATIVE, CTP_SESSION_ID_MIN, CTP_SESSION_ID_MAX, -1])
 def test_signed_nonzero_32bit_values_are_sessions(value):
     assert is_ctp_session_id(value) is True
 
@@ -52,9 +50,15 @@ def _source(schema):
 
 
 def test_place_attempt_key_accepts_negative_session_and_rejects_zero():
-    common = dict(broker="9999", investor="investor", day="20261110", front=1,
-                  request_id=7, order_ref="000000000001",
-                  source_binding=_source("ctp-place-source-v1"))
+    common = dict(
+        broker="9999",
+        investor="investor",
+        day="20261110",
+        front=1,
+        request_id=7,
+        order_ref="000000000001",
+        source_binding=_source("ctp-place-source-v1"),
+    )
     key = place_attempt_key(session=NEGATIVE, **common)
     assert key != place_attempt_key(session=-NEGATIVE, **common)
     with pytest.raises(ValueError, match="INVALID_PLACE_SOURCE"):
@@ -64,9 +68,15 @@ def test_place_attempt_key_accepts_negative_session_and_rejects_zero():
 
 
 def test_cancel_attempt_key_accepts_negative_session_and_rejects_zero():
-    common = dict(broker="9999", investor="investor", day="20261110", front=1,
-                  request_id=7, action_ref=3,
-                  source_binding=_source("ctp-cancel-source-v1"))
+    common = dict(
+        broker="9999",
+        investor="investor",
+        day="20261110",
+        front=1,
+        request_id=7,
+        action_ref=3,
+        source_binding=_source("ctp-cancel-source-v1"),
+    )
     assert cancel_attempt_key(session=NEGATIVE, **common)
     with pytest.raises(ValueError, match="INVALID_CANCEL_SOURCE"):
         cancel_attempt_key(session=0, **common)

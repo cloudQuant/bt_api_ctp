@@ -1,6 +1,6 @@
 """All examples are synthetic; these tests never call AKShare or a network."""
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 import pandas as pd
 import pytest
@@ -32,7 +32,7 @@ def test_success_retains_all_raw_fields_and_does_not_claim_date_or_authority():
 
     def fetch(**kw):
         calls.append(kw)
-        fetch_end.append(datetime.now(timezone.utc))
+        fetch_end.append(datetime.now(UTC))
         return frame
 
     result = collect(fetch=fetch)
@@ -40,7 +40,7 @@ def test_success_retains_all_raw_fields_and_does_not_claim_date_or_authority():
     assert result.status == "SUCCESS"
     assert result.verification == "UNVERIFIED"
     assert result.requested_date == date(2026, 11, 14)  # metadata, even on a weekend
-    assert fetch_end[0] <= result.collected_at <= datetime.now(timezone.utc)
+    assert fetch_end[0] <= result.collected_at <= datetime.now(UTC)
     assert result.source == "akshare.futures_contract_detail"
     assert result.source_version == "1.18.64"
     assert result.timeout_enforced is False
@@ -123,7 +123,7 @@ def test_fetch_errors_do_not_expose_exception(exception, status):
         {"contract": "RB"},
         {"contract": "RB2701 "},
         {"requested_date": "2026-11-14"},
-        {"requested_date": datetime.now(timezone.utc)},
+        {"requested_date": datetime.now(UTC)},
         {"source_version": " "},
         {"fetch": None},
     ],

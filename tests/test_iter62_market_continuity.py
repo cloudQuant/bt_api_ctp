@@ -170,8 +170,14 @@ def test_the_tracker_keeps_an_out_of_order_row_out_of_its_state_and_never_contin
 def test_a_one_sided_book_bid_at_the_upper_limit_is_a_valid_quote(stream, empty_price) -> None:
     _push(stream, 100, 1)
     _push(
-        stream, 108, 2,
-        LastPrice=UPPER, BidPrice1=UPPER, BidVolume1=57, AskPrice1=empty_price, AskVolume1=0,
+        stream,
+        108,
+        2,
+        LastPrice=UPPER,
+        BidPrice1=UPPER,
+        BidVolume1=57,
+        AskPrice1=empty_price,
+        AskVolume1=0,
     )
     _push(stream, 110, 3, LastPrice=UPPER, BidPrice1=UPPER, AskPrice1=DBL_MAX, AskVolume1=0)
     _baseline, locked, still_locked = stream.rows
@@ -183,8 +189,14 @@ def test_a_one_sided_book_bid_at_the_upper_limit_is_a_valid_quote(stream, empty_
 @pytest.mark.parametrize("empty_price", [DBL_MAX, 0.0])
 def test_a_one_sided_book_ask_at_the_lower_limit_is_a_valid_quote(stream, empty_price) -> None:
     _push(
-        stream, 100, 1,
-        LastPrice=LOWER, AskPrice1=LOWER, AskVolume1=31, BidPrice1=empty_price, BidVolume1=0,
+        stream,
+        100,
+        1,
+        LastPrice=LOWER,
+        AskPrice1=LOWER,
+        AskVolume1=31,
+        BidPrice1=empty_price,
+        BidVolume1=0,
     )
     (locked,) = stream.rows
     assert _volume(locked) == (0.0, False, "BASELINE", "continuous")
@@ -200,29 +212,48 @@ def test_a_one_sided_book_ask_at_the_lower_limit_is_a_valid_quote(stream, empty_
         # The "empty" side still reports depth: not an empty side.
         ({"BidPrice1": UPPER, "AskPrice1": DBL_MAX, "AskVolume1": 4}, "INVALID_ASK_PRICE"),
         # Nobody is quoting the limit side.
-        ({"BidPrice1": UPPER, "BidVolume1": 0, "AskPrice1": DBL_MAX, "AskVolume1": 0},
-         "INVALID_ASK_PRICE"),
+        (
+            {"BidPrice1": UPPER, "BidVolume1": 0, "AskPrice1": DBL_MAX, "AskVolume1": 0},
+            "INVALID_ASK_PRICE",
+        ),
         # The bid sits at the lower limit with an empty ask: not a limit lock.
         ({"BidPrice1": LOWER, "AskPrice1": DBL_MAX, "AskVolume1": 0}, "INVALID_ASK_PRICE"),
         # The limit prices of the same snapshot are missing or unusable.
-        ({"UpperLimitPrice": DBL_MAX, "BidPrice1": UPPER, "AskPrice1": DBL_MAX, "AskVolume1": 0},
-         "INVALID_ASK_PRICE"),
-        ({"UpperLimitPrice": None, "BidPrice1": UPPER, "AskPrice1": DBL_MAX, "AskVolume1": 0},
-         "INVALID_ASK_PRICE"),
-        ({"LowerLimitPrice": UPPER + 1, "BidPrice1": UPPER, "AskPrice1": DBL_MAX,
-          "AskVolume1": 0}, "INVALID_ASK_PRICE"),
+        (
+            {"UpperLimitPrice": DBL_MAX, "BidPrice1": UPPER, "AskPrice1": DBL_MAX, "AskVolume1": 0},
+            "INVALID_ASK_PRICE",
+        ),
+        (
+            {"UpperLimitPrice": None, "BidPrice1": UPPER, "AskPrice1": DBL_MAX, "AskVolume1": 0},
+            "INVALID_ASK_PRICE",
+        ),
+        (
+            {
+                "LowerLimitPrice": UPPER + 1,
+                "BidPrice1": UPPER,
+                "AskPrice1": DBL_MAX,
+                "AskVolume1": 0,
+            },
+            "INVALID_ASK_PRICE",
+        ),
         # The last price lies outside the limits of its own snapshot.
-        ({"LastPrice": UPPER + 1, "BidPrice1": UPPER, "AskPrice1": DBL_MAX, "AskVolume1": 0},
-         "INVALID_ASK_PRICE"),
+        (
+            {"LastPrice": UPPER + 1, "BidPrice1": UPPER, "AskPrice1": DBL_MAX, "AskVolume1": 0},
+            "INVALID_ASK_PRICE",
+        ),
         # A NaN or infinite empty side is malformed, not empty.
         ({"BidPrice1": UPPER, "AskPrice1": float("nan"), "AskVolume1": 0}, "INVALID_ASK_PRICE"),
         ({"BidPrice1": UPPER, "AskPrice1": float("inf"), "AskVolume1": 0}, "INVALID_ASK_PRICE"),
         # Both sides empty.
-        ({"BidPrice1": DBL_MAX, "BidVolume1": 0, "AskPrice1": DBL_MAX, "AskVolume1": 0},
-         "INVALID_BID_PRICE"),
+        (
+            {"BidPrice1": DBL_MAX, "BidVolume1": 0, "AskPrice1": DBL_MAX, "AskVolume1": 0},
+            "INVALID_BID_PRICE",
+        ),
         # A limit-locked book that is malformed elsewhere is not marked locked.
-        ({"BidPrice1": UPPER, "AskPrice1": DBL_MAX, "AskVolume1": 0, "OpenInterest": -1},
-         "INVALID_OPEN_INTEREST"),
+        (
+            {"BidPrice1": UPPER, "AskPrice1": DBL_MAX, "AskVolume1": 0, "OpenInterest": -1},
+            "INVALID_OPEN_INTEREST",
+        ),
         # A crossed book away from the limits.
         ({"BidPrice1": 4002.0, "AskPrice1": 4001.0}, "CROSSED_BOOK"),
         # A crossed book that touches a limit is still crossed.

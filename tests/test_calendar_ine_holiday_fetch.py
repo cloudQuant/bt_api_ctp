@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import socket
 import ssl
 import subprocess
 import sys
@@ -120,7 +119,7 @@ def test_one_fixed_holiday_request_same_bytes_digest_and_seven_explicit_rows():
         (Response(body=b"x" * 101), "RESPONSE_TOO_LARGE"),
         (Response(body=b""), "EMPTY_RESPONSE"),
         (Response(body=b"abc", headers={"Content-Length": "4"}), "NETWORK_ERROR"),
-        (Response(error=socket.timeout("private")), "NETWORK_TIMEOUT"),
+        (Response(error=TimeoutError("private")), "NETWORK_TIMEOUT"),
     ],
 )
 def test_transport_failures_are_never_success(response, expected):

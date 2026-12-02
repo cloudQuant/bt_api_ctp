@@ -75,9 +75,7 @@ def _client_with_api():
     # write admission is exercised with real proof state in the dedicated
     # direct-simulation admission tests.
     client._mint_direct_native_write_authorization_locked = lambda **_kwargs: object()
-    client._consume_direct_native_write_authorization_locked = (
-        lambda *_args, **_kwargs: None
-    )
+    client._consume_direct_native_write_authorization_locked = lambda *_args, **_kwargs: None
     return client, api, spi
 
 
@@ -183,8 +181,7 @@ class _FakeQueryApi:
         self.field_values_at_dispatch = {
             name: getattr(field, name)
             for name, _value in (
-                self.source_at_dispatch.request_filters
-                + self.source_at_dispatch.request_parameters
+                self.source_at_dispatch.request_filters + self.source_at_dispatch.request_parameters
             )
         }
         self.client._handle_query_callback(request_type, None, None, request_id, True)
@@ -273,9 +270,13 @@ def test_query_source_records_exact_order_target_filters_and_explicit_names():
     )
     source = accumulator.result().query_source
     assert source is not None
-    assert source.request_intent_filters == source.request_filters == (
-        ("HedgeFlag", "1"),
-        ("InstrumentID", "rb2610"),
+    assert (
+        source.request_intent_filters
+        == source.request_filters
+        == (
+            ("HedgeFlag", "1"),
+            ("InstrumentID", "rb2610"),
+        )
     )
     assert source.request_filters == (("HedgeFlag", "1"), ("InstrumentID", "rb2610"))
     assert source.explicit_request_filters == ("HedgeFlag",)
@@ -358,8 +359,11 @@ def test_trade_and_position_sources_capture_only_consumer_filter_keys(monkeypatc
     )
     positions = position_client.query_positions_result(timeout=0.1)
     expected_positions = (
-        ("BrokerID", "9999"), ("ExchangeID", ""), ("InstrumentID", ""),
-        ("InvestUnitID", ""), ("InvestorID", "investor-1"),
+        ("BrokerID", "9999"),
+        ("ExchangeID", ""),
+        ("InstrumentID", ""),
+        ("InvestUnitID", ""),
+        ("InvestorID", "investor-1"),
     )
     assert positions.complete is True
     assert position_api.source_at_dispatch.request_filters == expected_positions
@@ -369,8 +373,11 @@ def test_account_native_query_records_default_currency_business_and_account(monk
     client, api = _query_client_with_fake_native_api(monkeypatch, field_type="account")
     result = client.query_account_result(timeout=0.1)
     expected = (
-        ("AccountID", ""), ("BizType", "\x00"), ("BrokerID", "9999"),
-        ("CurrencyID", ""), ("InvestorID", "investor-1"),
+        ("AccountID", ""),
+        ("BizType", "\x00"),
+        ("BrokerID", "9999"),
+        ("CurrencyID", ""),
+        ("InvestorID", "investor-1"),
     )
     assert result.complete is True
     assert api.source_at_dispatch.request_intent_filters == expected
@@ -382,10 +389,17 @@ def test_account_native_query_records_default_currency_business_and_account(monk
     ("kind", "field"),
     [("account", field) for field in ("AccountID", "BizType", "CurrencyID")]
     + [("positions", field) for field in ("ExchangeID", "InstrumentID", "InvestUnitID")]
-    + [("orders", field) for field in (
-        "ExchangeID", "InstrumentID", "InvestUnitID", "OrderSysID",
-        "InsertTimeStart", "InsertTimeEnd",
-    )],
+    + [
+        ("orders", field)
+        for field in (
+            "ExchangeID",
+            "InstrumentID",
+            "InvestUnitID",
+            "OrderSysID",
+            "InsertTimeStart",
+            "InsertTimeEnd",
+        )
+    ],
 )
 def test_full_scope_native_filter_mismatch_never_submits(monkeypatch, kind, field):
     client, api = _query_client_with_fake_native_api(
@@ -400,9 +414,7 @@ def test_full_scope_native_filter_mismatch_never_submits(monkeypatch, kind, fiel
 @pytest.mark.parametrize(
     "behavior", ["truncate", "ignore", "normalize", "missing_getter", "invalid_type"]
 )
-def test_query_filter_setter_or_getter_mismatch_rejects_before_native_send(
-    monkeypatch, behavior
-):
+def test_query_filter_setter_or_getter_mismatch_rejects_before_native_send(monkeypatch, behavior):
     client, api = _query_client_with_fake_native_api(monkeypatch, behavior=behavior)
 
     result = client.query_orders_result(
@@ -440,9 +452,7 @@ def test_empty_product_class_nul_normalization_is_exactly_scoped_to_product_requ
 
     # A NUL from this same char field does not satisfy non-empty intent.
     with pytest.raises(ValueError, match="readback mismatch:ProductClass"):
-        client_module._read_native_query_filter_items(
-            product_field, (("ProductClass", "1"),)
-        )
+        client_module._read_native_query_filter_items(product_field, (("ProductClass", "1"),))
 
     # ProductClass exists on another CTP request struct too, but the exception
     # is deliberately scoped to CThostFtdcQryProductField only.
@@ -450,9 +460,7 @@ def test_empty_product_class_nul_normalization_is_exactly_scoped_to_product_requ
     depth_field.ProductClass = ""
     assert depth_field.ProductClass == "\x00"
     with pytest.raises(ValueError, match="readback mismatch:ProductClass"):
-        client_module._read_native_query_filter_items(
-            depth_field, (("ProductClass", ""),)
-        )
+        client_module._read_native_query_filter_items(depth_field, (("ProductClass", ""),))
 
 
 def _option_cost_client(monkeypatch, *, behavior=None):
@@ -502,9 +510,7 @@ def test_numeric_query_parameters_keep_typed_intent_and_native_readback(monkeypa
         "numeric_invalid_type",
     ],
 )
-def test_numeric_query_parameter_readback_mismatch_rejects_before_send(
-    monkeypatch, behavior
-):
+def test_numeric_query_parameter_readback_mismatch_rejects_before_send(monkeypatch, behavior):
     client, api = _option_cost_client(monkeypatch, behavior=behavior)
 
     result = client.query_option_instrument_trade_cost_result(
@@ -706,9 +712,7 @@ def test_managed_cancel_rejects_native_setter_normalization_before_send():
         CtpExecutionGateError,
         match="ctp_execution_gate_managed_cancel_native_snapshot_mismatch",
     ):
-        client.submit_order_action(
-            _NormalizingOrderSysIdField(), 53, **_managed_cancel_identity()
-        )
+        client.submit_order_action(_NormalizingOrderSysIdField(), 53, **_managed_cancel_identity())
 
     assert api.order_action_calls == []
 
@@ -893,7 +897,4 @@ def test_managed_feed_cancel_passes_full_target_and_action_identity():
     assert submitted["kwargs"]["runtime_order_id"] == managed["runtime_order_id"]
     assert submitted["kwargs"]["managed_intent_id"] == managed["managed_intent_id"]
     assert submitted["kwargs"]["runtime_action_id"] == managed["runtime_action_id"]
-    assert (
-        submitted["kwargs"]["managed_cancel_intent_id"]
-        == managed["managed_cancel_intent_id"]
-    )
+    assert submitted["kwargs"]["managed_cancel_intent_id"] == managed["managed_cancel_intent_id"]

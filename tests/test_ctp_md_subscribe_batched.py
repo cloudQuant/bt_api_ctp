@@ -140,7 +140,9 @@ class TestDeferredResubscribeOnLogin:
 
         spi.OnRspUserLogin(
             SimpleNamespace(BrokerID="9999", UserID="user", TradingDay="20260917"),
-            SimpleNamespace(ErrorID=0), 1, True
+            SimpleNamespace(ErrorID=0),
+            1,
+            True,
         )
 
         assert client.auto_resubscribe_on_login is True
@@ -157,7 +159,9 @@ class TestDeferredResubscribeOnLogin:
 
         spi.OnRspUserLogin(
             SimpleNamespace(BrokerID="9999", UserID="user", TradingDay="20260917"),
-            SimpleNamespace(ErrorID=0), 1, True
+            SimpleNamespace(ErrorID=0),
+            1,
+            True,
         )
 
         assert batches == [], "回调线程内不得提交订阅"

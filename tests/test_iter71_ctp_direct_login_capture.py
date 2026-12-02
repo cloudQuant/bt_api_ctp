@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 import bt_api_ctp.ctp.client as client_module
-from bt_api_ctp.ctp.client import TraderClient, _TraderSpi, CtpExecutionGateError
+from bt_api_ctp.ctp.client import CtpExecutionGateError, TraderClient, _TraderSpi
 
 
 def _client():
@@ -24,7 +24,14 @@ def _login(client, field):
 
 
 def _field():
-    return SimpleNamespace(BrokerID="broker", UserID="investor", TradingDay="20261120", FrontID=7, SessionID=19, MaxOrderRef="1")
+    return SimpleNamespace(
+        BrokerID="broker",
+        UserID="investor",
+        TradingDay="20261120",
+        FrontID=7,
+        SessionID=19,
+        MaxOrderRef="1",
+    )
 
 
 def _install(client):
@@ -38,16 +45,20 @@ def test_capture_then_seal_before_direct_dispatch(monkeypatch):
     seen, errors = [], []
     token = client._register_direct_login_capture(on_login=seen.append)
     entered, release = threading.Event(), threading.Event()
+
     def pause(*_args, **_kwargs):
         entered.set()
         assert release.wait(3)
+
     monkeypatch.setattr(client_module._logger, "info", pause)
     field = _field()
+
     def dispatch():
         try:
             _login(client, field)
         except BaseException as exc:
             errors.append(exc)
+
     thread = threading.Thread(target=dispatch, daemon=True)
     thread.start()
     try:
@@ -66,14 +77,18 @@ def test_logger_failure_retains_callback_field_and_source(monkeypatch):
     field = _field()
     callback = lambda _value: None
     token = client._register_direct_login_capture(on_login=callback)
+
     def fail(*_args, **_kwargs):
         raise RuntimeError("synthetic logger failure")
+
     monkeypatch.setattr(client_module._logger, "info", fail)
     with pytest.raises(RuntimeError, match="synthetic logger failure"):
         _login(client, field)
     status = client._seal_direct_login_capture(token)
     assert status.failed == 1 and not status.complete
-    captured_callback, captured_field, source = next(iter(client._direct_login_capture_registration.failed.values()))
+    captured_callback, captured_field, source = next(
+        iter(client._direct_login_capture_registration.failed.values())
+    )
     assert captured_callback is callback and captured_field is field
     assert source.client is client and source.spi._c is client
 
@@ -118,9 +133,12 @@ def test_callback_control_exception_retains_exact_source_and_owner():
         FrontID = 7
         SessionID = 19
         MaxOrderRef = "1"
+
     client, field = _client(), LoginField()
+
     def interrupt(_field):
         raise KeyboardInterrupt()
+
     token = client._register_direct_login_capture(on_login=interrupt)
     with pytest.raises(KeyboardInterrupt):
         _login(client, field)
@@ -133,7 +151,11 @@ def test_callback_control_exception_retains_exact_source_and_owner():
     assert source.native_api is source.spi._native_api
     assert source.connection_generation == client._connection_generation
     assert source.login_observation is client._login_identity_observation
-    client_ref, field_ref, registration_ref = weakref.ref(client), weakref.ref(field), weakref.ref(registration)
+    client_ref, field_ref, registration_ref = (
+        weakref.ref(client),
+        weakref.ref(field),
+        weakref.ref(registration),
+    )
     del client, field, registration, token, held_field, source
     gc.collect()
     try:
@@ -153,15 +175,19 @@ def test_slot_conflict_retains_original_callback_and_field():
     _login(client, field)
     status = client._seal_direct_login_capture(token)
     assert status.conflict and status.failed == 1 and not status.complete
-    held_callback, held_field, source = next(iter(client._direct_login_capture_registration.failed.values()))
+    held_callback, held_field, source = next(
+        iter(client._direct_login_capture_registration.failed.values())
+    )
     assert held_callback is callback and held_field is field and source.client is client
     assert client.on_login is replacement and original == replaced == []
 
 
 def test_callback_reentrant_seal_is_nonblocking():
     client, seen = _client(), []
+
     def callback(_field):
         seen.append(client._seal_direct_login_capture(token))
+
     token = client._register_direct_login_capture(on_login=callback)
     _login(client, _field())
     assert seen[0].pending == 1 and not seen[0].complete
@@ -172,10 +198,13 @@ def test_both_modes_preserve_falsey_login_callback():
     class Callback:
         def __init__(self):
             self.count = 0
+
         def __bool__(self):
             return False
+
         def __call__(self, _field):
             self.count += 1
+
     for registered in (False, True):
         client, callback = _client(), Callback()
         if registered:
@@ -202,10 +231,14 @@ def test_login_and_error_capture_are_independent():
 
 def test_managed_install_and_login_registration_are_atomic(monkeypatch):
     from bt_api_ctp.ctp import callback_ingress
-    monkeypatch.setattr(callback_ingress, "install_trader_spi_callback_dispatch", lambda *_args: None)
+
+    monkeypatch.setattr(
+        callback_ingress, "install_trader_spi_callback_dispatch", lambda *_args: None
+    )
     client = _client()
     barrier = threading.Barrier(3)
     outcomes = []
+
     def register():
         barrier.wait(timeout=3)
         try:
@@ -214,6 +247,7 @@ def test_managed_install_and_login_registration_are_atomic(monkeypatch):
             outcomes.append("register-rejected")
         else:
             outcomes.append(("registered", result))
+
     def install():
         barrier.wait(timeout=3)
         try:
@@ -222,6 +256,7 @@ def test_managed_install_and_login_registration_are_atomic(monkeypatch):
             outcomes.append("install-rejected")
         else:
             outcomes.append("installed")
+
     threads = [threading.Thread(target=register), threading.Thread(target=install)]
     for thread in threads:
         thread.start()
@@ -234,7 +269,9 @@ def test_managed_install_and_login_registration_are_atomic(monkeypatch):
         assert client._callback_ingress is not None and client.on_login is None
     else:
         assert "install-rejected" in outcomes
-        token = next(item[1] for item in outcomes if isinstance(item, tuple) and item[0] == "registered")
+        token = next(
+            item[1] for item in outcomes if isinstance(item, tuple) and item[0] == "registered"
+        )
         assert client._callback_ingress is None
         assert client._seal_direct_login_capture(token).complete
 
@@ -244,9 +281,11 @@ def test_unexpected_ingress_after_capture_is_retained_not_transferred(monkeypatc
     seen = []
     token = client._register_direct_login_capture(on_login=seen.append)
     ingress = SimpleNamespace(native_call_refs=0, callback_refs=0, pending_login_callback=None)
+
     def change(*_args, **_kwargs):
         with client._query_state_lock:
             client._callback_ingress = ingress
+
     monkeypatch.setattr(client_module._logger, "info", change)
     with pytest.raises(RuntimeError, match="capture_ingress_changed"):
         _login(client, field)
@@ -262,16 +301,20 @@ def test_slot_replacement_after_seal_keeps_custody_on_return(monkeypatch):
     seen = []
     token = client._register_direct_login_capture(on_login=seen.append)
     registration = client._direct_login_capture_registration
+
     def pause(*_args, **_kwargs):
         entered.set()
         assert release.wait(3)
+
     monkeypatch.setattr(client_module._logger, "info", pause)
     errors = []
+
     def run():
         try:
             _login(client, field)
         except BaseException as exc:
             errors.append(exc)
+
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
     try:
@@ -285,7 +328,12 @@ def test_slot_replacement_after_seal_keeps_custody_on_return(monkeypatch):
     assert not thread.is_alive() and not errors and seen == [field]
     assert registration in client_module._DIRECT_LOGIN_CAPTURE_CUSTODY
     status = client._direct_login_capture_status(token)
-    assert status.conflict and status.failed == 1 and not status.complete and client.on_login is replacement
+    assert (
+        status.conflict
+        and status.failed == 1
+        and not status.complete
+        and client.on_login is replacement
+    )
     assert next(iter(registration.failed.values()))[1] is field
 
 
@@ -305,14 +353,18 @@ def test_source_generation_change_after_capture_retains_original_unknown(monkeyp
     seen = []
     original = seen.append
     token = client._register_direct_login_capture(on_login=original)
+
     def change(*_args, **_kwargs):
         with client._query_state_lock:
             client._connection_generation += 1
+
     monkeypatch.setattr(client_module._logger, "info", change)
     _login(client, field)
     assert seen == [field]
     status = client._seal_direct_login_capture(token)
     assert status.conflict and status.failed == 1 and not status.complete
-    callback, held_field, source = next(iter(client._direct_login_capture_registration.failed.values()))
+    callback, held_field, source = next(
+        iter(client._direct_login_capture_registration.failed.values())
+    )
     assert callback is original and held_field is field
     assert source.connection_generation + 1 == client._connection_generation

@@ -1,7 +1,7 @@
 """Synthetic fixtures exercise a provisional model, never official venue facts."""
 
 from copy import deepcopy
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -137,8 +137,8 @@ def test_explicit_friday_night_belongs_to_monday_and_is_half_open_utc():
     )
     assert night.start_local.isoformat() == "2026-10-09T21:00:00+08:00"
     assert night.end_local.isoformat() == "2026-10-10T01:00:00+08:00"
-    assert night.start_utc == datetime(2026, 10, 9, 13, tzinfo=timezone.utc)
-    assert night.end_utc == datetime(2026, 10, 9, 17, tzinfo=timezone.utc)
+    assert night.start_utc == datetime(2026, 10, 9, 13, tzinfo=UTC)
+    assert night.end_utc == datetime(2026, 10, 9, 17, tzinfo=UTC)
     assert night.contains(night.start_utc)
     assert night.contains(night.end_utc - timedelta(microseconds=1))
     assert not night.contains(night.end_utc)

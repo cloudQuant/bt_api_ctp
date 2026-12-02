@@ -6,23 +6,23 @@ direct write provider over a fake Trader session.  No network, no account.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from bt_api_base.direct_write_protocol import (
     DirectAccountFacts,
     DirectPositionFact,
     DirectWriteError,
 )
+
 from bt_api_ctp.ctp.client import TraderClient, _TraderSpi
 from bt_api_ctp.direct_write_provider import CtpDirectWriteProvider
 from bt_api_ctp.feeds.live_ctp_feed import CtpRequestDataFuture
 from bt_api_ctp.instrument_position_facts import InstrumentPositionFacts
 from bt_api_ctp.query import QueryResult, _attach_query_source, _new_query_source
 
-NOW = datetime(2026, 11, 6, 1, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 6, 1, 0, tzinfo=UTC)
 
 
 # ---------------------------------------------------------------------------
@@ -66,9 +66,12 @@ def _position_api(client, seen, rows):
     spi = _TraderSpi(client)
 
     def submit(field, request_id):
-        seen.append({name: getattr(field, name) for name in (
-            "BrokerID", "InvestorID", "InstrumentID", "ExchangeID", "InvestUnitID"
-        )})
+        seen.append(
+            {
+                name: getattr(field, name)
+                for name in ("BrokerID", "InvestorID", "InstrumentID", "ExchangeID", "InvestUnitID")
+            }
+        )
         for index, row in enumerate(rows):
             spi.OnRspQryInvestorPosition(row, None, request_id, index == len(rows) - 1)
         if not rows:
@@ -84,12 +87,16 @@ def test_trader_filtered_position_query_writes_filter_into_native_request():
     client._api = _position_api(
         client, seen, [SimpleNamespace(InstrumentID="rb2701", ExchangeID="SHFE", Position=2)]
     )
-    result = client.query_positions_result(
-        timeout=0.05, instrument_id="rb2701", exchange_id="SHFE"
-    )
+    result = client.query_positions_result(timeout=0.05, instrument_id="rb2701", exchange_id="SHFE")
     assert result.complete is True
     assert seen == [
-        {"BrokerID": "9999", "InvestorID": "offline", "InstrumentID": "rb2701", "ExchangeID": "SHFE", "InvestUnitID": ""}
+        {
+            "BrokerID": "9999",
+            "InvestorID": "offline",
+            "InstrumentID": "rb2701",
+            "ExchangeID": "SHFE",
+            "InvestUnitID": "",
+        }
     ]
     filters = dict(result.query_source.request_filters)
     assert filters["InstrumentID"] == "rb2701"
@@ -103,7 +110,13 @@ def test_trader_unfiltered_position_query_is_unchanged():
     result = client.query_positions_result(timeout=0.05)
     assert result.complete is True and result.records == ()
     assert seen == [
-        {"BrokerID": "9999", "InvestorID": "offline", "InstrumentID": "", "ExchangeID": "", "InvestUnitID": ""}
+        {
+            "BrokerID": "9999",
+            "InvestorID": "offline",
+            "InstrumentID": "",
+            "ExchangeID": "",
+            "InvestUnitID": "",
+        }
     ]
     # The source proves the native default scope, including empty filters.
     assert dict(result.query_source.request_filters) == {

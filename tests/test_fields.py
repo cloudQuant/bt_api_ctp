@@ -17,7 +17,13 @@ def test_direction_normalization(value, expected):
 
 @pytest.mark.parametrize(
     ("value", "expected"),
-    (("0", "open"), ("1", "close"), ("3", "close_today"), ("4", "close_yesterday"), ("bad", "open")),
+    (
+        ("0", "open"),
+        ("1", "close"),
+        ("3", "close_today"),
+        ("4", "close_yesterday"),
+        ("bad", "open"),
+    ),
 )
 def test_offset_normalization(value, expected):
     assert fields.ctp_offset(value) == expected

@@ -3,11 +3,10 @@
 import base64
 import hashlib
 import json
-import socket
 import ssl
 import subprocess
 import sys
-from datetime import timezone
+from datetime import UTC
 
 import pytest
 
@@ -104,7 +103,7 @@ def test_single_request_reuses_exact_bytes_for_separate_future_and_option_candid
     assert result.effective_dates == result.association == "NOT_PROVEN"
     assert result.publication == "NOT_AUTHORIZED"
     assert result.transport_assurance == "INJECTED_UNVERIFIED"
-    assert result.collected_at.utcoffset() == timezone.utc.utcoffset(result.collected_at)
+    assert result.collected_at.utcoffset() == UTC.utcoffset(result.collected_at)
 
 
 @pytest.mark.parametrize(
@@ -119,7 +118,7 @@ def test_single_request_reuses_exact_bytes_for_separate_future_and_option_candid
         (Response(body=b"x" * 101), "RESPONSE_TOO_LARGE"),
         (Response(body=b""), "EMPTY_RESPONSE"),
         (Response(body=b"abc", headers={"Content-Length": "4"}), "NETWORK_ERROR"),
-        (Response(error=socket.timeout("secret")), "NETWORK_TIMEOUT"),
+        (Response(error=TimeoutError("secret")), "NETWORK_TIMEOUT"),
     ],
 )
 def test_http_response_failures_are_not_misreported_as_success(response, expected):
@@ -132,7 +131,7 @@ def test_http_response_failures_are_not_misreported_as_success(response, expecte
     "error,expected",
     [
         (ssl.SSLCertVerificationError("private"), "TLS_ERROR"),
-        (socket.timeout("private"), "NETWORK_TIMEOUT"),
+        (TimeoutError("private"), "NETWORK_TIMEOUT"),
         (OSError("private"), "NETWORK_ERROR"),
     ],
 )

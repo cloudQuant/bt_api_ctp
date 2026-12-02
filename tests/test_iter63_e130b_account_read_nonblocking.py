@@ -16,10 +16,15 @@ from bt_api_ctp.account_provider import CtpAccountSessionProviderError
 from bt_api_ctp.ctp.client import TraderClient
 from bt_api_ctp.gateway_session import CtpGatewaySessionError
 
-_ACCOUNT_ROW = dict(AccountID="account", BrokerID="9999", CurrencyID="CNY", Balance=1000,
-                    Available=800)
-_METHODS = {"account": "ReqQryTradingAccount", "positions": "ReqQryInvestorPosition",
-            "orders": "ReqQryOrder", "trades": "ReqQryTrade"}
+_ACCOUNT_ROW = dict(
+    AccountID="account", BrokerID="9999", CurrencyID="CNY", Balance=1000, Available=800
+)
+_METHODS = {
+    "account": "ReqQryTradingAccount",
+    "positions": "ReqQryInvestorPosition",
+    "orders": "ReqQryOrder",
+    "trades": "ReqQryTrade",
+}
 
 
 class HeldNative(_NativeApi):
@@ -40,6 +45,7 @@ class HeldNative(_NativeApi):
                 return self.send_code
             self.held.append((kind, request_id))
             return 0
+
         return submit
 
     def deliver(self, *, error_id=None):
@@ -55,7 +61,9 @@ class HeldNative(_NativeApi):
 
 def _client(interval=0.0):
     native = HeldNative()
-    client = TraderClient(TD_FRONT, "9999", "account", "synthetic-only", auto_settlement_confirm=False)
+    client = TraderClient(
+        TD_FRONT, "9999", "account", "synthetic-only", auto_settlement_confirm=False
+    )
     native.client = client
     client._api = native
     _login(client, native, session_id=19)
@@ -71,10 +79,19 @@ def _timed(call):
 
 def _evidence(result):
     source = result.query_source
-    return (source.request_type, source.request_intent_filters, source.request_filters,
-            source.request_intent_parameters, source.request_parameters,
-            source.explicit_request_filters, source.record_limit, source.broker_id,
-            source.investor_id, source.trading_day, source.connection_generation)
+    return (
+        source.request_type,
+        source.request_intent_filters,
+        source.request_filters,
+        source.request_intent_parameters,
+        source.request_parameters,
+        source.explicit_request_filters,
+        source.record_limit,
+        source.broker_id,
+        source.investor_id,
+        source.trading_day,
+        source.connection_generation,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -109,6 +126,7 @@ def _answer_at_once(client, native, kind):
             client._handle_query_callback(kind, row, None, request_id, False)
         client._handle_query_callback(kind, None, None, request_id, True)
         return 0
+
     return submit
 
 
@@ -224,9 +242,13 @@ def test_query_is_bound_to_its_owner_thread_and_inputs_are_checked():
     thread.start()
     thread.join(5)
     assert errors == ["ctp_query_owner_mismatch"]
-    for kind, timeout, records in (("instruments", 5, None), ("account", 0, None),
-                                   ("account", float("inf"), None), ("account", True, None),
-                                   ("account", 5, 0)):
+    for kind, timeout, records in (
+        ("instruments", 5, None),
+        ("account", 0, None),
+        ("account", float("inf"), None),
+        ("account", True, None),
+        ("account", 5, 0),
+    ):
         with pytest.raises(ValueError):
             client.begin_query(kind, timeout=timeout, max_records=records)
 
@@ -286,8 +308,11 @@ def test_account_read_never_waits_and_equals_the_blocking_read(gateway):
     blocking = session.read_account(generation="g", timeout=5)
     for view in (observation, blocking):
         assert view.positions_complete is True and view.open_orders_complete is True
-    assert [(b.currency, b.total, b.available) for b in observation.balances] == [
-        (b.currency, b.total, b.available) for b in blocking.balances] == [("CNY", "1000", "800")]
+    assert (
+        [(b.currency, b.total, b.available) for b in observation.balances]
+        == [(b.currency, b.total, b.available) for b in blocking.balances]
+        == [("CNY", "1000", "800")]
+    )
     assert observation.positions == blocking.positions == ()
     assert observation.open_orders == blocking.open_orders == ()
     assert session.close() is True
@@ -297,8 +322,10 @@ def test_one_read_at_a_time_and_the_blocking_read_refuses_meanwhile(gateway):
     session, _, native, _ = _session(gateway)
     request = session.begin_read_account(generation="g", timeout=5)
     assert session.poll_read_account(request) is None and len(native.sent) == 1
-    for call in (lambda: session.read_account(generation="g", timeout=1),
-                 lambda: session.begin_read_account(generation="g", timeout=1)):
+    for call in (
+        lambda: session.read_account(generation="g", timeout=1),
+        lambda: session.begin_read_account(generation="g", timeout=1),
+    ):
         with pytest.raises(CtpAccountSessionProviderError, match="QUERY_PENDING"):
             call()
     assert len(native.sent) == 1  # the refusals sent nothing

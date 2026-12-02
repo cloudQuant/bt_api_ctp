@@ -1,4 +1,5 @@
 """The public coverage declaration has no native-client import side effects."""
+
 import subprocess
 import sys
 

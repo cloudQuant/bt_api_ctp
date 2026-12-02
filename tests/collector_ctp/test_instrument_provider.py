@@ -341,9 +341,7 @@ class TestQueryProgressLogging:
             record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING
         ]
         assert any(
-            "attempt 1/4" in message
-            and "error_code=-2" in message
-            and "connection_lost" in message
+            "attempt 1/4" in message and "error_code=-2" in message and "connection_lost" in message
             for message in warnings
         )
 
@@ -393,8 +391,9 @@ class TestQueryProgressLogging:
             query_retries=3,
         )
 
-        with caplog.at_level(logging.INFO), pytest.raises(
-            RuntimeError, match="ctp_instrument_query_incomplete:SHFE"
+        with (
+            caplog.at_level(logging.INFO),
+            pytest.raises(RuntimeError, match="ctp_instrument_query_incomplete:SHFE"),
         ):
             provider.fetch_instruments()
 

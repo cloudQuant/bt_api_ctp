@@ -154,9 +154,7 @@ class _FakeTraderApi:
             thread.start()
             thread.join(2)
             if thread.is_alive() or not finished.is_set():
-                raise AssertionError(
-                    "native request held an SDK lock across callback wait"
-                )
+                raise AssertionError("native request held an SDK lock across callback wait")
         return self.order_insert_result
 
     def ReqOrderAction(self, field, request_id):
@@ -303,9 +301,7 @@ def _request_payload(**changes):
     return values
 
 
-def _binding(
-    owner, session, payload, *, operation="SUBMIT", action_ref=None, request_id=41
-):
+def _binding(owner, session, payload, *, operation="SUBMIT", action_ref=None, request_id=41):
     payload_text = json.dumps(
         payload,
         sort_keys=True,
@@ -332,9 +328,7 @@ def _binding(
         "operation": operation,
         "trading_day": session.trading_day,
         "request_payload_json": payload_text,
-        "request_payload_sha256": hashlib.sha256(
-            payload_text.encode("utf-8")
-        ).hexdigest(),
+        "request_payload_sha256": hashlib.sha256(payload_text.encode("utf-8")).hexdigest(),
         "native_request_payload_json": native_payload_text,
         "native_request_payload_sha256": hashlib.sha256(
             native_payload_text.encode("utf-8")
@@ -345,21 +339,11 @@ def _binding(
         "order_ref": payload["OrderRef"],
         "native_request_id": request_id,
         "native_action_ref": action_ref,
-        "cancel_target_order_ref": payload["OrderRef"]
-        if operation == "CANCEL"
-        else None,
-        "cancel_target_exchange_id": payload.get("ExchangeID")
-        if operation == "CANCEL"
-        else None,
-        "cancel_target_order_sys_id": payload.get("OrderSysID")
-        if operation == "CANCEL"
-        else None,
-        "cancel_target_front_id": payload.get("FrontID")
-        if operation == "CANCEL"
-        else None,
-        "cancel_target_session_id": payload.get("SessionID")
-        if operation == "CANCEL"
-        else None,
+        "cancel_target_order_ref": payload["OrderRef"] if operation == "CANCEL" else None,
+        "cancel_target_exchange_id": payload.get("ExchangeID") if operation == "CANCEL" else None,
+        "cancel_target_order_sys_id": payload.get("OrderSysID") if operation == "CANCEL" else None,
+        "cancel_target_front_id": payload.get("FrontID") if operation == "CANCEL" else None,
+        "cancel_target_session_id": payload.get("SessionID") if operation == "CANCEL" else None,
         "session_binding_sha256": session.session_binding_sha256,
         "session_generation_id": session.session_generation_id,
         "dispatch_front_id": session.dispatch_front_id,
@@ -602,8 +586,8 @@ def test_managed_native_lease_rejects_live_query_before_store_verifier(monkeypat
         binding = _binding(owner, client._callback_ingress.active_session, payload)
         accumulator = client._new_query_accumulator("positions")
         verifier_calls = []
-        client._callback_ingress.command_binding_verifier = (
-            lambda *_args: verifier_calls.append(True)
+        client._callback_ingress.command_binding_verifier = lambda *_args: verifier_calls.append(
+            True
         )
 
         with pytest.raises(
@@ -1248,21 +1232,15 @@ def test_native_request_can_join_callback_thread_without_sdk_lock_deadlock(monke
     client, api, sink, owner = _new_active_client(monkeypatch)
     try:
         payload = _request_payload()
-        binding = _binding(
-            owner, client._callback_ingress.active_session, payload, request_id=43
-        )
+        binding = _binding(owner, client._callback_ingress.active_session, payload, request_id=43)
         lease = client.acquire_managed_native_call_lease(owner, binding)
         field = _field(CThostFtdcInputOrderField, payload)
         api.callback_during_insert = "cross_thread"
 
-        with pytest.raises(
-            CtpExecutionGateError, match="native_call_result_ambiguous"
-        ):
+        with pytest.raises(CtpExecutionGateError, match="native_call_result_ambiguous"):
             client.submit_order_insert_with_lease(lease, field, 43)
         disconnect_records = [
-            record
-            for record in sink.records
-            if record.callback_name == "OnFrontDisconnected"
+            record for record in sink.records if record.callback_name == "OnFrontDisconnected"
         ]
         assert len(disconnect_records) == 1
         assert client._callback_ingress.poisoned
@@ -1278,9 +1256,7 @@ def test_stop_poison_defers_unregister_and_release_until_pinned_req_returns(
 ):
     client, api, _sink, owner = _new_active_client(monkeypatch)
     payload = _request_payload()
-    binding = _binding(
-        owner, client._callback_ingress.active_session, payload, request_id=45
-    )
+    binding = _binding(owner, client._callback_ingress.active_session, payload, request_id=45)
     lease = client.acquire_managed_native_call_lease(owner, binding)
     field = _field(CThostFtdcInputOrderField, payload)
     api.block_insert = True
@@ -1320,20 +1296,14 @@ def test_same_thread_native_callback_reentry_is_recorded_before_req_returns(
     client, api, sink, owner = _new_active_client(monkeypatch)
     try:
         payload = _request_payload()
-        binding = _binding(
-            owner, client._callback_ingress.active_session, payload, request_id=44
-        )
+        binding = _binding(owner, client._callback_ingress.active_session, payload, request_id=44)
         lease = client.acquire_managed_native_call_lease(owner, binding)
         field = _field(CThostFtdcInputOrderField, payload)
         api.callback_during_insert = "same_thread"
 
-        with pytest.raises(
-            CtpExecutionGateError, match="native_call_result_ambiguous"
-        ):
+        with pytest.raises(CtpExecutionGateError, match="native_call_result_ambiguous"):
             client.submit_order_insert_with_lease(lease, field, 44)
-        assert [record.callback_name for record in sink.records][
-            -1
-        ] == "OnFrontDisconnected"
+        assert [record.callback_name for record in sink.records][-1] == "OnFrontDisconnected"
         assert client._callback_ingress.poisoned
     finally:
         client.stop()
@@ -1346,9 +1316,7 @@ def test_direct_legacy_send_is_closed_when_ingress_owner_is_installed(monkeypatc
             client.submit_order_insert(object(), 41)
         with pytest.raises(CtpExecutionGateError, match="lease_required"):
             client.submit_order_action(object(), 41)
-        assert not any(
-            call[0] in {"ReqOrderInsert", "ReqOrderAction"} for call in api.calls
-        )
+        assert not any(call[0] in {"ReqOrderInsert", "ReqOrderAction"} for call in api.calls)
     finally:
         client.stop()
 
@@ -1358,9 +1326,7 @@ def test_generic_request_helper_preserves_settlement_grant_and_write_allowlist(
 ):
     client, api, _sink, _owner = _new_active_client(monkeypatch)
     try:
-        with pytest.raises(
-            CtpExecutionGateError, match="settlement_authorization_required"
-        ):
+        with pytest.raises(CtpExecutionGateError, match="settlement_authorization_required"):
             client._invoke_session_native_request(
                 api,
                 "ReqSettlementInfoConfirm",
@@ -1370,8 +1336,7 @@ def test_generic_request_helper_preserves_settlement_grant_and_write_allowlist(
         with pytest.raises(CtpExecutionGateError, match="native_request_unsupported"):
             client._invoke_session_native_request(api, "ReqOrderAction", object(), 68)
         assert not any(
-            call[0] in {"ReqSettlementInfoConfirm", "ReqOrderAction"}
-            for call in api.calls
+            call[0] in {"ReqSettlementInfoConfirm", "ReqOrderAction"} for call in api.calls
         )
         assert client._callback_ingress.poisoned
     finally:
@@ -1391,16 +1356,12 @@ def test_unconfirmed_append_ack_poison_suppresses_original_login_flow(monkeypatc
             )
 
     sink = _BadAckSink()
-    client, api, _sink, _owner = _new_active_client(
-        monkeypatch, sink=sink, expect_active=False
-    )
+    client, api, _sink, _owner = _new_active_client(monkeypatch, sink=sink, expect_active=False)
     try:
         assert client._callback_ingress.phase == "POISONED"
         assert client._callback_ingress.poison_reason == "append_commit_unknown"
         assert [record.callback_name for record in sink.records] == ["OnFrontConnected"]
-        assert not any(
-            call[0] in {"ReqAuthenticate", "ReqUserLogin"} for call in api.calls
-        )
+        assert not any(call[0] in {"ReqAuthenticate", "ReqUserLogin"} for call in api.calls)
         assert sink.poisons and sink.poisons[-1][1] == "append_commit_unknown"
     finally:
         client.stop()
@@ -1489,9 +1450,7 @@ def test_startup_baseexception_releases_references_and_keeps_owner_poisoned(
     _FakeTraderApiFactory.instances = []
     _FakeTraderApiFactory.block_join = False
     _FakeTraderApiFactory.register_spi_exception = (
-        KeyboardInterrupt("fake RegisterSpi interrupt")
-        if failure_point == "register"
-        else None
+        KeyboardInterrupt("fake RegisterSpi interrupt") if failure_point == "register" else None
     )
     _FakeTraderApiFactory.init_exception = (
         KeyboardInterrupt("fake Init interrupt") if failure_point == "init" else None
@@ -1509,9 +1468,7 @@ def test_startup_baseexception_releases_references_and_keeps_owner_poisoned(
             _interrupt_registry,
         )
     else:
-        monkeypatch.setattr(
-            client_module, "_register_ctp_native_api", lambda _api: None
-        )
+        monkeypatch.setattr(client_module, "_register_ctp_native_api", lambda _api: None)
     monkeypatch.setattr(client_module, "CThostFtdcTraderApi", _FakeTraderApiFactory)
     client = TraderClient("tcp://fake", "9999", "investor-1", "not-a-real-secret")
     owner = _OwnerIntent()
@@ -1536,9 +1493,7 @@ def test_startup_baseexception_releases_references_and_keeps_owner_poisoned(
 
 @pytest.mark.parametrize("native_result", [None, False, 0.0, -1, 1])
 @pytest.mark.parametrize("operation", ["SUBMIT", "CANCEL"])
-def test_managed_native_req_accepts_only_exact_integer_zero(
-    native_result, operation, monkeypatch
-):
+def test_managed_native_req_accepts_only_exact_integer_zero(native_result, operation, monkeypatch):
     client, api, _sink, owner = _new_active_client(monkeypatch)
     try:
         if operation == "SUBMIT":
@@ -1573,11 +1528,7 @@ def test_managed_native_req_accepts_only_exact_integer_zero(
             submit = client.submit_order_action_with_lease
             method_name = "ReqOrderAction"
         lease = client.acquire_managed_native_call_lease(owner, binding)
-        field_extras = (
-            {"RequestID": 41, "OrderActionRef": 73}
-            if operation == "CANCEL"
-            else {}
-        )
+        field_extras = {"RequestID": 41, "OrderActionRef": 73} if operation == "CANCEL" else {}
         field = _field(field_type, payload, **field_extras)
 
         with pytest.raises(CtpExecutionGateError, match="native_call_result_ambiguous"):
@@ -1616,9 +1567,7 @@ def test_generic_managed_req_rejects_non_integer_result(native_result, monkeypat
     client, api, _sink, _owner = _new_active_client(monkeypatch)
     try:
         api.query_result = native_result
-        with pytest.raises(
-            CtpExecutionGateError, match="native_request_result_invalid"
-        ):
+        with pytest.raises(CtpExecutionGateError, match="native_request_result_invalid"):
             client._invoke_session_native_request(
                 api,
                 "ReqQryTradingAccount",
@@ -1653,9 +1602,7 @@ def _query_callback_info(error_id=0):
 def _install_query_field_fakes(monkeypatch):
     monkeypatch.setattr(client_module, "CThostFtdcQryProductField", _FakeNativeQueryField)
     monkeypatch.setattr(client_module, "CThostFtdcQryInstrumentField", _FakeNativeQueryField)
-    monkeypatch.setattr(
-        client_module, "CThostFtdcQryDepthMarketDataField", _FakeNativeQueryField
-    )
+    monkeypatch.setattr(client_module, "CThostFtdcQryDepthMarketDataField", _FakeNativeQueryField)
 
 
 def test_query_products_uses_real_spi_ingress_and_preserves_exact_filter_case(monkeypatch):
@@ -1677,9 +1624,7 @@ def test_query_products_uses_real_spi_ingress_and_preserves_exact_filter_case(mo
                 request_id,
                 False,
             )
-            api.spi.OnRspQryProduct(
-                None, _query_callback_info(), request_id, True
-            )
+            api.spi.OnRspQryProduct(None, _query_callback_info(), request_id, True)
 
         api.query_callbacks["ReqQryProduct"] = respond
         result = client.query_products_result(
@@ -1788,15 +1733,11 @@ def test_product_instrument_and_depth_filters_read_back_from_real_request_struct
         api.query_callbacks["ReqQryProduct"] = lambda _field, request_id: api.spi.OnRspQryProduct(
             None, _query_callback_info(), request_id, True
         )
-        api.query_callbacks["ReqQryInstrument"] = (
-            lambda _field, request_id: api.spi.OnRspQryInstrument(
-                None, _query_callback_info(), request_id, True
-            )
+        api.query_callbacks["ReqQryInstrument"] = lambda _field, request_id: (
+            api.spi.OnRspQryInstrument(None, _query_callback_info(), request_id, True)
         )
-        api.query_callbacks["ReqQryDepthMarketData"] = (
-            lambda _field, request_id: api.spi.OnRspQryDepthMarketData(
-                None, _query_callback_info(), request_id, True
-            )
+        api.query_callbacks["ReqQryDepthMarketData"] = lambda _field, request_id: (
+            api.spi.OnRspQryDepthMarketData(None, _query_callback_info(), request_id, True)
         )
 
         products = client.query_products_result(
@@ -1818,13 +1759,9 @@ def test_product_instrument_and_depth_filters_read_back_from_real_request_struct
         requests = {
             call[0]: call[1]
             for call in api.calls
-            if call[0]
-            in {"ReqQryProduct", "ReqQryInstrument", "ReqQryDepthMarketData"}
+            if call[0] in {"ReqQryProduct", "ReqQryInstrument", "ReqQryDepthMarketData"}
         }
-        assert (
-            type(requests["ReqQryProduct"])
-            is client_module.CThostFtdcQryProductField
-        )
+        assert type(requests["ReqQryProduct"]) is client_module.CThostFtdcQryProductField
         assert requests["ReqQryProduct"].ProductClass == "1"
         assert requests["ReqQryProduct"].ExchangeID == "DCE"
         assert requests["ReqQryProduct"].ProductID == "i"
@@ -1835,10 +1772,7 @@ def test_product_instrument_and_depth_filters_read_back_from_real_request_struct
             ("ProductID", "i"),
         )
 
-        assert (
-            type(requests["ReqQryInstrument"])
-            is client_module.CThostFtdcQryInstrumentField
-        )
+        assert type(requests["ReqQryInstrument"]) is client_module.CThostFtdcQryInstrumentField
         assert requests["ReqQryInstrument"].InstrumentID == "i2710"
         assert requests["ReqQryInstrument"].ExchangeID == "DCE"
         assert requests["ReqQryInstrument"].ProductID == "i"
@@ -2038,9 +1972,7 @@ def test_catalog_query_caps_stop_before_appending_overflow_row(
         # witness; the later callback is counted but not copied into ingress.
         assert sum(record.callback_name == callback_method for record in _sink.records) == 3
         overflow_witness = next(
-            record
-            for record in reversed(_sink.records)
-            if record.callback_name == callback_method
+            record for record in reversed(_sink.records) if record.callback_name == callback_method
         )
         assert overflow_witness.capture_complete
         assert overflow_witness.field_value(0, "UnboundedPayload") is None
@@ -2096,17 +2028,13 @@ def test_record_limit_ingress_reservation_is_bounded_under_concurrent_callbacks(
     dispatch_lock = _ObservedRLock()
     original_handler = TraderClient._handle_query_callback
 
-    def delayed_handler(
-        self, request_type, record, rsp_info, request_id, is_last, **kwargs
-    ):
+    def delayed_handler(self, request_type, record, rsp_info, request_id, is_last, **kwargs):
         if request_type == "products" and getattr(record, "ProductID", None) == "p1":
             handler_entered.set()
             if not release_handler.wait(5):
                 with errors_lock:
                     callback_errors.append(AssertionError("delayed capped handler timed out"))
-        return original_handler(
-            self, request_type, record, rsp_info, request_id, is_last, **kwargs
-        )
+        return original_handler(self, request_type, record, rsp_info, request_id, is_last, **kwargs)
 
     monkeypatch.setattr(TraderClient, "_handle_query_callback", delayed_handler)
     client, api, sink, _owner = _new_active_client(monkeypatch)
@@ -2191,9 +2119,7 @@ def test_record_limit_ingress_reservation_is_bounded_under_concurrent_callbacks(
 
     def run_query():
         try:
-            query_results.append(
-                client.query_products_result(timeout=0.5, max_records=2)
-            )
+            query_results.append(client.query_products_result(timeout=0.5, max_records=2))
         except BaseException as exc:
             query_errors.append(exc)
 
@@ -2236,10 +2162,8 @@ def test_depth_product_class_is_forwarded_only_when_explicit(monkeypatch):
     _install_query_field_fakes(monkeypatch)
     client, api, _sink, _owner = _new_active_client(monkeypatch)
     try:
-        api.query_callbacks["ReqQryDepthMarketData"] = (
-            lambda _field, request_id: api.spi.OnRspQryDepthMarketData(
-                None, _query_callback_info(), request_id, True
-            )
+        api.query_callbacks["ReqQryDepthMarketData"] = lambda _field, request_id: (
+            api.spi.OnRspQryDepthMarketData(None, _query_callback_info(), request_id, True)
         )
 
         scoped = client.query_depth_market_data_result(

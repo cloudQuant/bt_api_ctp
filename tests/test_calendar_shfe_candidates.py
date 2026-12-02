@@ -2,7 +2,7 @@
 
 import json
 from dataclasses import replace
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -108,7 +108,7 @@ def test_ineligible_candidate_is_not_partially_converted(candidate, changes):
         ("closure_end", date(2026, 2, 28)),
         ("closure_end", date.max),
         ("no_night", date(2026, 1, 1)),
-        ("closure_start", datetime(2026, 1, 1, tzinfo=timezone.utc)),
+        ("closure_start", datetime(2026, 1, 1, tzinfo=UTC)),
         ("weekend_closures", (date(2026, 1, 5),)),
         ("raw_text", "unknown source text"),
     ],

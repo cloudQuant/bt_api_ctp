@@ -161,21 +161,28 @@ def test_native_market_recheck_runs_after_grant_before_native_insert(system):
         calls.append("recheck")
 
     result = provider.submit_prepared_order(
-        prepared, object(), verifier, native_market_recheck=recheck)
+        prepared, object(), verifier, native_market_recheck=recheck
+    )
     assert result.sent is True and calls == ["recheck"] and len(native.calls) == 1
 
 
-@pytest.mark.parametrize("recheck", [lambda: False, lambda: (_ for _ in ()).throw(RuntimeError()), 42])
+@pytest.mark.parametrize(
+    "recheck", [lambda: False, lambda: (_ for _ in ()).throw(RuntimeError()), 42]
+)
 def test_native_market_recheck_failure_is_definitely_unsent(system, recheck):
     provider, trader, native = system
     prepared = provider.prepare_order(order())
     result = provider.submit_prepared_order(
-        prepared, object(), Verifier(), native_market_recheck=recheck)
+        prepared, object(), Verifier(), native_market_recheck=recheck
+    )
     assert result.sent is False and result.error_code == "ctp_prepared_place_not_sent"
     assert not native.calls
-    assert trader.get_order_insert_evidence(
-        prepared.request_fields["RequestID"], order_ref=prepared.identity.client_order_id
-    ) is None
+    assert (
+        trader.get_order_insert_evidence(
+            prepared.request_fields["RequestID"], order_ref=prepared.identity.client_order_id
+        )
+        is None
+    )
 
 
 def test_native_market_recheck_cannot_change_source_before_insert(system):
@@ -186,7 +193,8 @@ def test_native_market_recheck_cannot_change_source_before_insert(system):
         trader._spi._native_spi_source_id = "changed"
 
     result = provider.submit_prepared_order(
-        prepared, object(), Verifier(), native_market_recheck=recheck)
+        prepared, object(), Verifier(), native_market_recheck=recheck
+    )
     assert result.sent is False and result.error_code == "ctp_prepared_place_not_sent"
     assert not native.calls
 
@@ -245,21 +253,33 @@ def _test_td_claim_coordinator(trader):
         token = coordinator.begin_change(domain)
         coordinator.finish_change(token, "NOT_SELECTED" if domain == "risk" else "READY")
     trader._bind_gateway_td_dispatch_coordinator(
-        coordinator, account_scope="synthetic-account", service_generation="owner-1")
+        coordinator, account_scope="synthetic-account", service_generation="owner-1"
+    )
     return coordinator
 
 
 def _candidate_for_test(coordinator):
-    from bt_api_py.gateway_dispatch_claim import DispatchCommandBinding
     import time
 
+    from bt_api_py.gateway_dispatch_claim import DispatchCommandBinding
+
     binding = DispatchCommandBinding(
-        account="synthetic-account", owner_generation="owner-1", journal_id="j",
-        strategy="s", principal="p", run_id="r", request_key="request",
-        reservation_id="reservation", payload_digest="a" * 64,
-        native_identity_digest="b" * 64, marker_ref="marker")
+        account="synthetic-account",
+        owner_generation="owner-1",
+        journal_id="j",
+        strategy="s",
+        principal="p",
+        run_id="r",
+        request_key="request",
+        reservation_id="reservation",
+        payload_digest="a" * 64,
+        native_identity_digest="b" * 64,
+        marker_ref="marker",
+    )
     first, second = coordinator.capture(), coordinator.capture()
-    return coordinator.prepare(binding, first, second, deadline_ns=time.monotonic_ns() + 1_000_000_000)
+    return coordinator.prepare(
+        binding, first, second, deadline_ns=time.monotonic_ns() + 1_000_000_000
+    )
 
 
 def test_td_callback_invalidates_candidate_before_locked_disconnect_mutation(system, monkeypatch):
@@ -321,7 +341,11 @@ def test_td_disconnect_after_claim_does_not_wait_for_hung_native(system):
     worker.start()
     try:
         result = provider.submit_prepared_order(
-            prepared, object(), Verifier(), native_market_recheck=lambda: coordinator.try_claim(candidate))
+            prepared,
+            object(),
+            Verifier(),
+            native_market_recheck=lambda: coordinator.try_claim(candidate),
+        )
     finally:
         release.set()
         worker.join(timeout=2)
@@ -357,7 +381,9 @@ def test_td_connected_callback_finishes_invalidation_before_native_auth(system, 
     assert called == [True]
 
 
-def test_td_auth_and_login_callbacks_invalidate_before_mutation_and_external_calls(system, monkeypatch):
+def test_td_auth_and_login_callbacks_invalidate_before_mutation_and_external_calls(
+    system, monkeypatch
+):
     from bt_api_py.gateway_dispatch_claim import DispatchClaimError
 
     _, trader, _ = system
@@ -387,15 +413,26 @@ def test_td_auth_and_login_callbacks_invalidate_before_mutation_and_external_cal
 
     trader.on_login = on_login
     trader._spi.OnRspUserLogin(
-        SimpleNamespace(BrokerID=trader._bound_broker_id, UserID=trader._bound_user_id,
-                        FrontID=1, SessionID=2, TradingDay="20261010", MaxOrderRef="7"),
-        SimpleNamespace(ErrorID=0), login_id, True)
+        SimpleNamespace(
+            BrokerID=trader._bound_broker_id,
+            UserID=trader._bound_user_id,
+            FrontID=1,
+            SessionID=2,
+            TradingDay="20261010",
+            MaxOrderRef="7",
+        ),
+        SimpleNamespace(ErrorID=0),
+        login_id,
+        True,
+    )
     assert trader._trading_day == "20261010"
     assert events == ["submit_login", "login_callback"]
 
 
 @pytest.mark.parametrize("kind", ["authenticate", "login"])
-def test_td_submit_refusal_invalidates_after_native_return_without_lock_inversion(system, monkeypatch, kind):
+def test_td_submit_refusal_invalidates_after_native_return_without_lock_inversion(
+    system, monkeypatch, kind
+):
     from bt_api_py.gateway_dispatch_claim import DispatchClaimError
 
     _, trader, native = system
@@ -452,8 +489,9 @@ def test_td_retry_timer_invalidates_before_state_change_and_native_submit(system
         seen.append(True)
 
     monkeypatch.setattr(trader, "_submit_authenticate", submit)
-    trader._session_retry_due(retry_token, trader.connection_generation,
-                              "authenticate", native, trader._spi)
+    trader._session_retry_due(
+        retry_token, trader.connection_generation, "authenticate", native, trader._spi
+    )
     assert seen == [True] and trader._authentication_state == "authenticating"
 
 
@@ -476,15 +514,24 @@ def test_td_settlement_response_invalidates_before_state_mutation(system, monkey
 
     monkeypatch.setattr(coordinator, "begin_change", begin)
     trader._spi.OnRspSettlementInfoConfirm(
-        SimpleNamespace(BrokerID=trader._bound_broker_id, InvestorID=trader._bound_user_id,
-                        ConfirmDate=trader._trading_day), SimpleNamespace(ErrorID=0), 123, True)
+        SimpleNamespace(
+            BrokerID=trader._bound_broker_id,
+            InvestorID=trader._bound_user_id,
+            ConfirmDate=trader._trading_day,
+        ),
+        SimpleNamespace(ErrorID=0),
+        123,
+        True,
+    )
     assert trader._settlement_state == "confirmed" and trader._ready is False
     with pytest.raises(DispatchClaimError, match="DOMAIN_UNAVAILABLE"):
         coordinator.try_claim(candidate)
 
 
 @pytest.mark.parametrize("operation", ["stop", "abort", "uninitialized"])
-def test_td_lifecycle_changes_invalidate_outside_state_lock_and_native_cleanup(system, monkeypatch, operation):
+def test_td_lifecycle_changes_invalidate_outside_state_lock_and_native_cleanup(
+    system, monkeypatch, operation
+):
     from bt_api_py.gateway_dispatch_claim import DispatchClaimError
 
     _, trader, native = system
@@ -574,8 +621,9 @@ def test_td_start_reservation_invalidates_before_gate_revocation(system, monkeyp
 
 
 def test_md_connection_and_login_callbacks_invalidate_outside_md_lock(monkeypatch):
-    from bt_api_ctp.ctp.client import MdClient, _MdSpi
     from bt_api_py.gateway_dispatch_claim import DispatchClaimError, GatewayDispatchClaimCoordinator
+
+    from bt_api_ctp.ctp.client import MdClient, _MdSpi
 
     client = MdClient("tcp://offline.invalid:1", "9999", "account", "unused")
     spi = _MdSpi(client)
@@ -584,7 +632,8 @@ def test_md_connection_and_login_callbacks_invalidate_outside_md_lock(monkeypatc
         token = coordinator.begin_change(domain)
         coordinator.finish_change(token, "NOT_SELECTED" if domain == "risk" else "READY")
     client._bind_gateway_md_dispatch_coordinator(
-        coordinator, account_scope="synthetic-account", service_generation="owner-1")
+        coordinator, account_scope="synthetic-account", service_generation="owner-1"
+    )
     original_begin, original_finish = coordinator.begin_change, coordinator.finish_change
     transitions = []
 
@@ -611,8 +660,12 @@ def test_md_connection_and_login_callbacks_invalidate_outside_md_lock(monkeypatc
     client.on_disconnect = external_callback
     spi.OnFrontConnected()
     request_id = client._login_request_id
-    spi.OnRspUserLogin(SimpleNamespace(BrokerID="9999", UserID="account", TradingDay="20261009"),
-                       SimpleNamespace(ErrorID=0), request_id, True)
+    spi.OnRspUserLogin(
+        SimpleNamespace(BrokerID="9999", UserID="account", TradingDay="20261009"),
+        SimpleNamespace(ErrorID=0),
+        request_id,
+        True,
+    )
     assert client._loggedin is True
     generation = client._connection_generation
     worker = threading.Thread(target=spi.OnFrontDisconnected, args=(0,))
@@ -620,13 +673,22 @@ def test_md_connection_and_login_callbacks_invalidate_outside_md_lock(monkeypatc
     worker.join(timeout=2)
     assert not worker.is_alive() and not client._connected
     assert client._connection_generation == generation
-    assert transitions == ["begin", "UNAVAILABLE", "begin", "UNAVAILABLE", "callback",
-                           "begin", "UNAVAILABLE", "callback"]
+    assert transitions == [
+        "begin",
+        "UNAVAILABLE",
+        "begin",
+        "UNAVAILABLE",
+        "callback",
+        "begin",
+        "UNAVAILABLE",
+        "callback",
+    ]
 
 
 def test_md_login_refusal_invalidates_after_native_return(monkeypatch):
-    from bt_api_ctp.ctp.client import MdClient, _MdSpi
     from bt_api_py.gateway_dispatch_claim import DispatchClaimError, GatewayDispatchClaimCoordinator
+
+    from bt_api_ctp.ctp.client import MdClient, _MdSpi
 
     client = MdClient("tcp://offline.invalid:1", "9999", "account", "unused")
     native = object()
@@ -642,7 +704,8 @@ def test_md_login_refusal_invalidates_after_native_return(monkeypatch):
         token = coordinator.begin_change(domain)
         coordinator.finish_change(token, "NOT_SELECTED" if domain == "risk" else "READY")
     client._bind_gateway_md_dispatch_coordinator(
-        coordinator, account_scope="synthetic-account", service_generation="owner-1")
+        coordinator, account_scope="synthetic-account", service_generation="owner-1"
+    )
     candidate = _candidate_for_test(coordinator)
     original_begin = coordinator.begin_change
     trace = []
@@ -667,8 +730,9 @@ def test_md_login_refusal_invalidates_after_native_return(monkeypatch):
 
 @pytest.mark.parametrize("operation", ["reserve_start", "stop", "abort"])
 def test_md_lifecycle_publishes_invalidation_before_native_cleanup(monkeypatch, operation):
-    from bt_api_ctp.ctp.client import MdClient, _MdSpi
     from bt_api_py.gateway_dispatch_claim import DispatchClaimError, GatewayDispatchClaimCoordinator
+
+    from bt_api_ctp.ctp.client import MdClient, _MdSpi
 
     client = MdClient("tcp://offline.invalid:1", "9999", "account", "unused")
     coordinator = GatewayDispatchClaimCoordinator._for_test("synthetic-account", "owner-1")
@@ -676,7 +740,8 @@ def test_md_lifecycle_publishes_invalidation_before_native_cleanup(monkeypatch, 
         token = coordinator.begin_change(domain)
         coordinator.finish_change(token, "NOT_SELECTED" if domain == "risk" else "READY")
     client._bind_gateway_md_dispatch_coordinator(
-        coordinator, account_scope="synthetic-account", service_generation="owner-1")
+        coordinator, account_scope="synthetic-account", service_generation="owner-1"
+    )
     candidate = _candidate_for_test(coordinator)
     original_begin, original_finish = coordinator.begin_change, coordinator.finish_change
     trace = []
@@ -720,8 +785,9 @@ def test_md_lifecycle_publishes_invalidation_before_native_cleanup(monkeypatch, 
 
 
 def test_md_subscription_native_hang_does_not_hold_coordinator_or_state_lock(monkeypatch):
-    from bt_api_ctp.ctp.client import MdClient
     from bt_api_py.gateway_dispatch_claim import DispatchClaimError, GatewayDispatchClaimCoordinator
+
+    from bt_api_ctp.ctp.client import MdClient
 
     client = MdClient("tcp://offline.invalid:1", "9999", "account", "unused")
     client._api, client._loggedin = object(), True
@@ -730,7 +796,8 @@ def test_md_subscription_native_hang_does_not_hold_coordinator_or_state_lock(mon
         token = coordinator.begin_change(domain)
         coordinator.finish_change(token, "NOT_SELECTED" if domain == "risk" else "READY")
     client._bind_gateway_md_dispatch_coordinator(
-        coordinator, account_scope="synthetic-account", service_generation="owner-1")
+        coordinator, account_scope="synthetic-account", service_generation="owner-1"
+    )
     entered, release = threading.Event(), threading.Event()
     completed = []
 
@@ -742,7 +809,9 @@ def test_md_subscription_native_hang_does_not_hold_coordinator_or_state_lock(mon
         return 0
 
     monkeypatch.setattr(client, "_invoke_native_request", native)
-    worker = threading.Thread(target=lambda: completed.append(client.subscribe_additional(["IF9999"])))
+    worker = threading.Thread(
+        target=lambda: completed.append(client.subscribe_additional(["IF9999"]))
+    )
     worker.start()
     try:
         assert entered.wait(1)

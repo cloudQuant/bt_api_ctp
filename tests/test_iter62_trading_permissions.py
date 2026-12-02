@@ -8,12 +8,12 @@ query.  No network, no account, no SimNow.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-
 from bt_api_base.direct_write_protocol import DirectWriteError
+
 from bt_api_ctp.ctp import client as client_module
 from bt_api_ctp.ctp.client import TraderClient, _TraderSpi
 from bt_api_ctp.direct_write_provider import CtpDirectWriteProvider
@@ -28,7 +28,7 @@ from bt_api_ctp.trading_permission_facts import (
     TradingPermissionFacts,
 )
 
-NOW = datetime(2026, 11, 6, 1, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 6, 1, 0, tzinfo=UTC)
 PERSONAL_FIELDS = (
     "InvestorName",
     "IdentifiedCardType",
@@ -206,12 +206,13 @@ def test_new_query_kinds_map_to_their_callbacks_and_count_keys():
     assert client_module._ctp_query_callback_name("investor") == "OnRspQryInvestor"
     assert client_module._ctp_query_callback_name("trading_code") == "OnRspQryTradingCode"
     assert {"query_investor", "query_trading_code"} <= set(client_module.CTP_REQUEST_COUNT_KEYS)
-    assert {"ReqQryInvestor", "ReqQryTradingCode"} <= client_module._CTP_INGRESS_SAFE_REQUEST_METHODS
+    assert {
+        "ReqQryInvestor",
+        "ReqQryTradingCode",
+    } <= client_module._CTP_INGRESS_SAFE_REQUEST_METHODS
 
 
-@pytest.mark.parametrize(
-    "public", ["query_investor_result", "query_trading_codes_result"]
-)
+@pytest.mark.parametrize("public", ["query_investor_result", "query_trading_codes_result"])
 def test_feed_forwards_the_new_queries_to_the_trader(public):
     feed = object.__new__(CtpRequestDataFuture)
     sentinel = object()
@@ -363,9 +364,7 @@ class Venue:
             if self.code_answer is not None:
                 return _value(self.code_answer(kwargs))
             venue = kwargs["exchange_id"]
-            return _result(
-                "trading_code", self.codes.get(venue, []), filters={"ExchangeID": venue}
-            )
+            return _result("trading_code", self.codes.get(venue, []), filters={"ExchangeID": venue})
 
         def query_instrument_commission_rate_result(symbol, **kwargs):
             self.calls.append(("commission_rate", symbol, kwargs))
@@ -594,9 +593,7 @@ def test_the_order_venue_given_by_the_caller_is_checked_and_a_mismatch_is_unknow
     entry = facts.for_symbol("rb2701")
     assert entry.venue == "INE"
     assert _statuses(entry)["instrument_trading"] == (UNKNOWN, "instrument_venue_mismatch")
-    assert [call[1]["exchange_id"] for call in venue.calls if call[0] == "trading_code"] == [
-        "INE"
-    ]
+    assert [call[1]["exchange_id"] for call in venue.calls if call[0] == "trading_code"] == ["INE"]
 
 
 @pytest.mark.parametrize(
@@ -724,8 +721,16 @@ def test_without_rates_the_entry_has_only_the_denial_facts():
         ({"rb2701": 1}, {}, "ctp_trading_permissions_symbols_invalid"),
         (["rb2701", " hc2701"], {}, "ctp_trading_permissions_symbol_invalid"),
         ([f"rb{n:04d}" for n in range(33)], {}, "ctp_trading_permissions_too_many_symbols"),
-        (["rb2701"], {"exchange_ids": {"hc2701": "SHFE"}}, "ctp_trading_permissions_exchange_invalid"),
-        (["rb2701"], {"exchange_ids": {"rb2701": "SH FE"}}, "ctp_trading_permissions_exchange_invalid"),
+        (
+            ["rb2701"],
+            {"exchange_ids": {"hc2701": "SHFE"}},
+            "ctp_trading_permissions_exchange_invalid",
+        ),
+        (
+            ["rb2701"],
+            {"exchange_ids": {"rb2701": "SH FE"}},
+            "ctp_trading_permissions_exchange_invalid",
+        ),
         (["rb2701"], {"exchange_ids": ["SHFE"]}, "ctp_trading_permissions_exchange_invalid"),
         (["rb2701"], {"include_rates": 1}, "ctp_trading_permissions_option_invalid"),
         (["rb2701"], {"max_duration": 0}, "ctp_trading_permissions_option_invalid"),
@@ -752,8 +757,12 @@ def test_duplicate_symbols_are_read_once():
 # ---------------------------------------------------------------------------
 def _entry(*facts, symbol="rb2701"):
     base = {
-        "investor_active": PermissionFact("investor_active", KNOWN_POSITIVE, "investor_active", True),
-        "trading_code": PermissionFact("trading_code", KNOWN_POSITIVE, "speculation_code_active", True),
+        "investor_active": PermissionFact(
+            "investor_active", KNOWN_POSITIVE, "investor_active", True
+        ),
+        "trading_code": PermissionFact(
+            "trading_code", KNOWN_POSITIVE, "speculation_code_active", True
+        ),
         "instrument_trading": PermissionFact(
             "instrument_trading", KNOWN_POSITIVE, "instrument_trading", True
         ),

@@ -105,9 +105,7 @@ def test_close_false_retains_local_references_without_repeating_provider_call():
 
 
 def test_close_exception_retains_local_references_and_propagates_without_retry():
-    provider = _SyntheticProvider(
-        close_results=(RuntimeError("synthetic stop failure"), True)
-    )
+    provider = _SyntheticProvider(close_results=(RuntimeError("synthetic stop failure"), True))
     token = object()
     channel = SimpleNamespace(handle=object())
     channels = {token: channel}
@@ -361,9 +359,7 @@ def test_close_keyboard_interrupt_retains_state_and_is_never_replayed():
 
 
 def test_unsubscribe_keyboard_interrupt_retains_state_and_is_never_replayed():
-    provider = _SyntheticProvider(
-        unsubscribe_results=(KeyboardInterrupt(), True)
-    )
+    provider = _SyntheticProvider(unsubscribe_results=(KeyboardInterrupt(), True))
     token = object()
     handle = object()
     binding = SimpleNamespace(token=token)

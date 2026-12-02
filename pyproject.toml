@@ -141,7 +141,11 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S106", "S105", "S311", "E402", "PERF401", "N806", "S108"]
+# F811: tests import shared pytest fixtures by name from sibling test
+# modules (e.g. ``from test_iter63_gateway_session import prepared``); the
+# same name then appears as a test parameter, which is fixture injection,
+# not a redefinition.
+"tests/**" = ["S106", "S105", "S311", "E402", "PERF401", "N806", "S108", "F811"]
 "examples/**" = ["S106", "S105", "S311", "E402", "PERF401", "N806", "S108"]
 "scripts/**" = ["S106", "S105", "S311", "E402", "PERF401", "N806", "S108"]
 "src/bt_api_ctp/ctp/__init__.py" = ["F401"]

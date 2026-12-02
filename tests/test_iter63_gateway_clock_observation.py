@@ -1,15 +1,13 @@
 """Synthetic TD/MD source binding; no provider connections or account writes."""
+
 from __future__ import annotations
 
-from dataclasses import replace
 import threading
 import time
+from dataclasses import replace
+from datetime import UTC
 
 import pytest
-
-from bt_api_ctp import gateway_clock_observation as clock
-from bt_api_ctp.ctp.client import _TraderSpi
-from bt_api_ctp.gateway_clock_observation import CtpGatewayClockError
 from bt_api_py import clock_verification
 from bt_api_py.clock_verification import ClockVerifier
 from bt_api_py.ctp_gateway_clock_source import (
@@ -18,9 +16,17 @@ from bt_api_py.ctp_gateway_clock_source import (
     capture_gateway_server_clock_calibration,
 )
 from test_iter63_gateway_session import (
-    KEY, _close_after_bounded_md_wrapper_exit, prepared as prepared,
+    KEY,
+    _close_after_bounded_md_wrapper_exit,
+)
+from test_iter63_gateway_session import (
+    prepared as prepared,
 )
 from test_market_provider import _key
+
+from bt_api_ctp import gateway_clock_observation as clock
+from bt_api_ctp.ctp.client import _TraderSpi
+from bt_api_ctp.gateway_clock_observation import CtpGatewayClockError
 
 
 @pytest.fixture
@@ -36,7 +42,9 @@ def source(prepared, monkeypatch, request):
     create, _, _, feeds, _, _, _, _ = prepared
     monkeypatch.setattr(clock_verification, "_sntp_query", lambda _server, _timeout: (0, 1000))
     verifier = ClockVerifier(servers=("synthetic",))
-    calibration = capture_gateway_server_clock_calibration(verifier, allowed_servers=frozenset({"synthetic"}))
+    calibration = capture_gateway_server_clock_calibration(
+        verifier, allowed_servers=frozenset({"synthetic"})
+    )
     session = create()
     session.connect(generation="service-g1", timeout=1.0)
     market, direct, key = session.market_provider, session.direct_provider, _key()
@@ -63,9 +71,13 @@ def _tick(source, *, trading_day=None, action_day=None):
     _, market, handle, key, trader, _, _ = source
     day = trading_day or trader._trading_day
     market._native_client.emit_tick(
-        InstrumentID=key.instrument.native_symbol, ExchangeID="CFFEX", LastPrice=4000.0,
-        TradingDay=day, ActionDay=day if action_day is None else action_day,
-        UpdateTime="09:30:01", UpdateMillisec=0,
+        InstrumentID=key.instrument.native_symbol,
+        ExchangeID="CFFEX",
+        LastPrice=4000.0,
+        TradingDay=day,
+        ActionDay=day if action_day is None else action_day,
+        UpdateTime="09:30:01",
+        UpdateMillisec=0,
     )
     events = market.poll(handle, limit=32)
     assert events
@@ -74,9 +86,14 @@ def _tick(source, *, trading_day=None, action_day=None):
 
 def _read_tick(source, payload, **kwargs):
     session, _, handle, key, _, _, _ = source
-    options = dict(key=key, generation="market-g1", stream_id=key.stream_id, epoch="hub-e1",
-                   provider_sequence=payload["provider_sequence"],
-                   provider_subscription_epoch=payload["provider_subscription_epoch"])
+    options = dict(
+        key=key,
+        generation="market-g1",
+        stream_id=key.stream_id,
+        epoch="hub-e1",
+        provider_sequence=payload["provider_sequence"],
+        provider_subscription_epoch=payload["provider_subscription_epoch"],
+    )
     options.update(kwargs)
     return session.read_market_tick_clock(handle, **options)
 
@@ -84,9 +101,10 @@ def _read_tick(source, payload, **kwargs):
 def test_tick_clock_binds_exact_native_event_and_original_deadline(source, monkeypatch):
     payload = _tick(source)
     mono = payload["received_monotonic_ns"]
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     dt = datetime.fromisoformat(payload["received_at_utc"].replace("Z", "+00:00"))
-    delta = dt - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    delta = dt - datetime(1970, 1, 1, tzinfo=UTC)
     wall = (delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000
     monkeypatch.setattr(clock, "_monotonic_ns", lambda: mono + 1_000_000_000)
     monkeypatch.setattr(clock, "_wall_ns", lambda: wall + 1_000_000_000)
@@ -139,21 +157,38 @@ def test_calibrated_tick_clock_keeps_matching_source_facts(source, monkeypatch):
     monkeypatch.setattr(clock, "_wall_ns", time.time_ns)
     session, _, handle, key, _, _, anchor = source
     reader = CtpGatewayCalibratedClockSource(session, anchor)
-    result = reader.read(handle, key=key, generation="market-g1", stream_id=key.stream_id,
-                         epoch="hub-e1", provider_sequence=payload["provider_sequence"],
-                         provider_subscription_epoch=payload["provider_subscription_epoch"])
+    result = reader.read(
+        handle,
+        key=key,
+        generation="market-g1",
+        stream_id=key.stream_id,
+        epoch="hub-e1",
+        provider_sequence=payload["provider_sequence"],
+        provider_subscription_epoch=payload["provider_subscription_epoch"],
+    )
     assert result["source_calibration"]["method"] == "sntp"
     assert result["venue_observed_at_utc"] == payload["provider_event_time_utc"]
     internal, source_mono = reader.read_internal(
-        handle, key=key, generation="market-g1", stream_id=key.stream_id,
-        epoch="hub-e1", provider_sequence=payload["provider_sequence"],
-        provider_subscription_epoch=payload["provider_subscription_epoch"])
+        handle,
+        key=key,
+        generation="market-g1",
+        stream_id=key.stream_id,
+        epoch="hub-e1",
+        provider_sequence=payload["provider_sequence"],
+        provider_subscription_epoch=payload["provider_subscription_epoch"],
+    )
     assert internal["venue_observed_at_utc"] == payload["provider_event_time_utc"]
     assert payload["received_monotonic_ns"] <= source_mono <= time.monotonic_ns()
     assert "source_observed_monotonic_ns" not in internal
     with pytest.raises(CtpGatewayCalibratedClockError, match="CLOCK_SOURCE_UNAVAILABLE"):
-        reader.read(handle, key=key, generation="market-g1", stream_id=key.stream_id,
-                    epoch="hub-e1", provider_sequence=payload["provider_sequence"])
+        reader.read(
+            handle,
+            key=key,
+            generation="market-g1",
+            stream_id=key.stream_id,
+            epoch="hub-e1",
+            provider_sequence=payload["provider_sequence"],
+        )
 
 
 def test_tick_clock_cache_eviction_fails_closed(source):
@@ -171,8 +206,12 @@ def test_refreshed_clock_must_predate_tick_and_stop_revokes_it(source, monkeypat
     monkeypatch.setattr(clock, "_wall_ns", time.time_ns)
     verifier = ClockVerifier(servers=("synthetic",))
     refresher = GatewayServerClockRefresher(
-        verifier, allowed_servers=frozenset({"synthetic"}), max_error_bound_ns=10_000_000,
-        max_sample_validity_seconds=60, refresh_interval_seconds=30)
+        verifier,
+        allowed_servers=frozenset({"synthetic"}),
+        max_error_bound_ns=10_000_000,
+        max_sample_validity_seconds=60,
+        refresh_interval_seconds=30,
+    )
     session, _, handle, key, _, _, anchor = source
     reader = CtpGatewayCalibratedClockSource(session, anchor, refresher=refresher)
     refresher.start()
@@ -182,16 +221,25 @@ def test_refreshed_clock_must_predate_tick_and_stop_revokes_it(source, monkeypat
             threading.Event().wait(0.01)
         assert refresher.current() is not None
         payload = _tick(source)
-        options = dict(key=key, generation="market-g1", stream_id=key.stream_id,
-                       epoch="hub-e1", provider_sequence=payload["provider_sequence"],
-                       provider_subscription_epoch=payload["provider_subscription_epoch"])
+        options = dict(
+            key=key,
+            generation="market-g1",
+            stream_id=key.stream_id,
+            epoch="hub-e1",
+            provider_sequence=payload["provider_sequence"],
+            provider_subscription_epoch=payload["provider_subscription_epoch"],
+        )
         assert reader.read(handle, **options)["schema_version"] == 2
         assert refresher.stop() is True
         with pytest.raises(CtpGatewayCalibratedClockError, match="CLOCK_CALIBRATION_UNAVAILABLE"):
             reader.read(handle, **options)
         # v1 retains its original pre-login sample instead of silently replacing it.
-        assert reader.read(handle, key=key, generation="market-g1", stream_id=key.stream_id,
-                           epoch="hub-e1")["schema_version"] == 1
+        assert (
+            reader.read(
+                handle, key=key, generation="market-g1", stream_id=key.stream_id, epoch="hub-e1"
+            )["schema_version"]
+            == 1
+        )
     finally:
         refresher.stop()
 
@@ -202,9 +250,12 @@ def test_tick_calibration_uses_exact_source_time_despite_read_delay(source, monk
     monkeypatch.setattr(clock, "_monotonic_ns", time.monotonic_ns)
     monkeypatch.setattr(clock, "_wall_ns", time.time_ns)
     refresher = GatewayServerClockRefresher(
-        ClockVerifier(servers=("synthetic",)), allowed_servers=frozenset({"synthetic"}),
-        max_error_bound_ns=10_000_000, max_sample_validity_seconds=60,
-        refresh_interval_seconds=30)
+        ClockVerifier(servers=("synthetic",)),
+        allowed_servers=frozenset({"synthetic"}),
+        max_error_bound_ns=10_000_000,
+        max_sample_validity_seconds=60,
+        refresh_interval_seconds=30,
+    )
     session, _, handle, key, _, _, anchor = source
     reader = CtpGatewayCalibratedClockSource(session, anchor, refresher=refresher)
     refresher.start()
@@ -231,9 +282,14 @@ def test_tick_calibration_uses_exact_source_time_despite_read_delay(source, monk
 
         monkeypatch.setattr(session, "read_market_tick_clock", delayed)
         result = reader.read(
-            handle, key=key, generation="market-g1", stream_id=key.stream_id,
-            epoch="hub-e1", provider_sequence=payload["provider_sequence"],
-            provider_subscription_epoch=payload["provider_subscription_epoch"])
+            handle,
+            key=key,
+            generation="market-g1",
+            stream_id=key.stream_id,
+            epoch="hub-e1",
+            provider_sequence=payload["provider_sequence"],
+            provider_subscription_epoch=payload["provider_subscription_epoch"],
+        )
         entered, age, source_mono = boundaries[0]
         assert entered - age < snapshot.anchor_monotonic_ns
         assert source_mono - age == payload["received_monotonic_ns"]
@@ -250,9 +306,12 @@ def test_refreshed_calibration_after_tick_is_rejected(source, monkeypatch):
     monkeypatch.setattr(clock, "_wall_ns", time.time_ns)
     payload = _tick(source)
     refresher = GatewayServerClockRefresher(
-        ClockVerifier(servers=("synthetic",)), allowed_servers=frozenset({"synthetic"}),
-        max_error_bound_ns=10_000_000, max_sample_validity_seconds=60,
-        refresh_interval_seconds=30)
+        ClockVerifier(servers=("synthetic",)),
+        allowed_servers=frozenset({"synthetic"}),
+        max_error_bound_ns=10_000_000,
+        max_sample_validity_seconds=60,
+        refresh_interval_seconds=30,
+    )
     session, _, handle, key, _, _, anchor = source
     reader = CtpGatewayCalibratedClockSource(session, anchor, refresher=refresher)
     refresher.start()
@@ -264,9 +323,15 @@ def test_refreshed_calibration_after_tick_is_rejected(source, monkeypatch):
         assert snapshot is not None
         assert snapshot.anchor_monotonic_ns > payload["received_monotonic_ns"]
         with pytest.raises(CtpGatewayCalibratedClockError, match="CLOCK_CALIBRATION_UNAVAILABLE"):
-            reader.read(handle, key=key, generation="market-g1", stream_id=key.stream_id,
-                        epoch="hub-e1", provider_sequence=payload["provider_sequence"],
-                        provider_subscription_epoch=payload["provider_subscription_epoch"])
+            reader.read(
+                handle,
+                key=key,
+                generation="market-g1",
+                stream_id=key.stream_id,
+                epoch="hub-e1",
+                provider_sequence=payload["provider_sequence"],
+                provider_subscription_epoch=payload["provider_subscription_epoch"],
+            )
     finally:
         refresher.stop()
 
@@ -278,9 +343,12 @@ def test_source_binds_real_synthetic_login_and_md_descriptor(source):
     assert result["venue"] == "CFFEX" and result["venue_time"] == "09:30:00"
     assert result["td_connection_generation"] == trader.connection_generation
     assert result["trading_day"] == trader.get_session_state()["trading_day"]
-    assert result["market_source"] == market.describe_source(
-        handle, key=key, generation="market-g1", stream_id=key.stream_id, epoch="hub-e1"
-    ).to_dict()
+    assert (
+        result["market_source"]
+        == market.describe_source(
+            handle, key=key, generation="market-g1", stream_id=key.stream_id, epoch="hub-e1"
+        ).to_dict()
+    )
     assert result["age_ns"] == 1_000_000_000 and result["remaining_ns"] == 299_000_000_000
     assert result["source_observed_wall_ns"] == now["wall"]
     assert len(result["td_source_ref"]) == 64
@@ -305,7 +373,9 @@ def test_repeated_reads_never_renew_original_login_deadline(source):
 
 def test_mismatched_actual_market_key_and_generation_are_rejected(source):
     key = source[3]
-    wrong = replace(key, instrument=replace(key.instrument, native_symbol="OTHER", instrument_id="OTHER"))
+    wrong = replace(
+        key, instrument=replace(key.instrument, native_symbol="OTHER", instrument_id="OTHER")
+    )
     with pytest.raises(CtpGatewayClockError, match="MARKET_SOURCE_UNAVAILABLE"):
         _read(source, key=wrong, stream_id=wrong.stream_id)
     with pytest.raises(CtpGatewayClockError, match="MARKET_SOURCE_UNAVAILABLE"):
@@ -344,6 +414,7 @@ def test_td_clock_mutation_during_md_source_recheck_is_rejected(source, monkeypa
     market, trader = source[1], source[4]
     original = market.describe_source
     count = 0
+
     def changing(*args, **kwargs):
         nonlocal count
         result = original(*args, **kwargs)
@@ -352,6 +423,7 @@ def test_td_clock_mutation_during_md_source_recheck_is_rejected(source, monkeypa
             with trader._query_state_lock:
                 trader._login_exchange_times["FFEX"] = "10:00:00"
         return result
+
     monkeypatch.setattr(market, "describe_source", changing)
     with pytest.raises(CtpGatewayClockError, match="TD_SOURCE_CHANGED"):
         _read(source)
@@ -361,11 +433,13 @@ def test_md_epoch_change_during_td_snapshot_is_rejected(source, monkeypatch):
     market = source[1]
     original = market.describe_source
     count = 0
+
     def changing(*args, **kwargs):
         nonlocal count
         result = original(*args, **kwargs)
         count += 1
         return replace(result, epoch="new-hub-epoch") if count == 2 else result
+
     monkeypatch.setattr(market, "describe_source", changing)
     with pytest.raises(CtpGatewayClockError, match="MARKET_SOURCE_CHANGED"):
         _read(source)
@@ -389,11 +463,13 @@ def test_td_generation_change_and_wall_step_fail_closed(source):
 
 def test_wrong_thread_fails_without_observation(source):
     errors = []
+
     def run():
         try:
             _read(source)
         except Exception as exc:
             errors.append(exc)
+
     worker = threading.Thread(target=run)
     worker.start()
     worker.join(timeout=2)
@@ -406,7 +482,9 @@ def test_server_calibration_binds_prelogin_sample_without_exporting_monotonic(so
     monkeypatch.setattr(clock, "_wall_ns", time.time_ns)
     session, _, handle, key, _, _, anchor = source
     reader = CtpGatewayCalibratedClockSource(session, anchor)
-    result = reader.read(handle, key=key, generation="market-g1", stream_id=key.stream_id, epoch="hub-e1")
+    result = reader.read(
+        handle, key=key, generation="market-g1", stream_id=key.stream_id, epoch="hub-e1"
+    )
     assert result["source_calibration"]["method"] == "sntp"
     assert result["source_calibration"]["offset_ns"] == 0
     assert result["source_calibration"]["error_bound_ns"] >= 1000
@@ -420,7 +498,9 @@ def test_postlogin_calibration_and_wall_step_are_rejected(source, monkeypatch):
     monkeypatch.setattr(clock, "_wall_ns", time.time_ns)
     session, _, handle, key, _, _, anchor = source
     verifier = ClockVerifier(servers=("synthetic",))
-    after_login = capture_gateway_server_clock_calibration(verifier, allowed_servers=frozenset({"synthetic"}))
+    after_login = capture_gateway_server_clock_calibration(
+        verifier, allowed_servers=frozenset({"synthetic"})
+    )
     with pytest.raises(CtpGatewayCalibratedClockError, match="CLOCK_CALIBRATION_UNAVAILABLE"):
         CtpGatewayCalibratedClockSource(session, after_login).read(
             handle, key=key, generation="market-g1", stream_id=key.stream_id, epoch="hub-e1"
@@ -436,7 +516,9 @@ def test_expired_server_calibration_is_rejected(source, monkeypatch):
     monkeypatch.setattr(clock, "_monotonic_ns", time.monotonic_ns)
     monkeypatch.setattr(clock, "_wall_ns", time.time_ns)
     session, _, handle, key, _, _, anchor = source
-    expired = replace(anchor, evidence=replace(anchor.evidence, valid_until_monotonic_ns=time.monotonic_ns() - 1))
+    expired = replace(
+        anchor, evidence=replace(anchor.evidence, valid_until_monotonic_ns=time.monotonic_ns() - 1)
+    )
     with pytest.raises(CtpGatewayCalibratedClockError, match="CLOCK_CALIBRATION_UNAVAILABLE"):
         CtpGatewayCalibratedClockSource(session, expired).read(
             handle, key=key, generation="market-g1", stream_id=key.stream_id, epoch="hub-e1"
@@ -445,7 +527,9 @@ def test_expired_server_calibration_is_rejected(source, monkeypatch):
 
 def test_server_sntp_requires_sdk_query_and_explicit_source_allowlist(monkeypatch):
     calls = []
-    monkeypatch.setattr(clock_verification, "_sntp_query", lambda host, _timeout: calls.append(host) or (0, 1000))
+    monkeypatch.setattr(
+        clock_verification, "_sntp_query", lambda host, _timeout: calls.append(host) or (0, 1000)
+    )
     injected = ClockVerifier(servers=("synthetic",), query=lambda _server, _timeout: (0, 0))
     with pytest.raises(CtpGatewayCalibratedClockError, match="INVALID_CLOCK_SOURCE"):
         capture_gateway_server_clock_calibration(injected, allowed_servers=frozenset({"synthetic"}))
@@ -455,5 +539,7 @@ def test_server_sntp_requires_sdk_query_and_explicit_source_allowlist(monkeypatc
     with pytest.raises(CtpGatewayCalibratedClockError, match="INVALID_CLOCK_SOURCE"):
         capture_gateway_server_clock_calibration(owned, allowed_servers=frozenset())
     assert not calls
-    anchor = capture_gateway_server_clock_calibration(owned, allowed_servers=frozenset({"synthetic"}))
+    anchor = capture_gateway_server_clock_calibration(
+        owned, allowed_servers=frozenset({"synthetic"})
+    )
     assert anchor.evidence.server == "synthetic" and calls == ["synthetic"]

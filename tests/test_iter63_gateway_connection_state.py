@@ -1,14 +1,15 @@
 """E059 source-bound connection state; all native objects are synthetic."""
+
+import threading
 from dataclasses import replace
 from types import SimpleNamespace
-import threading
 
 import pytest
+from test_iter62_settlement_readback_on_write import TODAY
+from test_iter63_gateway_session import prepared as prepared  # noqa: F401
 
 from bt_api_ctp.ctp.client import _TraderSpi
 from bt_api_ctp.gateway_session import CtpGatewaySessionError
-from test_iter62_settlement_readback_on_write import TODAY
-from test_iter63_gateway_session import prepared
 
 
 def _open(prepared):
@@ -24,9 +25,15 @@ def test_bound_spi_disconnect_authentication_and_login(prepared, monkeypatch):
     spi = trader._spi
     calls = []
     monkeypatch.setattr(native, "ReqAuthenticate", lambda *_args: calls.append("authenticate") or 0)
-    monkeypatch.setattr(native, "ReqUserLogin", lambda *_args: calls.append("login") or 0, raising=False)
-    monkeypatch.setattr(feed, "get_query_session_scope", lambda: pytest.fail("status captured a scope"))
-    monkeypatch.setattr(feed, "_ensure_connected", lambda *_args, **_kwargs: pytest.fail("status connected"))
+    monkeypatch.setattr(
+        native, "ReqUserLogin", lambda *_args: calls.append("login") or 0, raising=False
+    )
+    monkeypatch.setattr(
+        feed, "get_query_session_scope", lambda: pytest.fail("status captured a scope")
+    )
+    monkeypatch.setattr(
+        feed, "_ensure_connected", lambda *_args, **_kwargs: pytest.fail("status connected")
+    )
     monkeypatch.setattr(session._reader, "refresh_session", lambda: pytest.fail("status refreshed"))
 
     assert session.connection_status() == "ready" and calls == []
@@ -41,9 +48,17 @@ def test_bound_spi_disconnect_authentication_and_login(prepared, monkeypatch):
     assert session.connection_status() == "reconnecting" and calls == ["authenticate", "login"]
     login_id = trader._login_request_id
     spi.OnRspUserLogin(
-        SimpleNamespace(BrokerID="9999", UserID="account", TradingDay=TODAY,
-                        FrontID=7, SessionID=20, MaxOrderRef="0"),
-        SimpleNamespace(ErrorID=0, ErrorMsg=""), login_id, True,
+        SimpleNamespace(
+            BrokerID="9999",
+            UserID="account",
+            TradingDay=TODAY,
+            FrontID=7,
+            SessionID=20,
+            MaxOrderRef="0",
+        ),
+        SimpleNamespace(ErrorID=0, ErrorMsg=""),
+        login_id,
+        True,
     )
     assert session.connection_status() == "ready"
     assert calls == ["authenticate", "login"]
@@ -56,10 +71,12 @@ def test_bound_spi_disconnect_authentication_and_login(prepared, monkeypatch):
 def test_lock_busy_is_bounded_and_does_not_enter_native(prepared):
     session, _, trader, native, _, _ = _open(prepared)
     locked, unlock = threading.Event(), threading.Event()
+
     def hold():
         with trader._query_state_lock:
             locked.set()
             assert unlock.wait(2)
+
     worker = threading.Thread(target=hold)
     worker.start()
     assert locked.wait(2)
@@ -75,15 +92,48 @@ def test_lock_busy_is_bounded_and_does_not_enter_native(prepared):
 
 
 @pytest.mark.parametrize("disconnected", [False, True])
-@pytest.mark.parametrize("change", [
-    "session_feed", "session_trader", "feed_trader", "reader_feed", "reader_trader",
-    "account", "reader_account", "service_generation", "api", "spi", "spi_api", "query_lock",
-    "feed_broker", "feed_bound_broker", "feed_td", "feed_md", "feed_profile", "feed_environment",
-    "trader_broker", "trader_bound_broker", "trader_td", "trader_bound_td", "trader_profile",
-    "fingerprint", "issuer", "source_id", "source_generation", "spi_source_id", "lifecycle",
-    "return_buffer", "feed_flow", "trader_flow", "flow_config", "direct", "direct_feed",
-    "callback_tags", "login_identity",
-])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "session_feed",
+        "session_trader",
+        "feed_trader",
+        "reader_feed",
+        "reader_trader",
+        "account",
+        "reader_account",
+        "service_generation",
+        "api",
+        "spi",
+        "spi_api",
+        "query_lock",
+        "feed_broker",
+        "feed_bound_broker",
+        "feed_td",
+        "feed_md",
+        "feed_profile",
+        "feed_environment",
+        "trader_broker",
+        "trader_bound_broker",
+        "trader_td",
+        "trader_bound_td",
+        "trader_profile",
+        "fingerprint",
+        "issuer",
+        "source_id",
+        "source_generation",
+        "spi_source_id",
+        "lifecycle",
+        "return_buffer",
+        "feed_flow",
+        "trader_flow",
+        "flow_config",
+        "direct",
+        "direct_feed",
+        "callback_tags",
+        "login_identity",
+    ],
+)
 def test_replaced_or_untrusted_binding_never_reports_reconnecting(prepared, change, disconnected):
     session, feed, trader, native, _, _ = _open(prepared)
     spi = trader._spi
@@ -170,11 +220,13 @@ def test_replaced_or_untrusted_binding_never_reports_reconnecting(prepared, chan
 def test_wrong_owner_rejected_before_query_lock(prepared):
     session, _, trader, _, _, _ = _open(prepared)
     errors = []
+
     def other():
         try:
             session.connection_status()
         except CtpGatewaySessionError as exc:
             errors.append(exc.code)
+
     with trader._query_state_lock:
         worker = threading.Thread(target=other)
         worker.start()
@@ -190,12 +242,21 @@ def test_wrong_account_login_is_error_not_reconnecting(prepared, monkeypatch):
     monkeypatch.setattr(native, "ReqUserLogin", lambda *_args: 0, raising=False)
     spi.OnFrontDisconnected(1)
     spi.OnFrontConnected()
-    spi.OnRspAuthenticate(None, SimpleNamespace(ErrorID=0, ErrorMsg=""),
-                          trader._authentication_request_id, True)
+    spi.OnRspAuthenticate(
+        None, SimpleNamespace(ErrorID=0, ErrorMsg=""), trader._authentication_request_id, True
+    )
     spi.OnRspUserLogin(
-        SimpleNamespace(BrokerID="9999", UserID="other", TradingDay=TODAY,
-                        FrontID=7, SessionID=20, MaxOrderRef="0"),
-        SimpleNamespace(ErrorID=0, ErrorMsg=""), trader._login_request_id, True,
+        SimpleNamespace(
+            BrokerID="9999",
+            UserID="other",
+            TradingDay=TODAY,
+            FrontID=7,
+            SessionID=20,
+            MaxOrderRef="0",
+        ),
+        SimpleNamespace(ErrorID=0, ErrorMsg=""),
+        trader._login_request_id,
+        True,
     )
     with pytest.raises(CtpGatewaySessionError, match="SESSION_CHANGED"):
         session.connection_status()
@@ -204,8 +265,10 @@ def test_wrong_account_login_is_error_not_reconnecting(prepared, monkeypatch):
 
 def test_status_does_not_read_flow_filesystem_and_checks_process(prepared, monkeypatch):
     session, feed, trader, _, _, _ = _open(prepared)
+
     def forbid():
         pytest.fail("status must not read flow filesystem")
+
     with monkeypatch.context() as patches:
         for flow in (session._flow, feed._trusted_flow, trader._trusted_flow):
             patches.setattr(flow, "verify_root", forbid)
@@ -221,48 +284,63 @@ def test_status_does_not_read_flow_filesystem_and_checks_process(prepared, monke
 
 def test_real_same_session_retry_for_auth_and_login_reaches_ready(prepared, monkeypatch):
     from bt_api_ctp.ctp import client as client_module
+
     session, _, trader, native, _, _ = _open(prepared)
     spi = trader._spi
     calls = []
     auth_retried, login_retried = threading.Event(), threading.Event()
     timers = []
+
     def authenticate(_field, request_id):
         calls.append(("auth", request_id))
         if sum(kind == "auth" for kind, _ in calls) == 2:
             auth_retried.set()
         return 0
+
     def login(_field, request_id):
         calls.append(("login", request_id))
         if sum(kind == "login" for kind, _ in calls) == 2:
             login_retried.set()
         return 0
-    monkeypatch.setattr(client_module, "relogin_delay", lambda _attempt: .4)
+
+    monkeypatch.setattr(client_module, "relogin_delay", lambda _attempt: 0.4)
     monkeypatch.setattr(native, "ReqAuthenticate", authenticate)
     monkeypatch.setattr(native, "ReqUserLogin", login, raising=False)
     trader.session_retry_enabled = True
     try:
         spi.OnFrontDisconnected(1)
         spi.OnFrontConnected()
-        spi.OnRspAuthenticate(None, SimpleNamespace(ErrorID=7, ErrorMsg=""),
-                              trader._authentication_request_id, True)
+        spi.OnRspAuthenticate(
+            None, SimpleNamespace(ErrorID=7, ErrorMsg=""), trader._authentication_request_id, True
+        )
         timers.append(trader._session_retry_timer)
         assert type(timers[-1]) is threading.Timer
         assert session.connection_status() == "reconnecting"
         assert auth_retried.wait(3)
         assert session.connection_status() == "reconnecting"
-        spi.OnRspAuthenticate(None, SimpleNamespace(ErrorID=0, ErrorMsg=""),
-                              trader._authentication_request_id, True)
-        spi.OnRspUserLogin(None, SimpleNamespace(ErrorID=8, ErrorMsg=""),
-                           trader._login_request_id, True)
+        spi.OnRspAuthenticate(
+            None, SimpleNamespace(ErrorID=0, ErrorMsg=""), trader._authentication_request_id, True
+        )
+        spi.OnRspUserLogin(
+            None, SimpleNamespace(ErrorID=8, ErrorMsg=""), trader._login_request_id, True
+        )
         timers.append(trader._session_retry_timer)
         assert type(timers[-1]) is threading.Timer
         assert session.connection_status() == "reconnecting"
         assert login_retried.wait(3)
         assert session.connection_status() == "reconnecting"
         spi.OnRspUserLogin(
-            SimpleNamespace(BrokerID="9999", UserID="account", TradingDay=TODAY,
-                            FrontID=7, SessionID=20, MaxOrderRef="0"),
-            SimpleNamespace(ErrorID=0, ErrorMsg=""), trader._login_request_id, True,
+            SimpleNamespace(
+                BrokerID="9999",
+                UserID="account",
+                TradingDay=TODAY,
+                FrontID=7,
+                SessionID=20,
+                MaxOrderRef="0",
+            ),
+            SimpleNamespace(ErrorID=0, ErrorMsg=""),
+            trader._login_request_id,
+            True,
         )
         assert session.connection_status() == "ready"
         assert [kind for kind, _ in calls] == ["auth", "auth", "login", "login"]
@@ -275,19 +353,34 @@ def test_real_same_session_retry_for_auth_and_login_reaches_ready(prepared, monk
         assert session.close()
 
 
-@pytest.mark.parametrize("change", ["cancelled", "token", "timer", "retry_generation",
-                                   "binding_token", "binding_generation", "binding_api",
-                                   "binding_spi", "binding_step", "timer_args", "timer_function"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "cancelled",
+        "token",
+        "timer",
+        "retry_generation",
+        "binding_token",
+        "binding_generation",
+        "binding_api",
+        "binding_spi",
+        "binding_step",
+        "timer_args",
+        "timer_function",
+    ],
+)
 def test_untrusted_or_cancelled_retry_never_means_reconnecting(prepared, monkeypatch, change):
     from bt_api_ctp.ctp import client as client_module
+
     session, _, trader, native, _, _ = _open(prepared)
     spi = trader._spi
     monkeypatch.setattr(client_module, "relogin_delay", lambda _attempt: 30)
     trader.session_retry_enabled = True
     spi.OnFrontDisconnected(1)
     spi.OnFrontConnected()
-    spi.OnRspAuthenticate(None, SimpleNamespace(ErrorID=7, ErrorMsg=""),
-                          trader._authentication_request_id, True)
+    spi.OnRspAuthenticate(
+        None, SimpleNamespace(ErrorID=7, ErrorMsg=""), trader._authentication_request_id, True
+    )
     timer = trader._session_retry_timer
     binding = trader._session_retry_binding
     assert session.connection_status() == "reconnecting"
@@ -311,7 +404,13 @@ def test_untrusted_or_cancelled_retry_never_means_reconnecting(prepared, monkeyp
         elif change == "binding_step":
             trader._session_retry_binding = replace(binding, step="login")
         elif change == "timer_args":
-            timer.args = (binding.token, binding.generation + 1, binding.step, binding.api, binding.spi)
+            timer.args = (
+                binding.token,
+                binding.generation + 1,
+                binding.step,
+                binding.api,
+                binding.spi,
+            )
         else:
             timer.function = lambda *_args: None
         with pytest.raises(CtpGatewaySessionError, match="SESSION_CHANGED"):
@@ -327,6 +426,7 @@ def test_untrusted_or_cancelled_retry_never_means_reconnecting(prepared, monkeyp
 
 def test_old_retry_token_cannot_authorize_later_generation(prepared, monkeypatch):
     from bt_api_ctp.ctp import client as client_module
+
     session, _, trader, _, _, _ = _open(prepared)
     spi = trader._spi
     trader.session_retry_enabled = True
@@ -335,16 +435,18 @@ def test_old_retry_token_cannot_authorize_later_generation(prepared, monkeypatch
     try:
         spi.OnFrontDisconnected(1)
         spi.OnFrontConnected()
-        spi.OnRspAuthenticate(None, SimpleNamespace(ErrorID=7, ErrorMsg=""),
-                              trader._authentication_request_id, True)
+        spi.OnRspAuthenticate(
+            None, SimpleNamespace(ErrorID=7, ErrorMsg=""), trader._authentication_request_id, True
+        )
         old = trader._session_retry_binding
         timers.append(old.timer)
         spi.OnFrontDisconnected(2)
         assert session.connection_status() == "reconnecting"
         assert trader._session_retry_binding is None
         spi.OnFrontConnected()
-        spi.OnRspAuthenticate(None, SimpleNamespace(ErrorID=7, ErrorMsg=""),
-                              trader._authentication_request_id, True)
+        spi.OnRspAuthenticate(
+            None, SimpleNamespace(ErrorID=7, ErrorMsg=""), trader._authentication_request_id, True
+        )
         current = trader._session_retry_binding
         timers.append(current.timer)
         assert current.generation > old.generation
@@ -368,8 +470,9 @@ def test_nonretryable_credential_refusal_stays_fatal(prepared):
     spi = trader._spi
     spi.OnFrontDisconnected(1)
     spi.OnFrontConnected()
-    spi.OnRspAuthenticate(None, SimpleNamespace(ErrorID=63, ErrorMsg=""),
-                          trader._authentication_request_id, True)
+    spi.OnRspAuthenticate(
+        None, SimpleNamespace(ErrorID=63, ErrorMsg=""), trader._authentication_request_id, True
+    )
     assert trader._session_retry_binding is None and trader._session_retry_timer is None
     with pytest.raises(CtpGatewaySessionError, match="SESSION_CHANGED"):
         session.connection_status()
@@ -378,27 +481,32 @@ def test_nonretryable_credential_refusal_stays_fatal(prepared):
 
 def test_retry_start_failure_clears_private_binding(prepared, monkeypatch):
     from bt_api_ctp.ctp import client as client_module
+
     session, _, trader, _, _, _ = _open(prepared)
     trader.session_retry_enabled = True
     monkeypatch.setattr(client_module, "relogin_delay", lambda _attempt: 30)
     created = []
+
     class CannotStartTimer(threading.Timer):
         def start(self):
             assert trader._query_state_lock._is_owned()
             assert trader._session_retry_binding.timer is self
             assert trader._session_retry_binding.token is trader._session_retry_token
             raise RuntimeError("synthetic timer failure")
+
     def make_timer(delay, function, args):
         timer = CannotStartTimer(delay, function, args=args)
         created.append(timer)
         return timer
+
     trader._session_retry_timer_factory = make_timer
     spi = trader._spi
     spi.OnFrontDisconnected(1)
     spi.OnFrontConnected()
     with pytest.raises(RuntimeError, match="synthetic timer failure"):
-        spi.OnRspAuthenticate(None, SimpleNamespace(ErrorID=7, ErrorMsg=""),
-                              trader._authentication_request_id, True)
+        spi.OnRspAuthenticate(
+            None, SimpleNamespace(ErrorID=7, ErrorMsg=""), trader._authentication_request_id, True
+        )
     assert len(created) == 1 and created[0].finished.is_set()
     assert trader._session_retry_binding is None
     assert trader._session_retry_timer is None and trader._session_retry_token is None
@@ -410,9 +518,12 @@ def test_retry_start_failure_clears_private_binding(prepared, monkeypatch):
 @pytest.mark.parametrize("stage", ["reader", "feed"])
 def test_refresh_normalizes_only_exact_connection_error(prepared, monkeypatch, stage):
     from bt_api_base.exceptions import ExchangeConnectionError
+
     session, feed, _, _, _, _ = _open(prepared)
+
     def broken():
         raise ExchangeConnectionError("CTP", "synthetic private detail")
+
     if stage == "reader":
         monkeypatch.setattr(session._reader, "refresh_session", broken)
     else:
@@ -430,22 +541,29 @@ def _entry_points(session):
     """Every owner call that starts with the session's connected check."""
     return {
         "account_binding": lambda: session.account_binding,
-        "read_account": lambda: session.read_account(generation=session._service_generation, timeout=1),
+        "read_account": lambda: session.read_account(
+            generation=session._service_generation, timeout=1
+        ),
         "begin_read_account": lambda: session.begin_read_account(
-            generation=session._service_generation, timeout=1),
+            generation=session._service_generation, timeout=1
+        ),
     }
 
 
 @pytest.mark.parametrize("entry", ["account_binding", "read_account", "begin_read_account"])
-def test_a_link_drop_seen_by_the_connected_check_is_a_finite_session_code(prepared, monkeypatch, entry):
+def test_a_link_drop_seen_by_the_connected_check_is_a_finite_session_code(
+    prepared, monkeypatch, entry
+):
     """I63-E147: the owner samples the connection, then calls into the session. A front that
     drops in between used to surface here as a raw connection error, which the owner does not
     recognise as a link transition: its maintenance stopped for good."""
     from bt_api_base.exceptions import ExchangeConnectionError
+
     session, feed, _, _, _, _ = _open(prepared)
 
     def broken():
         raise ExchangeConnectionError("CTP", "synthetic private detail")
+
     scope_reader = feed.get_query_session_scope
     monkeypatch.setattr(feed, "get_query_session_scope", broken)
     with pytest.raises(CtpGatewaySessionError) as caught:
@@ -453,7 +571,7 @@ def test_a_link_drop_seen_by_the_connected_check_is_a_finite_session_code(prepar
     assert caught.value.code == "SESSION_UNAVAILABLE" and str(caught.value) == "SESSION_UNAVAILABLE"
     assert caught.value.__cause__ is None and caught.value.__suppress_context__ is True
     monkeypatch.setattr(feed, "get_query_session_scope", scope_reader)
-    assert session.account_binding                      # the session itself is intact afterwards
+    assert session.account_binding  # the session itself is intact afterwards
     assert session.close()
 
 
@@ -470,11 +588,13 @@ def test_the_connected_check_refuses_a_feed_that_is_not_the_sessions_own(prepare
 @pytest.mark.parametrize("kind", ["value", "authentication"])
 def test_the_connected_check_preserves_other_exceptions(prepared, monkeypatch, kind):
     from bt_api_base.exceptions import AuthenticationError
+
     session, feed, _, _, _, _ = _open(prepared)
     error = ValueError("synthetic") if kind == "value" else AuthenticationError("CTP")
 
     def broken():
         raise error
+
     scope_reader = feed.get_query_session_scope
     monkeypatch.setattr(feed, "get_query_session_scope", broken)
     with pytest.raises(type(error)) as caught:
@@ -488,10 +608,13 @@ def test_the_connected_check_preserves_other_exceptions(prepared, monkeypatch, k
 @pytest.mark.parametrize("kind", ["value", "authentication"])
 def test_refresh_preserves_other_exceptions(prepared, monkeypatch, stage, kind):
     from bt_api_base.exceptions import AuthenticationError
+
     session, feed, _, _, _, _ = _open(prepared)
     error = ValueError("synthetic") if kind == "value" else AuthenticationError("CTP")
+
     def broken():
         raise error
+
     if stage == "reader":
         monkeypatch.setattr(session._reader, "refresh_session", broken)
     else:

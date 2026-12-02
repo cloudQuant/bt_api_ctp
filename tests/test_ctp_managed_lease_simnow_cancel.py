@@ -12,6 +12,15 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+from test_ctp_callback_ingress_client import (
+    _binding,
+    _FakeTraderApi,
+    _field,
+    _OwnerIntent,
+    _session_binder,
+    _Sink,
+)
+from test_ctp_simnow_managed_write import _configured_simnow_client
 
 import bt_api_ctp.ctp.client as client_module
 from bt_api_ctp.ctp.client import CtpExecutionGateError, TraderClient
@@ -19,16 +28,6 @@ from bt_api_ctp.ctp.ctp_structs_order import (
     CThostFtdcInputOrderActionField,
     CThostFtdcInputOrderField,
 )
-from test_ctp_callback_ingress_client import (
-    _FakeTraderApi,
-    _OwnerIntent,
-    _Sink,
-    _binding,
-    _field,
-    _session_binder,
-)
-from test_ctp_simnow_managed_write import _configured_simnow_client
-
 
 _CANCEL_ACTION_ID = "cancel-1"
 _ORDER_REF = "000000000101"
@@ -200,8 +199,7 @@ def _active_simnow_client(monkeypatch, *, write_intent_verifier=True):
         except BaseException as cleanup_error:
             if hasattr(exc, "add_note"):
                 exc.add_note(
-                    "synthetic callback cleanup failed: "
-                    f"error_type={type(cleanup_error).__name__}"
+                    f"synthetic callback cleanup failed: error_type={type(cleanup_error).__name__}"
                 )
         raise
 
@@ -229,13 +227,9 @@ def _lease(client, owner, binding):
 def test_explicit_simnow_cancel_tuple_runs_real_require_consume_and_is_one_use(
     monkeypatch,
 ):
-    client, api, sink, owner, _credential_binding, scopes = _active_simnow_client(
-        monkeypatch
-    )
+    client, api, sink, owner, _credential_binding, scopes = _active_simnow_client(monkeypatch)
     try:
-        binding, payload = _managed_binding(
-            owner, client._callback_ingress.active_session
-        )
+        binding, payload = _managed_binding(owner, client._callback_ingress.active_session)
         lease = _lease(client, owner, binding)
         field = _field(
             CThostFtdcInputOrderActionField,
@@ -244,13 +238,16 @@ def test_explicit_simnow_cancel_tuple_runs_real_require_consume_and_is_one_use(
             OrderActionRef=_ACTION_REF,
         )
 
-        assert client.submit_order_action_with_lease(
-            lease,
-            field,
-            _REQUEST_ID,
-            runtime_action_id=_CANCEL_ACTION_ID,
-            managed_cancel_intent_id=_CANCEL_ACTION_ID,
-        ) == 0
+        assert (
+            client.submit_order_action_with_lease(
+                lease,
+                field,
+                _REQUEST_ID,
+                runtime_action_id=_CANCEL_ACTION_ID,
+                managed_cancel_intent_id=_CANCEL_ACTION_ID,
+            )
+            == 0
+        )
 
         calls = [entry for entry in api.calls if entry[0] == "ReqOrderAction"]
         assert len(calls) == 1
@@ -298,9 +295,24 @@ def test_explicit_simnow_cancel_tuple_runs_real_require_consume_and_is_one_use(
     ("runtime_action_id", "managed_cancel_intent_id", "binding_action_id", "error"),
     [
         (None, None, _CANCEL_ACTION_ID, "ctp_simnow_runtime_action_id_required"),
-        (_CANCEL_ACTION_ID, None, _CANCEL_ACTION_ID, "ctp_execution_gate_managed_cancel_identity_incomplete"),
-        ("cancel-other", _CANCEL_ACTION_ID, _CANCEL_ACTION_ID, "ctp_execution_gate_managed_cancel_action_mismatch"),
-        (_CANCEL_ACTION_ID, _CANCEL_ACTION_ID, "other-action", "ctp_managed_native_cancel_identity_mismatch"),
+        (
+            _CANCEL_ACTION_ID,
+            None,
+            _CANCEL_ACTION_ID,
+            "ctp_execution_gate_managed_cancel_identity_incomplete",
+        ),
+        (
+            "cancel-other",
+            _CANCEL_ACTION_ID,
+            _CANCEL_ACTION_ID,
+            "ctp_execution_gate_managed_cancel_action_mismatch",
+        ),
+        (
+            _CANCEL_ACTION_ID,
+            _CANCEL_ACTION_ID,
+            "other-action",
+            "ctp_managed_native_cancel_identity_mismatch",
+        ),
     ],
 )
 def test_cancel_identity_tuple_failures_poison_before_native_call(
@@ -310,9 +322,7 @@ def test_cancel_identity_tuple_failures_poison_before_native_call(
     binding_action_id,
     error,
 ):
-    client, api, _sink, owner, _credential_binding, _scopes = _active_simnow_client(
-        monkeypatch
-    )
+    client, api, _sink, owner, _credential_binding, _scopes = _active_simnow_client(monkeypatch)
     try:
         binding, payload = _managed_binding(
             owner,
@@ -356,9 +366,7 @@ def test_missing_or_rejected_simnow_write_verifier_never_calls_native(
         monkeypatch, write_intent_verifier=write_intent_verifier
     )
     try:
-        binding, payload = _managed_binding(
-            owner, client._callback_ingress.active_session
-        )
+        binding, payload = _managed_binding(owner, client._callback_ingress.active_session)
         lease = _lease(client, owner, binding)
         field = _field(
             CThostFtdcInputOrderActionField,
@@ -382,9 +390,7 @@ def test_missing_or_rejected_simnow_write_verifier_never_calls_native(
 
 
 def test_simnow_cancel_tuple_cannot_be_reused_for_submit(monkeypatch):
-    client, api, _sink, owner, _credential_binding, _scopes = _active_simnow_client(
-        monkeypatch
-    )
+    client, api, _sink, owner, _credential_binding, _scopes = _active_simnow_client(monkeypatch)
     try:
         binding, payload = _managed_binding(
             owner,
@@ -413,14 +419,10 @@ def test_simnow_cancel_tuple_cannot_be_reused_for_submit(monkeypatch):
 
 
 def test_ambiguous_native_cancel_result_poisoned_and_not_retried(monkeypatch):
-    client, api, _sink, owner, _credential_binding, _scopes = _active_simnow_client(
-        monkeypatch
-    )
+    client, api, _sink, owner, _credential_binding, _scopes = _active_simnow_client(monkeypatch)
     try:
         api.order_action_result = 1
-        binding, payload = _managed_binding(
-            owner, client._callback_ingress.active_session
-        )
+        binding, payload = _managed_binding(owner, client._callback_ingress.active_session)
         lease = _lease(client, owner, binding)
         field = _field(
             CThostFtdcInputOrderActionField,

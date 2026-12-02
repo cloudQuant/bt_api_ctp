@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 from dataclasses import FrozenInstanceError, replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from types import MappingProxyType
 
@@ -33,8 +33,8 @@ def _receipt(**changes) -> RegisteredSimOrderIdentityQueryReceipt:
         "connection_generation": 4,
         "account_fingerprint": "fp-9999-account-7",
         "trading_day": "20261031",
-        "started_at_utc": datetime(2026, 10, 31, 1, 2, 3, tzinfo=timezone.utc),
-        "completed_at_utc": datetime(2026, 10, 31, 1, 2, 9, tzinfo=timezone.utc),
+        "started_at_utc": datetime(2026, 10, 31, 1, 2, 3, tzinfo=UTC),
+        "completed_at_utc": datetime(2026, 10, 31, 1, 2, 9, tzinfo=UTC),
         "front_id": 7,
         "session_id": 9,
         "broker_id": "9999",
@@ -205,7 +205,7 @@ def test_receipt_validate_shape_accepts_an_aware_non_utc_pair() -> None:
     offset = timezone(timedelta(hours=8))
     receipt = _receipt(
         started_at_utc=datetime(2026, 10, 31, 9, 2, 3, tzinfo=offset),
-        completed_at_utc=datetime(2026, 10, 31, 1, 2, 9, tzinfo=timezone.utc),
+        completed_at_utc=datetime(2026, 10, 31, 1, 2, 9, tzinfo=UTC),
     )
 
     assert receipt.validate_shape() is None
@@ -264,8 +264,8 @@ def test_receipt_validate_shape_accepts_an_aware_non_utc_pair() -> None:
         ),
         (
             {
-                "started_at_utc": datetime(2026, 10, 31, 1, 3, 0, tzinfo=timezone.utc),
-                "completed_at_utc": datetime(2026, 10, 31, 1, 2, 9, tzinfo=timezone.utc),
+                "started_at_utc": datetime(2026, 10, 31, 1, 3, 0, tzinfo=UTC),
+                "completed_at_utc": datetime(2026, 10, 31, 1, 2, 9, tzinfo=UTC),
             },
             "CANNOT_ORDER_IDENTITY_RECEIPT_TIME_ORDER",
         ),

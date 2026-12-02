@@ -6,7 +6,7 @@ import contextlib
 import importlib.util
 import json
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -103,7 +103,7 @@ def query_result(request, method):
             row[prefix + "RatioByVolume"] = 2
     else:
         row.update(FixedMargin=3000, MiniMargin=2000, Royalty=1000)
-    now = datetime(2026, 9, 10, tzinfo=timezone.utc)
+    now = datetime(2026, 9, 10, tzinfo=UTC)
     return QueryResult(
         request_type=method,
         request_id=1,

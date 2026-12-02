@@ -4,6 +4,7 @@ These checks cover this stream's client receipt and callback token only. They
 do not prove all producers sharing a route queue are quiescent or that native
 stop calls are time-bounded.
 """
+
 from __future__ import annotations
 
 import threading
@@ -80,9 +81,7 @@ def test_legacy_md_detaches_only_after_exact_complete_stop_receipt():
         (_receipt(generation=8), "ctp_md_stop_unconfirmed"),
     ],
 )
-def test_legacy_md_incomplete_or_wrong_generation_receipt_is_not_replayed(
-    receipt, message
-):
+def test_legacy_md_incomplete_or_wrong_generation_receipt_is_not_replayed(receipt, message):
     client = _SyntheticMdClient(receipt=receipt)
     stream, _rows = _stream(client)
 
@@ -332,9 +331,7 @@ def test_incomplete_legacy_stop_is_sticky_and_closes_visible_callback_path(monke
     ("exception_type", "message"),
     [(RuntimeError, "synthetic stop failure"), (KeyboardInterrupt, "synthetic interrupt")],
 )
-def test_legacy_md_stop_exception_preserves_owner_and_is_not_replayed(
-    exception_type, message
-):
+def test_legacy_md_stop_exception_preserves_owner_and_is_not_replayed(exception_type, message):
     client = _SyntheticMdClient(error=exception_type(message))
     stream, _rows = _stream(client)
 

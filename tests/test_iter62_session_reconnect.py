@@ -1221,8 +1221,10 @@ def test_close_during_a_retry_wait_stops_everything_and_starts_nothing_afterward
     md_front.apis[0].drop()
     _pump_until(
         session,
-        lambda: provider._source_recovery is not None
-        and provider._source_recovery.state == "retry_wait",
+        lambda: (
+            provider._source_recovery is not None
+            and provider._source_recovery.state == "retry_wait"
+        ),
     )
     assert provider.source_recovery_state(_channel_handle(session, binding)) == "recovering"
     for _ in range(5):  # within the backoff nothing starts

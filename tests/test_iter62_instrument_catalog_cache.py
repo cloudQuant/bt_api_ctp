@@ -11,7 +11,7 @@ import multiprocessing
 import os
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -31,7 +31,7 @@ from bt_api_ctp.instrument_catalog_cache import (
 )
 from bt_api_ctp.query import QueryResult
 
-NOW = datetime(2026, 11, 6, 1, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 6, 1, 0, tzinfo=UTC)
 SCOPE = instrument_catalog_scope_key(
     broker_id="9999", td_front="tcp://182.254.243.31:30001", env_profile="simnow_set1"
 )
@@ -254,7 +254,12 @@ def test_trading_day_roll_queries_the_new_day_and_never_serves_the_old(tmp_path)
     assert missing.origin == "supplement" and missing.venue is None
     assert source.single_calls == ["rb2701"]
     assert _files(tmp_path) == sorted(
-        [f"{SCOPE}/{DAY}.json", f"{SCOPE}/{DAY}.lock", f"{SCOPE}/{NEXT_DAY}.json", f"{SCOPE}/{NEXT_DAY}.lock"]
+        [
+            f"{SCOPE}/{DAY}.json",
+            f"{SCOPE}/{DAY}.lock",
+            f"{SCOPE}/{NEXT_DAY}.json",
+            f"{SCOPE}/{NEXT_DAY}.lock",
+        ]
     )
 
 
@@ -347,7 +352,10 @@ def test_scopes_are_isolated(tmp_path):
     [
         (FakeSource(complete=False), "ctp_catalog_full_query_incomplete"),
         (FakeSource(raise_full=True), "ctp_catalog_full_query_failed"),
-        (FakeSource(rows=({"InstrumentID": "", "ExchangeID": ""},)), "ctp_catalog_full_query_empty"),
+        (
+            FakeSource(rows=({"InstrumentID": "", "ExchangeID": ""},)),
+            "ctp_catalog_full_query_empty",
+        ),
     ],
 )
 def test_failed_build_is_not_ready_and_publishes_nothing(tmp_path, source, code):

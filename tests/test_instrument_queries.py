@@ -428,9 +428,7 @@ def test_instrument_query_cancelled_during_rate_wait_is_not_submitted():
     submissions = []
     client._query_interval = 30
     client._last_query_submitted_at = time.monotonic()
-    client._api = SimpleNamespace(
-        ReqQryInstrument=lambda *_args: submissions.append(True) or 0
-    )
+    client._api = SimpleNamespace(ReqQryInstrument=lambda *_args: submissions.append(True) or 0)
     stop_event = threading.Event()
     cancel = threading.Timer(0.02, stop_event.set)
     cancel.daemon = True
@@ -591,9 +589,7 @@ def test_trade_query_deadline_bounds_rate_wait_without_native_submission():
     submissions = []
     client._query_interval = 30
     client._last_query_submitted_at = time.monotonic()
-    client._api = SimpleNamespace(
-        ReqQryTrade=lambda *_args: submissions.append(True) or 0
-    )
+    client._api = SimpleNamespace(ReqQryTrade=lambda *_args: submissions.append(True) or 0)
     deadline = time.monotonic() + 0.03
     started = time.monotonic()
 

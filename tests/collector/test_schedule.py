@@ -142,17 +142,13 @@ class TestNightSessionOnCalendarDay:
         assert calendar.has_night_session("20261001") is False
 
     def test_evening_before_holiday_break_is_suspended(self):
-        holidays = frozenset(
-            {"20261001", "20261002", "20261005", "20261006", "20261007"}
-        )
+        holidays = frozenset({"20261001", "20261002", "20261005", "20261006", "20261007"})
         calendar = TradingCalendar(holidays=holidays)
         # 节前最后交易日 20260930(周三) 晚暂停夜盘
         assert calendar.has_night_session("20260930") is False
 
     def test_first_evening_after_the_break_trades(self):
-        holidays = frozenset(
-            {"20261001", "20261002", "20261005", "20261006", "20261007"}
-        )
+        holidays = frozenset({"20261001", "20261002", "20261005", "20261006", "20261007"})
         calendar = TradingCalendar(holidays=holidays)
         # 节后首日 20261008(周四) 晚有夜盘（属于 20261009）
         assert calendar.has_night_session("20261008") is True

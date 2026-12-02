@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,7 +24,7 @@ def example():
 
 
 def result(*, complete=True, records=None, request_type="instruments"):
-    now = datetime(2026, 9, 10, 6, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 9, 10, 6, 0, tzinfo=UTC)
     return QueryResult(
         request_type=request_type,
         request_id=7,

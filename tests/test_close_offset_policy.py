@@ -1,4 +1,5 @@
 """Venue close-offset rule shared with the Gateway strategy ledger (I63-E111)."""
+
 import pytest
 
 from bt_api_ctp import ctp_close_plan
@@ -17,7 +18,12 @@ def test_split_exchanges_match_the_close_planner_and_generic_ones_contain_its_se
     assert GENERIC_CLOSE_EXCHANGES == {"CZCE", "DCE", "CFFEX", "GFEX"}
     assert KNOWN_EXCHANGES == SPLIT_CLOSE_EXCHANGES | GENERIC_CLOSE_EXCHANGES
     assert not SPLIT_CLOSE_EXCHANGES & GENERIC_CLOSE_EXCHANGES
-    assert [split_close_required(name) for name in ("SHFE", "INE", "CZCE", "DCE")] == [True, True, False, False]
+    assert [split_close_required(name) for name in ("SHFE", "INE", "CZCE", "DCE")] == [
+        True,
+        True,
+        False,
+        False,
+    ]
 
 
 @pytest.mark.parametrize("exchange", ["CFFEX", "GFEX"])

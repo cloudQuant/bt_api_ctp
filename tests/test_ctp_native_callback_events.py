@@ -112,8 +112,10 @@ def _start_consumer_wait(client: TraderClient, token: object):
     assert started.wait(timeout=1)
     _wait_for_condition(
         client,
-        lambda: client._native_callback_consumer_lease is not None
-        and client._native_callback_consumer_lease.waiting,
+        lambda: (
+            client._native_callback_consumer_lease is not None
+            and client._native_callback_consumer_lease.waiting
+        ),
     )
     return thread, result
 

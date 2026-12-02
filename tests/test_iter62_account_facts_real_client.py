@@ -14,12 +14,13 @@ UNIT/FAKE evidence only: no network, no account, no SimNow.
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from types import SimpleNamespace
-from typing import Any, Callable
+from typing import Any
 
 import pytest
-
 from bt_api_base.exceptions import ExchangeConnectionAlias as BtConnectionError
+
 from bt_api_ctp.ctp import client as client_module
 from bt_api_ctp.direct_write_provider import CtpDirectWriteProvider
 from bt_api_ctp.feeds.live_ctp_feed import CtpRequestDataFuture

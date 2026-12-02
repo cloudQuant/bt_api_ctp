@@ -1,4 +1,5 @@
 """Owner-local calendar binding; all CTP callbacks and accounts are synthetic."""
+
 from __future__ import annotations
 
 import threading
@@ -27,12 +28,21 @@ def _reconnect(trader, native, monkeypatch, trading_day):
     monkeypatch.setattr(native, "ReqUserLogin", lambda *_: 0, raising=False)
     spi.OnFrontDisconnected(1)
     spi.OnFrontConnected()
-    spi.OnRspAuthenticate(None, SimpleNamespace(ErrorID=0, ErrorMsg=""),
-                          trader._authentication_request_id, True)
+    spi.OnRspAuthenticate(
+        None, SimpleNamespace(ErrorID=0, ErrorMsg=""), trader._authentication_request_id, True
+    )
     spi.OnRspUserLogin(
-        SimpleNamespace(BrokerID="9999", UserID="account", TradingDay=trading_day,
-                        FrontID=7, SessionID=20, MaxOrderRef="0"),
-        SimpleNamespace(ErrorID=0, ErrorMsg=""), trader._login_request_id, True,
+        SimpleNamespace(
+            BrokerID="9999",
+            UserID="account",
+            TradingDay=trading_day,
+            FrontID=7,
+            SessionID=20,
+            MaxOrderRef="0",
+        ),
+        SimpleNamespace(ErrorID=0, ErrorMsg=""),
+        trader._login_request_id,
+        True,
     )
 
 
@@ -45,8 +55,10 @@ def test_binding_same_day_reconnect_next_day_and_no_native_or_disk_io(prepared, 
     assert native.calls == []
     assert not trader.is_trading_ready
     with monkeypatch.context() as patch:
+
         def forbidden(*_args, **_kwargs):
             pytest.fail("calendar read performed native, connection or filesystem work")
+
         for flow in (session._flow, feed._trusted_flow, trader._trusted_flow):
             patch.setattr(flow, "verify_root", forbidden)
             patch.setattr(flow, "_capture_root", forbidden)
@@ -86,10 +98,12 @@ def test_busy_does_not_wait_and_wrong_owner_still_raises(prepared):
     session, _, trader, native = _open(prepared)
     binding = session.capture_calendar_session()
     locked, release = threading.Event(), threading.Event()
+
     def hold():
         with trader._query_state_lock:
             locked.set()
             assert release.wait(3)
+
     thread = threading.Thread(target=hold)
     thread.start()
     assert locked.wait(1)
@@ -98,13 +112,17 @@ def test_busy_does_not_wait_and_wrong_owner_still_raises(prepared):
             session.capture_calendar_session()
         assert not session.calendar_session_is_current(binding)
         errors = []
+
         def wrong_owner():
-            for callback in (session.capture_calendar_session,
-                             lambda: session.calendar_session_is_current(binding)):
+            for callback in (
+                session.capture_calendar_session,
+                lambda: session.calendar_session_is_current(binding),
+            ):
                 try:
                     callback()
                 except CtpGatewaySessionError as exc:
                     errors.append(exc.code)
+
         other = threading.Thread(target=wrong_owner)
         other.start()
         other.join(1)
@@ -132,7 +150,9 @@ def test_identity_or_source_replacement_rejects_without_io(prepared, monkeypatch
     binding = session.capture_calendar_session()
     with monkeypatch.context() as patch:
         if change == "account":
-            patch.setattr(session, "_account_key", replace(session._account_key, account_id="other"))
+            patch.setattr(
+                session, "_account_key", replace(session._account_key, account_id="other")
+            )
         elif change == "feed":
             patch.setattr(feed, "_execution_bound_broker_id", "other")
         elif change == "api":
@@ -159,10 +179,12 @@ def test_rejects_foreign_forged_and_scope_changed_during_capture(prepared, monke
     assert not other.calendar_session_is_current(binding)
     assert other.close()
     original = gateway_module.capture_query_session
+
     def capture_then_disconnect(*args, **kwargs):
         result = original(*args, **kwargs)
         trader._spi.OnFrontDisconnected(1)
         return result
+
     monkeypatch.setattr(gateway_module, "capture_query_session", capture_then_disconnect)
     with pytest.raises(CtpGatewaySessionError, match="^CALENDAR_SESSION_UNAVAILABLE$"):
         session.capture_calendar_session()
@@ -180,10 +202,12 @@ def test_native_disconnect_waits_for_capture_and_then_invalidates(prepared, monk
     def capture_and_start_callback(*args, **kwargs):
         binding = original(*args, **kwargs)
         if not workers:
+
             def disconnect():
                 attempted.set()
                 trader._spi.OnFrontDisconnected(1)
                 completed.set()
+
             worker = threading.Thread(target=disconnect)
             workers.append(worker)
             worker.start()
