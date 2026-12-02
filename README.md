@@ -317,10 +317,9 @@ bt_api_ctp/
 
 ### License
 
-The package metadata declares the MIT license (`license = {text = "MIT"}` in
-`pyproject.toml`). A repository-level `LICENSE` file and the third-party notice
-for the vendored CTP runtime are not yet included in the repository; their
-addition is tracked under the release-gate work (CTP-Q01-14).
+MIT License - see [LICENSE](LICENSE) for details. The vendored CTP 6.7.7 runtime
+is not covered by this license; see the third-party notice in that file and
+`tools/native_runtime_manifest.json` for its provenance and digests.
 
 ### Support
 
@@ -507,9 +506,8 @@ bt_api_ctp/
 
 ### 许可证
 
-包元数据声明为 MIT 许可证（`pyproject.toml` 中 `license = {text = "MIT"}`）。仓库目前尚未包含
-仓库级 `LICENSE` 文件，也未包含所内置 CTP 运行库的第三方声明；补全工作归入发布门禁
-（CTP-Q01-14）跟踪。
+MIT 许可证 - 详见 [LICENSE](LICENSE)。所内置的 CTP 6.7.7 运行库不受该许可证约束；
+其来源与摘要见该文件中的第三方声明及 `tools/native_runtime_manifest.json`。
 
 ### 技术支持
 

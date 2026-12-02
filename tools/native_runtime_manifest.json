@@ -1,0 +1,48 @@
+{
+  "__doc__": "Vendored CTP 6.7.7 runtime files that setup.py copies into every wheel, per platform. SHA-256 values are the approved source digests; the build refuses any runtime input whose digest is not listed here (CTP-Q01-14). Source: CTP official 6.7.7 release packages for Linux x86_64, Windows x86_64 and macOS (universal x86_64 + arm64 frameworks). Redistribution terms of the CTP SDK are those of its publisher (Shanghai Futures Information Technology Co., Ltd.); this file records provenance and integrity, not a license grant.",
+  "ctp_api_version": "6.7.7",
+  "platforms": {
+    "linux": {
+      "arch": "x86_64",
+      "files": {
+        "libthostmduserapi_se.so": {
+          "sha256": "6da3e23a041418b57506811a9a36b43c2dd53d5e9becf4b88ae083807d6084de",
+          "bytes": 4869685
+        },
+        "libthosttraderapi_se.so": {
+          "sha256": "54a231681ba68b0462a693a078251e9d12f98bf55a1569ed8f9c63de39c8bd22",
+          "bytes": 5480894
+        }
+      }
+    },
+    "windows": {
+      "arch": "AMD64",
+      "files": {
+        "thostmduserapi_se.dll": {
+          "sha256": "72a833786836ce6e6026bc0c19a06bd3c1b0279cb1ea9df0297b1c2916cad98b",
+          "bytes": 3044352
+        },
+        "thosttraderapi_se.dll": {
+          "sha256": "d79cc036fc90733a30cee8e8e30bdea17b346333c69413f33d44ebc7a96b1fad",
+          "bytes": 3428864
+        }
+      }
+    },
+    "darwin": {
+      "arch": "x86_64 + arm64 (universal frameworks)",
+      "files": {
+        "thostmduserapi_se.framework/Versions/A/thostmduserapi_se": {
+          "sha256": "ff5ac3928a131b24973b9900efa1175410e5db57b9d64c937e07ae553150f1bf",
+          "bytes": 7777840
+        },
+        "thosttraderapi_se.framework/Versions/A/thosttraderapi_se": {
+          "sha256": "e22611e2b844c0eeefe1df85f9c7008d6931c37c13ef10f68db73efb5e0d4be7",
+          "bytes": 8701376,
+          "note": "Audited Darwin arm64 Trader framework; setup.py compiles the ReqUserLogin ABI shim only for this exact digest."
+        }
+      }
+    }
+  },
+  "headers": "ThostFtdc*.h under ctp/api/6.7.7/<platform>/ (build inputs only; not copied into wheels)",
+  "build_input": "ctp/ctp_wrap.cpp (SWIG wrapper source referenced by setup.py)"
+}

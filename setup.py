@@ -34,9 +34,7 @@ def _platform_name() -> str:
         return "linux"
     if sys.platform == "win32":
         return "windows"
-    raise RuntimeError(
-        f"Unsupported platform for bt_api_ctp wheel build: {sys.platform}"
-    )
+    raise RuntimeError(f"Unsupported platform for bt_api_ctp wheel build: {sys.platform}")
 
 
 def _platform_api_dir() -> pathlib.Path:
@@ -70,9 +68,7 @@ def _darwin_build_architectures() -> set[str]:
         return set()
     flags = os.environ.get("ARCHFLAGS", "").split()
     requested = {
-        flags[index + 1].lower()
-        for index, flag in enumerate(flags[:-1])
-        if flag == "-arch"
+        flags[index + 1].lower() for index, flag in enumerate(flags[:-1]) if flag == "-arch"
     }
     return requested or {platform.machine().lower()}
 
@@ -85,17 +81,50 @@ def _validate_darwin_arm64_trader_framework(platform_dir: pathlib.Path) -> None:
     architectures = _darwin_build_architectures()
     if {"arm64", "aarch64"} & architectures and len(architectures) != 1:
         raise RuntimeError(
-            "Refusing multi-architecture Darwin build for the audited "
-            "ReqUserLogin ABI shim."
+            "Refusing multi-architecture Darwin build for the audited ReqUserLogin ABI shim."
         )
     if not _is_darwin_arm64_build():
         return
     binary = _mac_framework_binary(platform_dir / "thosttraderapi_se.framework")
     if _sha256_file(binary) != _AUDITED_DARWIN_ARM64_TRADER_SHA256:
         raise RuntimeError(
-            "Refusing unverified Darwin arm64 Trader framework for the "
-            "ReqUserLogin ABI shim."
+            "Refusing unverified Darwin arm64 Trader framework for the ReqUserLogin ABI shim."
         )
+
+
+_NATIVE_MANIFEST = ROOT / "tools" / "native_runtime_manifest.json"
+
+
+def _validate_runtime_manifest(platform_dir: pathlib.Path) -> None:
+    """Refuse any CTP runtime file whose digest is not the approved one (CTP-Q01-14).
+
+    Every file ``_runtime_paths`` copies into the wheel must appear, with its
+    exact SHA-256, under this platform in ``tools/native_runtime_manifest.json``.
+    The manifest is the single record of what enters the distribution.
+    """
+    import json
+
+    try:
+        manifest = json.loads(_NATIVE_MANIFEST.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(
+            f"Unable to read the native runtime manifest: {_NATIVE_MANIFEST}"
+        ) from exc
+    platform = _platform_name()
+    approved = (manifest.get("platforms") or {}).get(platform, {}).get("files") or {}
+    for runtime_path in _runtime_paths(platform_dir):
+        if runtime_path.is_dir():
+            binary = _mac_framework_binary(runtime_path)
+        else:
+            binary = runtime_path
+        relative = binary.relative_to(platform_dir).as_posix()
+        entry = approved.get(relative)
+        if entry is None:
+            raise RuntimeError(f"CTP runtime file is not in the approved manifest: {relative}")
+        if _sha256_file(binary) != entry.get("sha256"):
+            raise RuntimeError(f"CTP runtime file digest does not match the manifest: {relative}")
+    if not approved:
+        raise RuntimeError(f"No approved CTP runtime files recorded for platform {platform}")
 
 
 def _runtime_paths(platform_dir: pathlib.Path) -> list[pathlib.Path]:
@@ -161,9 +190,7 @@ def _extension_kwargs(platform_dir: pathlib.Path) -> dict[str, object]:
         )
         extra_compile_args.extend(["-std=c++11"])
         extra_link_args.extend(["-Wl,-rpath,@loader_path"])
-        extra_link_args.extend(
-            str(_mac_framework_binary(framework)) for framework in frameworks
-        )
+        extra_link_args.extend(str(_mac_framework_binary(framework)) for framework in frameworks)
         extra_link_args.append(str(_mac_libiconv_stub()))
         if _is_darwin_arm64_build():
             define_macros.append(("BT_API_CTP_DARWIN_ARM64_AUDITED_TRADER_ABI", "1"))
@@ -206,6 +233,7 @@ class BuildExt(build_ext):
             formatted = "\n".join(f"  - {path}" for path in missing)
             raise RuntimeError(f"Required CTP build inputs are missing:\n{formatted}")
         _validate_darwin_arm64_trader_framework(_platform_api_dir())
+        _validate_runtime_manifest(_platform_api_dir())
 
     def _copy_runtime_libraries(self) -> None:
         output_dir = pathlib.Path(self.get_ext_fullpath("bt_api_ctp.ctp._ctp")).parent
