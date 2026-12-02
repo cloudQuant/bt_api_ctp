@@ -537,6 +537,33 @@ class CtpGatewaySession:
             self._state = "failed"
             raise
 
+    def gateway_connect_failure_detail(self) -> str:
+        """Read-only startup diagnosis: one bounded category, or ``UNKNOWN``.
+
+        Reports only a category this session itself observed while connecting
+        on its owner thread, and only after that connect attempt failed. It
+        never touches native state, raises, or returns raw error values; any
+        other lifecycle state or unexpected internal shape reads ``UNKNOWN``.
+        The caller keeps its own exact-type source check and error projection.
+        """
+        try:
+            if self._state != "failed":
+                return "UNKNOWN"
+            detail = self._gateway_connect_failure_detail
+            if type(detail) is str and detail in {
+                "FEED_FACTORY_FAILED",
+                "FEED_PREFLIGHT_FAILED",
+                "NATIVE_START_FAILED",
+                "NATIVE_WAIT_FAILED",
+                "READINESS_FALSE",
+                "SCOPE_UNTRUSTED",
+                "SESSION_BINDING_CHANGED",
+            }:
+                return detail
+        except BaseException:
+            pass
+        return "UNKNOWN"
+
     def _connection_owner_matches(self, owner: object) -> bool:
         try:
             return bool(
