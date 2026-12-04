@@ -35,7 +35,6 @@ from bt_api_execution.basic_admission import ExecutionAdmissionContextV1
 from bt_api_execution.cancellation import ManagedCancellationFacade
 from bt_api_execution.contracts import (
     CancelIntent,
-    CancelRecord,
     ExecutionScope,
     ExecutionState,
     OrderIntent,
@@ -44,7 +43,7 @@ from bt_api_execution.contracts import (
     TimeInForce,
 )
 from bt_api_execution.facade import ManagedExecutionFacade
-from bt_api_execution.store import ExecutionRecord
+from bt_api_execution.store import CancelRecord, ExecutionRecord
 
 from .managed_correlation_binding import CtpManagedCorrelationBinding
 from .managed_order_authority import CtpRegisteredSimNativeAuthority
