@@ -119,7 +119,9 @@ def _deep_value():
 
 
 @pytest.mark.parametrize(
-    "extra", [_UnsupportedNativeObject(), "x" * (256 * 1024 + 1), _deep_value(), list(range(4097))]
+    "extra",
+    [_UnsupportedNativeObject(), "x" * (256 * 1024 + 1), _deep_value(), list(range(4097))],
+    ids=["unsupported_obj", "oversize_str", "deep_nesting", "oversize_list"],
 )
 def test_unsupported_or_unbounded_nested_values_fail_closed(monkeypatch, extra):
     reader, _, _ = _reader(monkeypatch)

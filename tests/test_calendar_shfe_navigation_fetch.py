@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import os
 import signal
 import socket
 import ssl
@@ -21,6 +22,8 @@ OPTION = "/products/option/nonferrousmetal/cu_o/"
 
 @pytest.fixture
 def supported_fake_host(monkeypatch):
+    if os.name != "posix" or not hasattr(signal, "SIGCHLD"):
+        pytest.skip("POSIX child supervisor requires POSIX SIGCHLD")
     # Only used with test-owned Popen children; real host checks run separately.
     original = signal.getsignal(signal.SIGINT)
     signal.signal(signal.SIGINT, signal.default_int_handler)
@@ -432,6 +435,10 @@ else:
 """
 
 
+@pytest.mark.skipif(
+    os.name != "posix" or not hasattr(signal, "SIGCHLD"),
+    reason="POSIX signal supervision tests require POSIX SIGCHLD/SIGALRM/SIGUSR1",
+)
 @pytest.mark.parametrize(
     "mode",
     [
@@ -513,6 +520,10 @@ finally:
 """
 
 
+@pytest.mark.skipif(
+    os.name != "posix" or not hasattr(signal, "SIGCHLD"),
+    reason="POSIX signal handler supervision tests require POSIX signals",
+)
 @pytest.mark.parametrize("mode", ["timeout", "after_wait", "exception"])
 def test_changed_signal_handler_is_preserved_and_cleanup_unknown(mode):
     result = subprocess.run(
@@ -564,6 +575,10 @@ finally:
 """
 
 
+@pytest.mark.skipif(
+    os.name != "posix" or not hasattr(signal, "SIGCHLD"),
+    reason="POSIX stop/wait supervision tests require POSIX signals",
+)
 @pytest.mark.parametrize("mode", ["timeout", "output", "interrupt", "communication"])
 def test_stop_wait_exception_never_sends_second_signal(mode):
     result = subprocess.run(

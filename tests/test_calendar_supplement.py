@@ -160,6 +160,19 @@ def test_user_asserted_completeness_is_not_source_verification_or_release_approv
         b"a" * (MAX_INPUT_BYTES + 1),
         b"sources: []\ntrading_days: []\ntrading_hours: []\nexceptions: []\nextra: true",
     ],
+    ids=[
+        "invalid_utf8",
+        "empty",
+        "null",
+        "list",
+        "unsafe_tag",
+        "duplicate_key",
+        "alias",
+        "cyclic_alias",
+        "deep_nesting",
+        "too_large",
+        "extra_field",
+    ],
 )
 def test_invalid_unsafe_and_bounded_yaml_is_rejected(raw):
     with pytest.raises(SupplementError):

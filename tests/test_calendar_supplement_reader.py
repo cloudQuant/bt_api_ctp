@@ -59,14 +59,21 @@ def test_missing_directory_nonregular_and_symlinks_are_distinct(safe_dir):
     target = safe_dir / "target"
     target.write_bytes(VALID)
     link = safe_dir / "link"
-    link.symlink_to(target)
-    assert reader.read_supplement(link).status == "SYMLINK"
-    directory = safe_dir / "actual-dir"
-    directory.mkdir()
-    (directory / "file").write_bytes(VALID)
-    directory_link = safe_dir / "directory-link"
-    directory_link.symlink_to(directory, target_is_directory=True)
-    assert reader.read_supplement(directory_link / "file").status == "SYMLINK"
+    try:
+        link.symlink_to(target)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pass
+        else:
+            raise
+    else:
+        assert reader.read_supplement(link).status == "SYMLINK"
+        directory = safe_dir / "actual-dir"
+        directory.mkdir()
+        (directory / "file").write_bytes(VALID)
+        directory_link = safe_dir / "directory-link"
+        directory_link.symlink_to(directory, target_is_directory=True)
+        assert reader.read_supplement(directory_link / "file").status == "SYMLINK"
     if hasattr(os, "mkfifo"):
         fifo = safe_dir / "fifo"
         os.mkfifo(fifo)
@@ -81,6 +88,7 @@ def test_missing_directory_nonregular_and_symlinks_are_distinct(safe_dir):
         (b"", "INVALID_CONTENT"),
         (b"x" * (MAX_INPUT_BYTES + 1), "TOO_LARGE"),
     ],
+    ids=["invalid_utf8", "broken_yaml", "empty", "too_large"],
 )
 def test_invalid_content_is_not_silently_empty_or_success(safe_dir, data, status):
     path = safe_dir / "sensitive-name.yaml"
@@ -162,6 +170,10 @@ def test_same_size_edit_with_restored_mtime_is_detected_by_ctime(safe_dir, monke
     assert result.status == "CHANGED" and result.candidate is None
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="Windows blocks os.replace while the target file handle is open",
+)
 def test_atomic_file_replace_during_read_is_detected(safe_dir, monkeypatch):
     path = safe_dir / "file"
     replacement = safe_dir / "replacement"
@@ -171,6 +183,10 @@ def test_atomic_file_replace_during_read_is_detected(safe_dir, monkeypatch):
     assert result.status == "CHANGED" and result.candidate is None
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="Windows blocks renaming a parent directory while a child file handle is open",
+)
 def test_parent_directory_replacement_during_read_is_detected(safe_dir, monkeypatch):
     directory = safe_dir / "subdir"
     directory.mkdir()

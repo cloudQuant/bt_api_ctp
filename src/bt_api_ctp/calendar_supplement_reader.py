@@ -15,6 +15,7 @@ network/shared filesystem behavior are NOT_RUN.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import stat
 from dataclasses import dataclass
@@ -27,6 +28,41 @@ from bt_api_ctp.calendar_supplement import (
     SupplementError,
     parse_supplement,
 )
+
+if os.name == "nt":
+    from ctypes import wintypes as _wintypes
+
+    class _FILE_BASIC_INFO(ctypes.Structure):
+        _fields_ = [
+            ("CreationTime", ctypes.c_int64),
+            ("LastAccessTime", ctypes.c_int64),
+            ("LastWriteTime", ctypes.c_int64),
+            ("ChangeTime", ctypes.c_int64),
+            ("FileAttributes", _wintypes.DWORD),
+        ]
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _GetFileInformationByHandleEx = _kernel32.GetFileInformationByHandleEx
+    _GetFileInformationByHandleEx.argtypes = [
+        _wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        _wintypes.DWORD,
+    ]
+    _GetFileInformationByHandleEx.restype = _wintypes.BOOL
+
+
+def _fd_change_time(fd: object) -> int | None:
+    """Return NTFS ChangeTime (POSIX ctime equivalent) for an open Windows handle."""
+    if os.name != "nt":
+        return None
+    handle = getattr(fd, "handle", None)
+    if handle is None:
+        return None
+    info = _FILE_BASIC_INFO()
+    if not _GetFileInformationByHandleEx(handle, 0, ctypes.byref(info), ctypes.sizeof(info)):
+        return None
+    return int(info.ChangeTime)
 
 
 @dataclass(frozen=True)
@@ -78,18 +114,25 @@ def read_supplement(path: os.PathLike | str) -> SupplementReadResult:
         return SupplementReadResult("UNSUPPORTED")
     try:
         raw_path = os.fspath(path)
+        separators = [os.sep] + ([os.altsep] if os.altsep else [])
+        raw_parts = [raw_path]
+        if type(raw_path) is str:
+            for sep in separators:
+                raw_parts = [part for chunk in raw_parts for part in chunk.split(sep)]
         if (
             type(raw_path) is not str
             or not raw_path
             or "\x00" in raw_path
-            or ".." in raw_path.split(os.sep)
+            or ".." in raw_parts
             or not os.path.isabs(raw_path)
         ):
             return SupplementReadResult("INVALID_PATH")
         absolute = raw_path
         if os.name == "nt":
             drive, tail = os.path.splitdrive(absolute)
-            components = [part for part in tail.split(os.sep) if part]
+            if not drive:
+                return SupplementReadResult("INVALID_PATH")
+            components = [part for part in tail.replace("/", os.sep).split(os.sep) if part]
         else:
             components = [part for part in absolute.split(os.sep) if part]
         if not components or len(components) > 128 or len(absolute) > 4096:
@@ -137,6 +180,7 @@ def read_supplement(path: os.PathLike | str) -> SupplementReadResult:
                 raise _ReadFailure("READ_ERROR") from exc
             descriptors.append(current_fd)
             before_fd = fdops.fstat(current_fd)
+            before_change_time = _fd_change_time(current_fd)
             if _metadata(before_path) != _metadata(before_fd):
                 raise _ReadFailure("CHANGED")
             chain.append((parent_fd, name, current_fd, _identity(before_fd)))
@@ -154,6 +198,7 @@ def read_supplement(path: os.PathLike | str) -> SupplementReadResult:
             raise _ReadFailure("TOO_LARGE")
         if (
             _metadata(fdops.fstat(current_fd)) != _metadata(before_fd)
+            or _fd_change_time(current_fd) != before_change_time
             or len(data) != before_fd.st_size
         ):
             raise _ReadFailure("CHANGED")
@@ -169,7 +214,10 @@ def read_supplement(path: os.PathLike | str) -> SupplementReadResult:
             ):
                 raise _ReadFailure("CHANGED")
         # Recheck complete file metadata after the pathname walk as well.
-        if _metadata(fdops.fstat(current_fd)) != _metadata(before_fd):
+        if (
+            _metadata(fdops.fstat(current_fd)) != _metadata(before_fd)
+            or _fd_change_time(current_fd) != before_change_time
+        ):
             raise _ReadFailure("CHANGED")
         try:
             bytes(data).decode("utf-8-sig", errors="strict")

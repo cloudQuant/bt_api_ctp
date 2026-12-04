@@ -117,7 +117,11 @@ class _Unsupported:
         raise AssertionError("unsupported object must not be rendered")
 
 
-@pytest.mark.parametrize("extra", [_Unsupported(), "x" * (256 * 1024 + 1), list(range(4097))])
+@pytest.mark.parametrize(
+    "extra",
+    [_Unsupported(), "x" * (256 * 1024 + 1), list(range(4097))],
+    ids=["unsupported_obj", "oversize_str", "oversize_list"],
+)
 def test_unbounded_or_unsupported_native_rows_fail_closed(extra):
     reader, _, native = setup()
     native.rows = [row(Extra=extra)]

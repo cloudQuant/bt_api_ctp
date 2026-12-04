@@ -219,7 +219,10 @@ def test_refreshed_clock_must_predate_tick_and_stop_revokes_it(source, monkeypat
         deadline = time.monotonic() + 2
         while refresher.current() is None and time.monotonic() < deadline:
             threading.Event().wait(0.01)
-        assert refresher.current() is not None
+        snapshot = refresher.current()
+        assert snapshot is not None
+        while time.monotonic_ns() <= snapshot.anchor_monotonic_ns:
+            time.sleep(0.001)
         payload = _tick(source)
         options = dict(
             key=key,
@@ -265,6 +268,8 @@ def test_tick_calibration_uses_exact_source_time_despite_read_delay(source, monk
             threading.Event().wait(0.01)
         snapshot = refresher.current()
         assert snapshot is not None
+        while time.monotonic_ns() <= snapshot.anchor_monotonic_ns:
+            time.sleep(0.001)
         payload = _tick(source)
         assert snapshot.anchor_monotonic_ns < payload["received_monotonic_ns"]
         original = session.read_market_tick_clock
@@ -305,6 +310,8 @@ def test_refreshed_calibration_after_tick_is_rejected(source, monkeypatch):
     monkeypatch.setattr(clock, "_monotonic_ns", time.monotonic_ns)
     monkeypatch.setattr(clock, "_wall_ns", time.time_ns)
     payload = _tick(source)
+    while time.monotonic_ns() <= payload["received_monotonic_ns"]:
+        time.sleep(0.001)
     refresher = GatewayServerClockRefresher(
         ClockVerifier(servers=("synthetic",)),
         allowed_servers=frozenset({"synthetic"}),

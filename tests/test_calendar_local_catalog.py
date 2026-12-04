@@ -54,6 +54,8 @@ def encoded(entries=None, *, conflicts=(), skipped=0, scope=SCOPE, day=DAY):
 
 @pytest.fixture
 def cache_root(tmp_path):
+    if os.name != "posix":
+        pytest.skip("TRUSTED_LOCAL_POSIX local catalog reader requires POSIX")
     root = tmp_path.resolve() / "cache"
     (root / SCOPE).mkdir(parents=True)
     (root / SCOPE / f"{DAY}.json").write_bytes(encoded())

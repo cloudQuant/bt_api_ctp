@@ -456,38 +456,39 @@ def test_wrong_thread_and_fork_reject_cached_providers_before_locks(prepared):
     worker.start()
     worker.join(timeout=2)
     assert len(errors) == 3
-    # Hold the inherited lock across fork: a child must reject before acquiring it.
-    ready, release = threading.Event(), threading.Event()
+    if hasattr(os, "fork"):
+        # Hold the inherited lock across fork: a child must reject before acquiring it.
+        ready, release = threading.Event(), threading.Event()
 
-    def hold_lock():
-        with direct._lock:
-            ready.set()
-            release.wait(5)
+        def hold_lock():
+            with direct._lock:
+                ready.set()
+                release.wait(5)
 
-    holder = threading.Thread(target=hold_lock)
-    holder.start()
-    assert ready.wait(2)
-    pid = os.fork()
-    if pid == 0:
-        signal.alarm(2)
-        try:
-            for operation in (
-                lambda: session.account_binding,
-                direct.session_generation,
-                lambda: market.diagnostics,
-            ):
-                try:
-                    operation()
-                except Exception:
-                    continue
-                os._exit(1)
-            os._exit(0)
-        except BaseException:
-            os._exit(2)
-    _, status = os.waitpid(pid, 0)
-    release.set()
-    holder.join(timeout=2)
-    assert os.waitstatus_to_exitcode(status) == 0
+        holder = threading.Thread(target=hold_lock)
+        holder.start()
+        assert ready.wait(2)
+        pid = os.fork()
+        if pid == 0:
+            signal.alarm(2)
+            try:
+                for operation in (
+                    lambda: session.account_binding,
+                    direct.session_generation,
+                    lambda: market.diagnostics,
+                ):
+                    try:
+                        operation()
+                    except Exception:
+                        continue
+                    os._exit(1)
+                os._exit(0)
+            except BaseException:
+                os._exit(2)
+        _, status = os.waitpid(pid, 0)
+        release.set()
+        holder.join(timeout=2)
+        assert os.waitstatus_to_exitcode(status) == 0
     assert session.close() is True
 
 

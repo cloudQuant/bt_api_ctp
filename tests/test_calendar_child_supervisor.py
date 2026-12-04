@@ -1,9 +1,16 @@
 """Owned-child interruption tests, in isolated interpreters, no network."""
 
+import os
+import signal
 import subprocess
 import sys
 
 import pytest
+
+pytestmark = pytest.mark.skipif(
+    os.name != "posix" or not hasattr(signal, "SIGCHLD"),
+    reason="POSIX child supervisor signal tests require POSIX SIGCHLD/SIGALRM/SIGUSR1",
+)
 
 _SCRIPT = r"""
 import os, signal, subprocess, sys, threading

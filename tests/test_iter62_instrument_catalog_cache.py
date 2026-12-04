@@ -160,7 +160,7 @@ def _cache(tmp_path, **kwargs):
 
 def _files(tmp_path):
     root = tmp_path / "catalog"
-    return sorted(str(path.relative_to(root)) for path in root.rglob("*") if path.is_file())
+    return sorted(path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file())
 
 
 # ---------------------------------------------------------------------------

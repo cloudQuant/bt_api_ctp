@@ -4,16 +4,15 @@ import threading
 
 import pytest
 from test_ctp_callback_ingress_client import _FakeTraderApiFactory, _new_active_client
-from test_gateway_instrument_status_snapshot import _open
+from test_gateway_instrument_status_snapshot import _open, status_prepared  # noqa: F401
 from test_instrument_status_source_fence import _payload, _provider
+from test_iter63_gateway_session import prepared  # noqa: F401
 from test_iter67_instrument_status_ingress import SYMBOL, VENUE, _feed_with, native
 
 import bt_api_ctp.ctp.client as client_module
 from bt_api_ctp.ctp import callback_ingress as ingress
 from bt_api_ctp.ctp.client import TraderClient, _TraderSpi
 from bt_api_ctp.direct_write_provider import CtpDirectWriteProvider
-
-pytest_plugins = ("test_gateway_instrument_status_snapshot",)
 
 
 @pytest.mark.parametrize("failure", ["malformed", "sequence_conflict"])

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -62,6 +63,7 @@ class _StopDuringInitApi(_BlockingNativeApi):
     def __init__(self, stop_client, retained_spi: object | None = None) -> None:
         super().__init__(retained_spi)
         self._stop_client = stop_client
+        self.released = threading.Event()
 
     def Init(self) -> None:
         self._stop_client()
@@ -72,6 +74,10 @@ class _StopDuringInitApi(_BlockingNativeApi):
         # retained session can be released safely.
         self.join_started.set()
         return 0
+
+    def Release(self) -> None:
+        super().Release()
+        self.released.set()
 
 
 class _InitRaisesAfterStopApi(_BlockingNativeApi):
@@ -1030,6 +1036,10 @@ def test_stop_during_init_releases_only_after_join_returns(
     holder["client"].start(block=False)
 
     assert api.join_started.wait(1.0)
+    assert api.released.wait(1.0)
+    deadline = time.monotonic() + 1.0
+    while not client_module._ctp_native_api_release_confirmed(api) and time.monotonic() < deadline:
+        time.sleep(0.005)
     assert api.calls == [("register", spi), ("register", None), ("release", None)]
     assert client_module._RETIRED_CTP_NATIVE_SESSIONS == []
 

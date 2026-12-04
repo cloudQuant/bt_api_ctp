@@ -81,7 +81,7 @@ def _login_args(*, broker: str = "broker-1", user: str = "user-1"):
 
 
 def test_generated_spi_inventory_and_every_signature_are_frozen_by_ast():
-    raw = TRADER_API_PATH.read_bytes()
+    raw = TRADER_API_PATH.read_bytes().replace(b"\r\n", b"\n")
     assert hashlib.sha256(raw).hexdigest().upper() == (
         "81F69922A0D96F00D45B5644EDAF31EBA4CBB1DC8E590BD8677690DA3F12ED65"
     )

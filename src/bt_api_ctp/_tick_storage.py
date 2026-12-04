@@ -30,6 +30,7 @@ the same objects so the old import path keeps working.
 from __future__ import annotations
 
 import os
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -130,7 +131,17 @@ def _write_atomically(path: Path, rows: list[dict[str, Any]]) -> None:
     tmp_path = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
     try:
         pq.write_table(table, tmp_path)
-        os.replace(tmp_path, path)
+        if os.name == "nt":
+            for attempt in range(10):
+                try:
+                    os.replace(tmp_path, path)
+                    break
+                except PermissionError:
+                    if attempt == 9:
+                        raise
+                    time.sleep(0.005 * (attempt + 1))
+        else:
+            os.replace(tmp_path, path)
     finally:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)

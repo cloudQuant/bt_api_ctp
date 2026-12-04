@@ -36,8 +36,12 @@ def _isolated_instrument_catalog_cache_dir(tmp_path_factory, monkeypatch):
 @pytest.fixture
 def calendar_supported_host(monkeypatch):
     """For test-owned child mocks; actual host restrictions have isolated tests."""
+    import os
     import signal
     import threading
+
+    if os.name != "posix" or not hasattr(signal, "SIGCHLD"):
+        pytest.skip("POSIX child supervisor requires POSIX SIGCHLD")
 
     old = signal.getsignal(signal.SIGINT)
     signal.signal(signal.SIGINT, signal.default_int_handler)

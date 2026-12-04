@@ -33,9 +33,11 @@ def test_account_hash_isolation_and_td_md_separation(root):
     other = Path(second.native_path("td"))
     assert td == root / hashlib.sha256(b"account-A").hexdigest() / "td"
     assert md == td.parent / "md" and other.parent != td.parent
-    assert all(
-        path.stat().st_mode & 0o777 == 0o700 for path in (td.parent, td, md, other.parent, other)
-    )
+    if os.name == "posix":
+        assert all(
+            path.stat().st_mode & 0o777 == 0o700
+            for path in (td.parent, td, md, other.parent, other)
+        )
     # The opaque account scope is never treated as a path component.
     escaped = Path(trusted_flow(root, "../account").native_path("td"))
     assert escaped.parent.parent == root
@@ -60,13 +62,18 @@ def test_nonexistent_file_dot_and_symlink_roots_rejected(root, tmp_path):
     with pytest.raises(ValueError):
         trusted_flow(str(root) + "/../trusted", "A")
     link = root.parent / "link"
-    link.symlink_to(root, target_is_directory=True)
-    with pytest.raises(ValueError):
-        trusted_flow(link, "A")
-    nested_link = root.parent / "link-parent"
-    nested_link.symlink_to(root.parent, target_is_directory=True)
-    with pytest.raises(ValueError):
-        trusted_flow(nested_link / root.name, "A")
+    try:
+        link.symlink_to(root, target_is_directory=True)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+    else:
+        with pytest.raises(ValueError):
+            trusted_flow(link, "A")
+        nested_link = root.parent / "link-parent"
+        nested_link.symlink_to(root.parent, target_is_directory=True)
+        with pytest.raises(ValueError):
+            trusted_flow(nested_link / root.name, "A")
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX permission semantics")
@@ -85,10 +92,15 @@ def test_wide_root_or_existing_child_is_rejected(root):
 
 def test_symlink_child_and_replaced_root_or_child_are_rejected(root, tmp_path):
     account = root / hashlib.sha256(b"A").hexdigest()
-    account.symlink_to(root.parent, target_is_directory=True)
-    with pytest.raises(ValueError):
-        trusted_flow(root, "A").native_path("td")
-    account.unlink()
+    try:
+        account.symlink_to(root.parent, target_is_directory=True)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+    else:
+        with pytest.raises(ValueError):
+            trusted_flow(root, "A").native_path("td")
+        account.unlink()
     flow = trusted_flow(root, "A")
     child = Path(flow.native_path("td"))
     child.rename(child.with_name("old-td"))

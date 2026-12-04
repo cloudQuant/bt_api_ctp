@@ -1,5 +1,6 @@
 """Offline composition against SDK views; no account, network or mail access."""
 
+import os
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
@@ -44,6 +45,8 @@ def compose(view, mappings=(MAPPING, OPTION), **changes):
 
 
 def setup(tmp_path):
+    if os.name != "posix":
+        pytest.skip("TradingCalendarStore requires POSIX flock and O_NOFOLLOW")
     # Optional integration into the separately checked-out SDK, never a CTP
     # runtime dependency. Pure protocol tests below run without that checkout.
     pytest.importorskip("bt_api_py.trading_calendar_binding")
@@ -221,6 +224,8 @@ def test_no_unknown_result_is_cached_and_success_is_cached(tmp_path):
 
 
 def simulated_store(tmp_path, data, start, end, *, return_binding=False):
+    if os.name != "posix":
+        pytest.skip("FixtureCalendarStore requires POSIX TradingCalendarStore")
     import json
 
     pytest.importorskip("bt_api_py.trading_calendar_binding")
